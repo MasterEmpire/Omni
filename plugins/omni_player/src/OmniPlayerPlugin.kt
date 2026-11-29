@@ -2309,6 +2309,130 @@ DisposableEffect(hostActivity) {
                 )
             }
 
+            // --- LIVE ON-VIDEO SUBTITLE CUE OVERLAY (LAYERED BEHIND SCRUBBER & CONTROLS) ---
+            val activeCueText = remember(currentPos, subtitleState.delaySec, subtitleState.cues.size, subtitleState.isEnabled) {
+                subtitleState.getCurrentCue(currentPos)
+            }
+
+            fun startInlineTranslation(targetCue: String) {
+                val provider = OmniAiBridgeClient.getProvider(context)
+                if (provider == OmniAiBridgeClient.PROVIDER_GROQ && !GroqAiService.isKeyConfigured(context)) {
+                    inspectingCueText = targetCue
+                    activeSubtitleModal = "GROQ_KEY"
+                    return
+                }
+                val mySeq = ++inlineRequestSeq
+                inlineCueText = targetCue
+                inlineTranslationText = ""
+                inlineError = null
+                inlineIsLoading = true
+                inlineTranslationStatus = if (provider == OmniAiBridgeClient.PROVIDER_OMNI_BROWSER) {
+                    if (OmniAiBridgeClient.warmState == "WARM") "Translating..." else "Warming AI Studio..."
+                } else {
+                    "Thinking..."
+                }
+
+                if (provider == OmniAiBridgeClient.PROVIDER_OMNI_BROWSER) {
+                    val prompt = "Subtitle line: \"$targetCue\"\nState directly and plainly what this exact line means."
+                    OmniAiBridgeClient.askStreaming(
+                        context = context,
+                        bridge = bridge,
+                        prompt = prompt,
+                        label = "Subtitle",
+                        onStatus = { st ->
+                            if (inlineRequestSeq == mySeq) inlineTranslationStatus = st
+                        },
+                        onDelta = { delta ->
+                            if (inlineRequestSeq == mySeq) inlineTranslationText += delta
+                        },
+                        onComplete = { finalOut ->
+                            if (inlineRequestSeq == mySeq) {
+                                inlineTranslationText = finalOut
+                                inlineIsLoading = false
+                            }
+                        },
+                        onError = { err ->
+                            if (inlineRequestSeq == mySeq) {
+                                inlineError = err
+                                inlineIsLoading = false
+                            }
+                        }
+                    )
+                } else {
+                    scope.launch {
+                        try {
+                            val res = GroqAiService.explainDialogue(context, targetCue)
+                            if (inlineRequestSeq == mySeq) {
+                                inlineTranslationText = res
+                                inlineIsLoading = false
+                            }
+                        } catch (e: Exception) {
+                            if (inlineRequestSeq == mySeq) {
+                                inlineError = e.message ?: "Failed to translate"
+                                inlineIsLoading = false
+                            }
+                        }
+                    }
+                }
+            }
+
+            LaunchedEffect(activeCueText, isPlaying) {
+                if (isPlaying || activeCueText.isNullOrBlank() || (inlineCueText.isNotEmpty() && inlineCueText != activeCueText)) {
+                    if (activeSubtitleModal != "AI_INSPECT" && inlineCueText.isNotEmpty()) {
+                        inlineCueText = ""
+                        inlineTranslationText = ""
+                        inlineError = null
+                        inlineIsLoading = false
+                    }
+                }
+            }
+
+            val isInlineVisibleForCue = !isInPip &&
+                activeSubtitleModal != "AI_INSPECT" &&
+                !activeCueText.isNullOrBlank() &&
+                inlineCueText == activeCueText
+
+            SubtitleOnVideoOverlay(
+                cueText = activeCueText,
+                subtitleState = subtitleState,
+                inlineVisible = isInlineVisibleForCue,
+                inlineText = inlineTranslationText,
+                inlineStatus = inlineTranslationStatus,
+                inlineIsLoading = inlineIsLoading,
+                inlineError = inlineError,
+                onTapInlineBox = {
+                    if (!activeCueText.isNullOrBlank()) {
+                        inspectingCueText = activeCueText
+                        activeSubtitleModal = "AI_INSPECT"
+                    }
+                },
+                onPositionChanged = { newFraction ->
+                    bridge.vibrate(30L)
+                    PlaybackHistoryManager.saveVideoState(
+                        context = context,
+                        videoId = video.id.toString(),
+                        positionMs = player.currentPosition,
+                        subtitleName = subtitleState.currentSubtitleName,
+                        rawSrtText = subtitleState.rawSrtContent,
+                        delaySec = subtitleState.delaySec,
+                        yFraction = newFraction,
+                        isEnabled = subtitleState.isEnabled
+                    )
+                },
+                onTapSubtitle = {
+                    if (!activeCueText.isNullOrBlank()) {
+                        player.pause()
+                        bridge.vibrate(35L)
+                        inspectingCueText = activeCueText
+                        if (inlineCueText == activeCueText && (inlineIsLoading || inlineTranslationText.isNotBlank() || inlineError != null)) {
+                            activeSubtitleModal = "AI_INSPECT"
+                        } else {
+                            startInlineTranslation(activeCueText)
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
             // 7. X-PLAYER CINEMA OVERLAYS (FADES IN-PLACE, NO SLIDING)
             AnimatedVisibility(
                 visible = showControls && !isLocked && !isInPip,
@@ -2799,130 +2923,7 @@ DisposableEffect(hostActivity) {
                 }
             }
 
-            // --- LIVE ON-VIDEO SUBTITLE CUE OVERLAY (1ST TAP: INLINE ABOVE SUBTITLE, 2ND TAP: FULL MODAL) ---
-            val activeCueText = remember(currentPos, subtitleState.delaySec, subtitleState.cues.size, subtitleState.isEnabled) {
-                subtitleState.getCurrentCue(currentPos)
-            }
 
-            fun startInlineTranslation(targetCue: String) {
-                val provider = OmniAiBridgeClient.getProvider(context)
-                if (provider == OmniAiBridgeClient.PROVIDER_GROQ && !GroqAiService.isKeyConfigured(context)) {
-                    inspectingCueText = targetCue
-                    activeSubtitleModal = "GROQ_KEY"
-                    return
-                }
-                val mySeq = ++inlineRequestSeq
-                inlineCueText = targetCue
-                inlineTranslationText = ""
-                inlineError = null
-                inlineIsLoading = true
-                inlineTranslationStatus = if (provider == OmniAiBridgeClient.PROVIDER_OMNI_BROWSER) {
-                    if (OmniAiBridgeClient.warmState == "WARM") "Translating..." else "Warming AI Studio..."
-                } else {
-                    "Thinking..."
-                }
-
-                if (provider == OmniAiBridgeClient.PROVIDER_OMNI_BROWSER) {
-                    val prompt = "Subtitle line: \"$targetCue\"\nState directly and plainly what this exact line means."
-                    OmniAiBridgeClient.askStreaming(
-                        context = context,
-                        bridge = bridge,
-                        prompt = prompt,
-                        label = "Subtitle",
-                        onStatus = { st ->
-                            if (inlineRequestSeq == mySeq) inlineTranslationStatus = st
-                        },
-                        onDelta = { delta ->
-                            if (inlineRequestSeq == mySeq) inlineTranslationText += delta
-                        },
-                        onComplete = { finalOut ->
-                            if (inlineRequestSeq == mySeq) {
-                                inlineTranslationText = finalOut
-                                inlineIsLoading = false
-                            }
-                        },
-                        onError = { err ->
-                            if (inlineRequestSeq == mySeq) {
-                                inlineError = err
-                                inlineIsLoading = false
-                            }
-                        }
-                    )
-                } else {
-                    scope.launch {
-                        try {
-                            val res = GroqAiService.explainDialogue(context, targetCue)
-                            if (inlineRequestSeq == mySeq) {
-                                inlineTranslationText = res
-                                inlineIsLoading = false
-                            }
-                        } catch (e: Exception) {
-                            if (inlineRequestSeq == mySeq) {
-                                inlineError = e.message ?: "Failed to translate"
-                                inlineIsLoading = false
-                            }
-                        }
-                    }
-                }
-            }
-
-            LaunchedEffect(activeCueText, isPlaying) {
-                if (isPlaying || activeCueText.isNullOrBlank() || (inlineCueText.isNotEmpty() && inlineCueText != activeCueText)) {
-                    if (activeSubtitleModal != "AI_INSPECT" && inlineCueText.isNotEmpty()) {
-                        inlineCueText = ""
-                        inlineTranslationText = ""
-                        inlineError = null
-                        inlineIsLoading = false
-                    }
-                }
-            }
-
-            val isInlineVisibleForCue = !isInPip &&
-                activeSubtitleModal != "AI_INSPECT" &&
-                !activeCueText.isNullOrBlank() &&
-                inlineCueText == activeCueText
-
-            SubtitleOnVideoOverlay(
-                cueText = activeCueText,
-                subtitleState = subtitleState,
-                inlineVisible = isInlineVisibleForCue,
-                inlineText = inlineTranslationText,
-                inlineStatus = inlineTranslationStatus,
-                inlineIsLoading = inlineIsLoading,
-                inlineError = inlineError,
-                onTapInlineBox = {
-                    if (!activeCueText.isNullOrBlank()) {
-                        inspectingCueText = activeCueText
-                        activeSubtitleModal = "AI_INSPECT"
-                    }
-                },
-                onPositionChanged = { newFraction ->
-                    bridge.vibrate(30L)
-                    PlaybackHistoryManager.saveVideoState(
-                        context = context,
-                        videoId = video.id.toString(),
-                        positionMs = player.currentPosition,
-                        subtitleName = subtitleState.currentSubtitleName,
-                        rawSrtText = subtitleState.rawSrtContent,
-                        delaySec = subtitleState.delaySec,
-                        yFraction = newFraction,
-                        isEnabled = subtitleState.isEnabled
-                    )
-                },
-                onTapSubtitle = {
-                    if (!activeCueText.isNullOrBlank()) {
-                        player.pause()
-                        bridge.vibrate(35L)
-                        inspectingCueText = activeCueText
-                        if (inlineCueText == activeCueText && (inlineIsLoading || inlineTranslationText.isNotBlank() || inlineError != null)) {
-                            activeSubtitleModal = "AI_INSPECT"
-                        } else {
-                            startInlineTranslation(activeCueText)
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
 
             fun triggerAiAutoSync() {
                 if (!GroqAiService.isKeyConfigured(context)) {
