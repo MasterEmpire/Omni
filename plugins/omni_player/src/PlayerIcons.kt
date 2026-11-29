@@ -58,6 +58,19 @@ object PlayerIcons {
             "M7.5 21.5c-3.25-1.56-5.59-4.74-5.95-8.5H.05C.56 19.16 5.71 24 12 24l.66-.03l-3.81-3.81m5.98 1.03L2.81 9.17l6.36-6.36l12.02 12.02M10.23 1.75a1.49 1.49 0 0 0-2.12 0L1.75 8.11a1.49 1.49 0 0 0 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12zm6.27.75c3.25 1.57 5.59 4.74 5.95 8.5h1.5C23.44 4.84 18.29 0 12 0l-.66.03l3.81 3.81z"
         )
     }
+    val ScreenLandscape: ImageVector by lazy {
+        vectorIcon(
+            "ScreenLandscape",
+            "M1.01 7L1 17c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2H3c-1.1 0-1.99.9-1.99 2zM19 17H5V7h14v10z"
+        )
+    }
+
+    val ScreenPortrait: ImageVector by lazy {
+        vectorIcon(
+            "ScreenPortrait",
+            "M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"
+        )
+    }
 
     val Headphones: ImageVector by lazy {
         vectorIcon(
@@ -193,6 +206,26 @@ fun CineRotateIcon(tint: Color = Color.White, modifier: Modifier = Modifier.size
     Icon(
         imageVector = PlayerIcons.ScreenRotation,
         contentDescription = "Rotate Screen",
+        tint = tint,
+        modifier = modifier
+    )
+}
+@Composable
+fun CineOrientationIcon(
+    isLandscape: Boolean,
+    isLocked: Boolean,
+    isAuto: Boolean = false,
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier.size(18.dp)
+) {
+    val vector = when {
+        isLandscape -> PlayerIcons.ScreenLandscape
+        isAuto -> PlayerIcons.ScreenRotation
+        else -> PlayerIcons.ScreenPortrait
+    }
+    Icon(
+        imageVector = vector,
+        contentDescription = "Screen Orientation",
         tint = tint,
         modifier = modifier
     )
