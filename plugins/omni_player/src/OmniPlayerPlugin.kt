@@ -306,158 +306,37 @@ object VideoRepository {
 
 object VideoSnapshotHelper {
 
-    suspend fun grabVideoFrame(
-        context: Context,
-        video: VideoItem,
-        positionMs: Long,
-        hostActivity: Activity?,
-        playerView: PlayerView?
-    ): Bitmap? {
-        val retrieved = withContext(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
-            try {
-                try {
-                    retriever.setDataSource(context, video.uri)
-                } catch (_: Exception) {
-                    if (video.path.isNotEmpty()) {
-                        retriever.setDataSource(video.path)
-                    } else {
-                        return@withContext null
-                    }
-                }
-                val timeUs = (positionMs.coerceAtLeast(0L)) * 1000L
-                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } catch (_: Exception) {
-                null
-            } finally {
-                try { retriever.release() } catch (_: Exception) {}
-            }
-        }
-
-        if (retrieved != null) return retrieved
-
-        val window = hostActivity?.window ?: return null
-        val pv = playerView ?: return null
-        if (pv.width <= 0 || pv.height <= 0) return null
-
-        return suspendCancellableCoroutine { cont ->
-            try {
-                val loc = IntArray(2)
-                pv.getLocationInWindow(loc)
-                val rect = Rect(loc[0], loc[1], loc[0] + pv.width, loc[1] + pv.height)
-                val decor = window.decorView
-                if (!rect.intersect(0, 0, decor.width, decor.height) || rect.width() <= 0 || rect.height() <= 0) {
-                    if (cont.isActive) cont.resume(null)
-                    return@suspendCancellableCoroutine
-                }
-
-                val bmp = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
-                PixelCopy.request(window, rect, bmp, { result ->
-                    if (cont.isActive) {
-                        if (result == PixelCopy.SUCCESS) {
-                            cont.resume(bmp)
-                        } else {
-                            bmp.recycle()
-                            cont.resume(null)
-                        }
-                    }
-                }, Handler(Looper.getMainLooper()))
-            } catch (_: Exception) {
-                if (cont.isActive) cont.resume(null)
-            }
-        }
-    }
-
-    fun burnSubtitleAndSaveJpeg(
-        context: Context,
-        rawFrame: Bitmap,
-        videoName: String,
-        subtitleText: String?,
-        fontSizeSp: Float,
-        fontColorArgb: Int,
-        boxColorArgb: Int,
-        hasOutline: Boolean,
-        yFraction: Float
-    ): String? {
-        val workingBitmap = if (rawFrame.config == Bitmap.Config.ARGB_8888 && rawFrame.isMutable) {
-            rawFrame
-        } else {
-            val copy = rawFrame.copy(Bitmap.Config.ARGB_8888, true)
-            rawFrame.recycle()
-            copy
+    suspend fun captureScreen(activity: Activity?): Bitmap? = suspendCancellableCoroutine { cont ->
+        val window = activity?.window
+        val decor = window?.decorView
+        if (window == null || decor == null || decor.width <= 0 || decor.height <= 0) {
+            if (cont.isActive) cont.resume(null)
+            return@suspendCancellableCoroutine
         }
 
         try {
-            if (!subtitleText.isNullOrBlank()) {
-                val canvas = AndroidCanvas(workingBitmap)
-                val bmpW = workingBitmap.width.toFloat()
-                val bmpH = workingBitmap.height.toFloat()
-                val refDim = minOf(bmpW, bmpH)
-                val textSizePx = (refDim * (fontSizeSp / 450f)).coerceIn(20f, bmpH * 0.12f)
-                val maxTextWidth = (bmpW * 0.88f).toInt().coerceAtLeast(100)
+            val width = decor.width
+            val height = decor.height
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val rect = Rect(0, 0, width, height)
 
-                val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = fontColorArgb
-                    textSize = textSizePx
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setShadowLayer(textSizePx * 0.12f, 0f, textSizePx * 0.05f, AndroidColor.BLACK)
-                }
-
-                val layout = StaticLayout.Builder
-                    .obtain(subtitleText, 0, subtitleText.length, textPaint, maxTextWidth)
-                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                    .setLineSpacing(0f, 1.15f)
-                    .setIncludePad(false)
-                    .build()
-
-                var maxLineWidth = 0f
-                for (i in 0 until layout.lineCount) {
-                    val lw = layout.getLineWidth(i)
-                    if (lw > maxLineWidth) maxLineWidth = lw
-                }
-
-                val padX = textSizePx * 0.45f
-                val padY = textSizePx * 0.25f
-                val boxBottom = (bmpH * (1f - yFraction.coerceIn(0.04f, 0.85f))).coerceIn(layout.height + padY * 2f, bmpH - 8f)
-                val boxTop = boxBottom - layout.height - padY * 2f
-                val boxLeft = (bmpW - maxLineWidth) / 2f - padX
-                val boxRight = (bmpW + maxLineWidth) / 2f + padX
-
-                if (AndroidColor.alpha(boxColorArgb) > 0) {
-                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = boxColorArgb
-                        style = Paint.Style.FILL
+            PixelCopy.request(window, rect, bmp, { result ->
+                if (cont.isActive) {
+                    if (result == PixelCopy.SUCCESS) {
+                        cont.resume(bmp)
+                    } else {
+                        bmp.recycle()
+                        cont.resume(null)
                     }
-                    val radius = textSizePx * 0.18f
-                    canvas.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), radius, radius, bgPaint)
                 }
+            }, Handler(Looper.getMainLooper()))
+        } catch (_: Exception) {
+            if (cont.isActive) cont.resume(null)
+        }
+    }
 
-                val textLeft = (bmpW - maxTextWidth) / 2f
-                val textTop = boxTop + padY
-                canvas.save()
-                canvas.translate(textLeft, textTop)
-
-                if (hasOutline || AndroidColor.alpha(boxColorArgb) == 0) {
-                    val strokePaint = TextPaint(textPaint).apply {
-                        style = Paint.Style.STROKE
-                        strokeWidth = (textSizePx * 0.08f).coerceAtLeast(2f)
-                        color = AndroidColor.BLACK
-                        clearShadowLayer()
-                    }
-                    val strokeLayout = StaticLayout.Builder
-                        .obtain(subtitleText, 0, subtitleText.length, strokePaint, maxTextWidth)
-                        .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                        .setLineSpacing(0f, 1.15f)
-                        .setIncludePad(false)
-                        .build()
-                    strokeLayout.draw(canvas)
-                }
-
-                layout.draw(canvas)
-                canvas.restore()
-            }
-
+    fun saveJpeg(context: Context, bitmap: Bitmap, videoName: String): String? {
+        try {
             val cleanTitle = videoName.substringBeforeLast(".")
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 .take(28)
@@ -474,7 +353,7 @@ object VideoSnapshotHelper {
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
                 val ok = resolver.openOutputStream(uri)?.use { out ->
-                    workingBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 } ?: false
 
                 values.clear()
@@ -486,7 +365,7 @@ object VideoSnapshotHelper {
                 val outDir = File(picsDir, "OmniSnapshots").apply { if (!exists()) mkdirs() }
                 val outFile = File(outDir, filename)
                 val ok = FileOutputStream(outFile).use { out ->
-                    workingBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
                 if (ok) {
                     MediaScannerConnection.scanFile(
@@ -502,7 +381,7 @@ object VideoSnapshotHelper {
         } catch (_: Exception) {
             return null
         } finally {
-            workingBitmap.recycle()
+            bitmap.recycle()
         }
     }
 }
@@ -1781,11 +1660,12 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
 
-        // Sync phone system bars (nav + status) with playback controls visibility
-        LaunchedEffect(showControls, isLocked, isInPip) {
+        // Keep cinema screen in permanent edge-to-edge immersive mode so video never shifts/glitches
+        DisposableEffect(isInPip) {
             if (!isInPip) {
-                bridge.setImmersiveMode(!showControls || isLocked)
+                bridge.setImmersiveMode(true)
             }
+            onDispose {}
         }
 
         // Auto-Hide Controls Timer (4 seconds)
@@ -1908,7 +1788,7 @@ DisposableEffect(hostActivity) {
                                                 if (kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx)) {
                                                     gestureMode = if (startX < sWidth * 0.45f) 1 else if (startX > sWidth * 0.55f) 2 else 0
                                                 } else {
-                                                    gestureMode = if (isGestureSeekEnabled) 3 else 0
+                                                    gestureMode = 3
                                                 }
                                             }
 
@@ -1969,26 +1849,27 @@ DisposableEffect(hostActivity) {
                                                     // Double-Tap Execution
                                                     lastTapTime = 0L
                                                     if (!isLocked) {
-                                                        when {
-                                                            startX < sWidth * 0.35f -> {
-                                                                if (isGestureSeekEnabled) {
+                                                        if (isGestureSeekEnabled) {
+                                                            when {
+                                                                startX < sWidth * 0.35f -> {
                                                                     onSeekTo(player.currentPosition - 10000)
                                                                     hudType = "DOUBLE_SEEK"
                                                                     hudSeekDelta = -10L
                                                                     scope.launch { delay(700); hudType = null }
                                                                 }
-                                                            }
-                                                            startX > sWidth * 0.65f -> {
-                                                                if (isGestureSeekEnabled) {
+                                                                startX > sWidth * 0.65f -> {
                                                                     onSeekTo(player.currentPosition + 10000)
                                                                     hudType = "DOUBLE_SEEK"
                                                                     hudSeekDelta = 10L
                                                                     scope.launch { delay(700); hudType = null }
                                                                 }
+                                                                else -> {
+                                                                    if (player.isPlaying) player.pause() else player.play()
+                                                                }
                                                             }
-                                                            else -> {
-                                                                if (player.isPlaying) player.pause() else player.play()
-                                                            }
+                                                        } else {
+                                                            // When edge seeking is off, double-tap anywhere toggles play/pause
+                                                            if (player.isPlaying) player.pause() else player.play()
                                                         }
                                                     }
                                                 } else {
@@ -2243,52 +2124,31 @@ DisposableEffect(hostActivity) {
                             if (isSavingSnapshot) return@clickable
                             isSavingSnapshot = true
                             bridge.vibrate(60L)
-                            val snapPosMs = player.currentPosition
-                            val activeSub = subtitleState.getCurrentCue(snapPosMs)
-                            val subFontSp = subtitleState.fontSizeSp
-                            val subColorArgb = subtitleState.fontColor.toArgb()
-                            val subBoxArgb = subtitleState.boxColor.toArgb()
-                            val subOutline = subtitleState.hasOutline
-                            val subYFrac = subtitleState.yFraction
-
                             scope.launch {
                                 try {
-                                    val frame = VideoSnapshotHelper.grabVideoFrame(
-                                        context = context,
-                                        video = video,
-                                        positionMs = snapPosMs,
-                                        hostActivity = hostActivity,
-                                        playerView = playerViewRef
-                                    )
-                                    if (frame == null) {
-                                        bridge.showToast("Could not capture video frame")
-                                        return@launch
-                                    }
-                                    showShutterFlash = true
-                                    launch {
-                                        delay(110L)
-                                        showShutterFlash = false
-                                    }
-                                    val savedName = withContext(Dispatchers.IO) {
-                                        VideoSnapshotHelper.burnSubtitleAndSaveJpeg(
-                                            context = context,
-                                            rawFrame = frame,
-                                            videoName = video.name,
-                                            subtitleText = activeSub,
-                                            fontSizeSp = subFontSp,
-                                            fontColorArgb = subColorArgb,
-                                            boxColorArgb = subBoxArgb,
-                                            hasOutline = subOutline,
-                                            yFraction = subYFrac
-                                        )
-                                    }
-                                    if (savedName != null) {
-                                        bridge.showToast("Saved: Pictures/OmniSnapshots/$savedName")
+                                    showControls = false
+                                    delay(45L)
+                                    val screenBmp = VideoSnapshotHelper.captureScreen(hostActivity)
+                                    if (screenBmp != null) {
+                                        showShutterFlash = true
+                                        launch {
+                                            delay(110L)
+                                            showShutterFlash = false
+                                        }
+                                        val savedName = withContext(Dispatchers.IO) {
+                                            VideoSnapshotHelper.saveJpeg(context, screenBmp, video.name)
+                                        }
+                                        if (savedName != null) {
+                                            bridge.showToast("Saved: Pictures/OmniSnapshots/$savedName")
+                                        } else {
+                                            bridge.showToast("Failed saving snapshot to Gallery")
+                                        }
                                     } else {
-                                        bridge.showToast("Failed saving snapshot to Gallery")
+                                        bridge.showToast("Could not capture screen")
                                     }
                                 } finally {
                                     isSavingSnapshot = false
+                                    showControls = true
                                 }
                             }
                         }
@@ -3665,8 +3525,8 @@ DisposableEffect(hostActivity) {
                     }
 
                     SettingSwitchCard(
-                        title = "Gesture Seeking",
-                        subtitle = "Swipe horizontally or double-tap edges to seek ±10s",
+                        title = "Double-Tap to Seek",
+                        subtitle = "Double-tap left/right edges to seek ±10s. When off, double-tap anywhere plays/pauses",
                         checked = isGestureSeekEnabled,
                         onCheckedChange = onToggleGestureSeek
                     )
