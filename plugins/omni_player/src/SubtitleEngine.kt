@@ -10,6 +10,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -42,6 +47,16 @@ data class SubtitleResult(
 data class SubtitleSearchResponse(
     val results: List<SubtitleResult>,
     val error: String? = null
+)
+data class WhisperSegment(
+    val startSec: Double,
+    val endSec: Double,
+    val text: String
+)
+
+data class WhisperTranscriptionResult(
+    val fullText: String,
+    val segments: List<WhisperSegment>
 )
 
 val SUBTITLE_PRESETS = listOf(
@@ -279,6 +294,58 @@ object GroqAiService {
             "No explanation returned."
         }
     }
+    suspend fun transcribeAudio(
+        context: Context,
+        audioFile: File,
+        model: String = "whisper-large-v3-turbo"
+    ): WhisperTranscriptionResult = withContext(Dispatchers.IO) {
+        val apiKey = getApiKey(context) ?: throw IllegalStateException("Groq API key not set. Please enter your key in AI Settings.")
+
+        val requestBody = okhttp3.MultipartBody.Builder()
+            .setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart(
+                "file",
+                audioFile.name,
+                audioFile.asRequestBody("audio/wav".toMediaType())
+            )
+            .addFormDataPart("model", model)
+            .addFormDataPart("response_format", "verbose_json")
+            .build()
+
+        val req = Request.Builder()
+            .url("https://api.groq.com/openai/v1/audio/transcriptions")
+            .addHeader("Authorization", "Bearer $apiKey")
+            .post(requestBody)
+            .build()
+
+        val resp = httpClient.newCall(req).execute()
+        val respBody = resp.body?.string() ?: ""
+
+        if (!resp.isSuccessful) {
+            val errorMsg = try {
+                JSONObject(respBody).optJSONObject("error")?.optString("message")
+            } catch (_: Exception) { null }
+            throw IllegalStateException(errorMsg ?: "Groq Whisper Error (HTTP ${resp.code})")
+        }
+
+        val json = JSONObject(respBody)
+        val fullText = json.optString("text", "").trim()
+        val segmentsList = mutableListOf<WhisperSegment>()
+        val segArr = json.optJSONArray("segments")
+        if (segArr != null) {
+            for (i in 0 until segArr.length()) {
+                val seg = segArr.getJSONObject(i)
+                segmentsList.add(
+                    WhisperSegment(
+                        startSec = seg.optDouble("start", 0.0),
+                        endSec = seg.optDouble("end", 0.0),
+                        text = seg.optString("text", "").trim()
+                    )
+                )
+            }
+        }
+        WhisperTranscriptionResult(fullText, segmentsList)
+    }
 }
 
 object PlaybackHistoryManager {
@@ -363,6 +430,278 @@ object PlaybackHistoryManager {
 }
 
 object SrtParser {
+object AudioSnippetExtractor {
+    suspend fun extractAudioSlice(
+        context: Context,
+        videoUri: Uri,
+        videoPath: String,
+        startMs: Long,
+        durationMs: Long = 30_000L
+    ): File? = withContext(Dispatchers.IO) {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        var outFile: File? = null
+        try {
+            try {
+                extractor.setDataSource(context, videoUri, null)
+            } catch (_: Exception) {
+                if (videoPath.isNotEmpty()) {
+                    extractor.setDataSource(videoPath)
+                } else {
+                    return@withContext null
+                }
+            }
+
+            var audioTrackIdx = -1
+            var audioFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    audioFormat = format
+                    break
+                }
+            }
+            if (audioTrackIdx < 0 || audioFormat == null) {
+                extractor.release()
+                return@withContext null
+            }
+
+            extractor.selectTrack(audioTrackIdx)
+            val startUs = (startMs.coerceAtLeast(0L)) * 1000L
+            val endUs = startUs + (durationMs * 1000L)
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+
+            val mime = audioFormat.getString(MediaFormat.KEY_MIME) ?: ""
+            decoder = MediaCodec.createDecoderByType(mime)
+            decoder.configure(audioFormat, null, null, 0)
+            decoder.start()
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            var inputEos = false
+            var outputEos = false
+            val rawPcmStream = java.io.ByteArrayOutputStream(1024 * 512)
+
+            var sampleRate = audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channelCount = audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+
+            val timeoutUs = 10_000L
+            val startTime = System.currentTimeMillis()
+            val maxWaitMs = 5000L
+
+            while (!outputEos && (System.currentTimeMillis() - startTime < maxWaitMs)) {
+                if (!inputEos) {
+                    val inIdx = decoder.dequeueInputBuffer(timeoutUs)
+                    if (inIdx >= 0) {
+                        val inBuf = decoder.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            inBuf.clear()
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            val sampleTimeUs = extractor.sampleTime
+
+                            if (sampleSize < 0 || sampleTimeUs > endUs) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputEos = true
+                            } else {
+                                decoder.queueInputBuffer(inIdx, 0, sampleSize, sampleTimeUs, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = decoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                if (outIdx >= 0) {
+                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                        outputEos = true
+                    }
+                    val outBuf = decoder.getOutputBuffer(outIdx)
+                    if (outBuf != null && bufferInfo.size > 0) {
+                        outBuf.position(bufferInfo.offset)
+                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                        val chunk = ByteArray(bufferInfo.size)
+                        outBuf.get(chunk)
+                        rawPcmStream.write(chunk)
+                    }
+                    decoder.releaseOutputBuffer(outIdx, false)
+                } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val newFormat = decoder.outputFormat
+                    sampleRate = newFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channelCount = newFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                }
+            }
+
+            val pcmBytes = rawPcmStream.toByteArray()
+            if (pcmBytes.isEmpty()) return@withContext null
+
+            val downsampledPcm = downsampleTo16kMono(pcmBytes, sampleRate, channelCount)
+            outFile = File(context.cacheDir, "omni_sync_snippet_${System.currentTimeMillis()}.wav")
+            writeWavFile(outFile, downsampledPcm, 16000, 1)
+            outFile
+        } catch (e: Exception) {
+            null
+        } finally {
+            try { decoder?.stop() } catch (_: Exception) {}
+            try { decoder?.release() } catch (_: Exception) {}
+            try { extractor.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun downsampleTo16kMono(inputPcm: ByteArray, inputSampleRate: Int, channels: Int): ByteArray {
+        val totalShorts = inputPcm.size / 2
+        val shortBuf = java.nio.ByteBuffer.wrap(inputPcm).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val inShorts = ShortArray(totalShorts)
+        shortBuf.get(inShorts)
+
+        val frameCount = totalShorts / channels
+        val monoShorts = ShortArray(frameCount)
+        for (i in 0 until frameCount) {
+            var sum = 0
+            for (c in 0 until channels) {
+                sum += inShorts[i * channels + c]
+            }
+            monoShorts[i] = (sum / channels).toShort()
+        }
+
+        if (inputSampleRate == 16000) {
+            val outBuf = java.nio.ByteBuffer.allocate(monoShorts.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            for (s in monoShorts) outBuf.putShort(s)
+            return outBuf.array()
+        }
+
+        val targetSampleRate = 16000
+        val targetCount = ((frameCount.toLong() * targetSampleRate) / inputSampleRate).toInt()
+        val outBuf = java.nio.ByteBuffer.allocate(targetCount * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
+        for (i in 0 until targetCount) {
+            val srcIdx = ((i.toLong() * inputSampleRate) / targetSampleRate).toInt().coerceIn(0, frameCount - 1)
+            outBuf.putShort(monoShorts[srcIdx])
+        }
+        return outBuf.array()
+    }
+
+    private fun writeWavFile(file: File, pcmData: ByteArray, sampleRate: Int, channels: Int) {
+        val totalDataLen = pcmData.size + 36
+        val byteRate = sampleRate * channels * 2
+        val header = ByteArray(44)
+
+        header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte(); header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
+        header[4] = (totalDataLen and 0xff).toByte()
+        header[5] = ((totalDataLen shr 8) and 0xff).toByte()
+        header[6] = ((totalDataLen shr 16) and 0xff).toByte()
+        header[7] = ((totalDataLen shr 24) and 0xff).toByte()
+        header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte(); header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
+        header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte(); header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
+        header[16] = 16; header[17] = 0; header[18] = 0; header[19] = 0
+        header[20] = 1; header[21] = 0 // PCM
+        header[22] = channels.toByte(); header[23] = 0
+        header[24] = (sampleRate and 0xff).toByte()
+        header[25] = ((sampleRate shr 8) and 0xff).toByte()
+        header[26] = ((sampleRate shr 16) and 0xff).toByte()
+        header[27] = ((sampleRate shr 24) and 0xff).toByte()
+        header[28] = (byteRate and 0xff).toByte()
+        header[29] = ((byteRate shr 8) and 0xff).toByte()
+        header[30] = ((byteRate shr 16) and 0xff).toByte()
+        header[31] = ((byteRate shr 24) and 0xff).toByte()
+        header[32] = (channels * 2).toByte(); header[33] = 0
+        header[34] = 16; header[35] = 0 // 16 bits
+        header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte(); header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
+        header[40] = (pcmData.size and 0xff).toByte()
+        header[41] = ((pcmData.size shr 8) and 0xff).toByte()
+        header[42] = ((pcmData.size shr 16) and 0xff).toByte()
+        header[43] = ((pcmData.size shr 24) and 0xff).toByte()
+
+        FileOutputStream(file).use { fos ->
+            fos.write(header)
+            fos.write(pcmData)
+        }
+    }
+}
+
+object SubtitleMatcher {
+    private fun normalize(str: String): String {
+        return str.lowercase(java.util.Locale.US)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    fun findBestSyncOffset(
+        cues: List<SubtitleCue>,
+        whisperResult: WhisperTranscriptionResult,
+        audioStartMs: Long
+    ): Float? {
+        if (cues.isEmpty()) return null
+
+        val candidateOffsets = mutableListOf<Float>()
+
+        for (seg in whisperResult.segments) {
+            val normSeg = normalize(seg.text)
+            val words = normSeg.split(" ").filter { it.length > 2 }
+            if (words.size < 2) continue
+
+            val audioSpokenTimeMs = audioStartMs + (seg.startSec * 1000.0).toLong()
+
+            var bestCue: SubtitleCue? = null
+            var bestScore = 0.0
+
+            for (cue in cues) {
+                val normCue = normalize(cue.text)
+                if (normCue.isEmpty()) continue
+
+                val score = when {
+                    normCue == normSeg -> 1.0
+                    normCue.contains(normSeg) || normSeg.contains(normCue) -> 0.85
+                    else -> {
+                        val cueWords = normCue.split(" ").filter { it.length > 2 }.toSet()
+                        val common = words.count { cueWords.contains(it) }
+                        if (common >= 2) common.toDouble() / maxOf(words.size, cueWords.size) else 0.0
+                    }
+                }
+
+                if (score > bestScore && score >= 0.5) {
+                    bestScore = score
+                    bestCue = cue
+                }
+            }
+
+            if (bestCue != null) {
+                val offsetSec = (bestCue.startMs - audioSpokenTimeMs) / 1000f
+                candidateOffsets.add(offsetSec)
+            }
+        }
+
+        if (candidateOffsets.isEmpty() && whisperResult.fullText.isNotBlank()) {
+            val normFull = normalize(whisperResult.fullText)
+            val fullWords = normFull.split(" ").filter { it.length > 2 }
+            if (fullWords.size >= 3) {
+                for (cue in cues) {
+                    val normCue = normalize(cue.text)
+                    if (normCue.length > 8 && normFull.contains(normCue)) {
+                        val approxAudioTimeMs = audioStartMs + 10_000L
+                        return (cue.startMs - approxAudioTimeMs) / 1000f
+                    }
+                }
+            }
+        }
+
+        if (candidateOffsets.isEmpty()) return null
+
+        val clusters = mutableListOf<MutableList<Float>>()
+        for (off in candidateOffsets) {
+            val cluster = clusters.firstOrNull { c -> kotlin.math.abs(c.average().toFloat() - off) <= 1.5f }
+            if (cluster != null) {
+                cluster.add(off)
+            } else {
+                clusters.add(mutableListOf(off))
+            }
+        }
+
+        val bestCluster = clusters.maxByOrNull { it.size } ?: return candidateOffsets.first()
+        return (bestCluster.average().toFloat() * 10f).toInt() / 10f
+    }
+}
     fun parse(text: String): List<SubtitleCue> {
         val list = mutableListOf<SubtitleCue>()
         val normalized = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n")
