@@ -67,6 +67,7 @@ class MusicAudioRecorder {
 
     @Volatile private var activeTake: ActiveRecordingTake? = null
     @Volatile private var recordedBytesCount = 0L
+    @Volatile private var dynamicExpectedDurationMs = 0L
     @Volatile private var wasInterrupted = false
     @Volatile private var isVoluntaryProjectionStop = false
     @Volatile private var lastCompletedTrackId = ""
@@ -122,16 +123,26 @@ class MusicAudioRecorder {
     /**
      * Automatically pops permission dialog once on launch unless already armed or declined this session.
      */
-    fun requestAutoArm(context: Context, bridge: HostBridge, forceManual: Boolean = false) {
+    fun requestAutoArm(context: Context, bridge: HostBridge, forceManual: Boolean = false, onComplete: (Boolean) -> Unit = {}) {
         attach(context, bridge)
-        if (isArmed && mediaProjection != null) return
-        if (!forceManual && userDeclinedThisSession) return
-        if (isPromptInFlight) return
+        if (isArmed && mediaProjection != null) {
+            onComplete(true)
+            return
+        }
+        if (!forceManual && userDeclinedThisSession) {
+            onComplete(false)
+            return
+        }
+        if (isPromptInFlight) {
+            onComplete(false)
+            return
+        }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             userDeclinedThisSession = true
             recorderState = RecorderState.DECLINED
             bridge.log("MUSIC_REC", "Internal audio capture requires Android 10+. Streaming only.")
+            onComplete(false)
             return
         }
 
@@ -143,6 +154,7 @@ class MusicAudioRecorder {
                 isArmed = false
                 recorderState = RecorderState.DECLINED
                 bridge.log("MUSIC_REC", "Record Audio denied -> Playing music only.")
+                onComplete(false)
                 return@requestPermission
             }
 
@@ -164,11 +176,13 @@ class MusicAudioRecorder {
                             bridge.acquireWakeLock("OmniMusicRecorder")
                             bridge.log("MUSIC_REC", "🎙️ Auto-capture armed! Songs played from 0:00 will save offline.")
                             bridge.showToast("🎙️ Tape Armed: Tracks saved automatically!")
+                            onComplete(true)
                         } else {
                             userDeclinedThisSession = true
                             isArmed = false
                             recorderState = RecorderState.DECLINED
                             bridge.log("MUSIC_REC_WARN", "MediaProjection returned null. Playing music only.")
+                            onComplete(false)
                         }
                     }
                 } else {
@@ -177,6 +191,7 @@ class MusicAudioRecorder {
                     isArmed = false
                     recorderState = RecorderState.DECLINED
                     bridge.log("MUSIC_REC", "MediaProjection declined by Mister X -> Streaming only.")
+                    onComplete(false)
                 }
             }
         }
@@ -254,6 +269,12 @@ class MusicAudioRecorder {
         }
         if (isArmed && mediaProjection != null && targetSeconds > 3.5f) {
             recorderState = RecorderState.WAITING_CLEAN_START
+        }
+    }
+    fun updateExpectedDuration(durationMs: Long) {
+        if (isRecording && dynamicExpectedDurationMs <= 0L && durationMs > 0L) {
+            dynamicExpectedDurationMs = durationMs
+            activeBridge?.log("MUSIC_REC", "⏱️ Synced live track duration: ${durationMs}ms")
         }
     }
 
@@ -375,6 +396,7 @@ class MusicAudioRecorder {
                 audioRecord = record
                 activeTake = take
                 recordedBytesCount = 0L
+                dynamicExpectedDurationMs = expectedDurationMs
                 wasInterrupted = false
                 isRecording = true
                 lastDiscardInfo = null
@@ -398,8 +420,9 @@ class MusicAudioRecorder {
                             recordedBytesCount += read
 
                             val recMs = (recordedBytesCount * 1000L) / (44100 * 2 * 2)
-                            if (expectedDurationMs > 0L && recMs >= expectedDurationMs - 200L) {
-                                activeBridge?.log("MUSIC_REC", "🎯 [AUTO-COMMIT] Reached target duration (${recMs}ms/${expectedDurationMs}ms).")
+                            val targetMs = dynamicExpectedDurationMs
+                            if (targetMs > 0L && recMs >= targetMs - 200L) {
+                                activeBridge?.log("MUSIC_REC", "🎯 [AUTO-COMMIT] Reached target duration (${recMs}ms/${targetMs}ms).")
                                 normalExit = true
                                 finalizeCurrentRecording("Reached expected track duration", naturalEnd = true)
                                 break
@@ -463,7 +486,7 @@ class MusicAudioRecorder {
             val temp = take.tempFile
             val totalPcmBytes = (temp.length() - 44L).coerceAtLeast(0L)
             val recordedDurationMs = (totalPcmBytes * 1000L) / (44100 * 2 * 2)
-            val targetLength = take.expectedDurationMs
+            val targetLength = if (dynamicExpectedDurationMs > 0L) dynamicExpectedDurationMs else take.expectedDurationMs
 
             val isDurationComplete = when {
                 recordedDurationMs < 5000L -> false
