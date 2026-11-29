@@ -1570,6 +1570,7 @@ class OmniPlayerPlugin : PluginEntry() {
         var currentResizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
         var isMuted by remember { mutableStateOf(false) }
         var currentOrientation by remember { mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_SENSOR) }
+        var rotationStep by remember { mutableIntStateOf(0) }
         val currentConfig = LocalConfiguration.current
         val isLandscape = currentConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
@@ -2467,23 +2468,72 @@ DisposableEffect(hostActivity) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(start = 12.dp, top = 4.dp)
                             ) {
+                                val isRotationLocked = rotationStep == 1 || rotationStep == 3
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color.Black.copy(alpha = 0.6f),
-                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.2f)),
+                                    color = if (isRotationLocked) Color(0xFF00E676).copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.6f),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (isRotationLocked) Color(0xFF00E676) else Color.White.copy(alpha = 0.2f)
+                                    ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            currentOrientation = if (isLandscape) {
-                                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                            } else {
-                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                            bridge.vibrate(35L)
+                                            when (rotationStep) {
+                                                0 -> {
+                                                    rotationStep = 1
+                                                    val target = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                                    currentOrientation = target
+                                                    bridge.setScreenOrientation(target)
+                                                    hudInfoText = if (isLandscape) "Locked: Landscape" else "Locked: Portrait"
+                                                }
+                                                1 -> {
+                                                    rotationStep = 2
+                                                    val target = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                                    currentOrientation = target
+                                                    bridge.setScreenOrientation(target)
+                                                    hudInfoText = if (isLandscape) "Rotated to Portrait" else "Rotated to Landscape"
+                                                }
+                                                2 -> {
+                                                    rotationStep = 3
+                                                    val target = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                                    currentOrientation = target
+                                                    bridge.setScreenOrientation(target)
+                                                    hudInfoText = if (isLandscape) "Locked: Landscape" else "Locked: Portrait"
+                                                }
+                                                else -> {
+                                                    rotationStep = 0
+                                                    currentOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+                                                    bridge.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR)
+                                                    hudInfoText = "Rotation: Auto (Sensor)"
+                                                }
                                             }
-                                            bridge.setScreenOrientation(currentOrientation)
+                                            hudType = "INFO"
+                                            scope.launch {
+                                                delay(1000)
+                                                if (hudType == "INFO") hudType = null
+                                            }
                                         }
                                 ) {
-                                    Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                        CineRotateIcon(tint = Color.White)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        CineOrientationIcon(
+                                            isLandscape = isLandscape,
+                                            isLocked = isRotationLocked,
+                                            isAuto = rotationStep == 0,
+                                            tint = if (isRotationLocked) Color(0xFF00E676) else Color.White
+                                        )
+                                        if (isRotationLocked) {
+                                            CineLockIcon(
+                                                isLocked = true,
+                                                tint = Color(0xFF00E676),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
                                     }
                                 }
 
