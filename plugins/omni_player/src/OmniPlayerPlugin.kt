@@ -2924,6 +2924,85 @@ DisposableEffect(hostActivity) {
                 modifier = Modifier.fillMaxSize()
             )
 
+            fun triggerAiAutoSync() {
+                if (!GroqAiService.isKeyConfigured(context)) {
+                    bridge.showToast("Groq API Key required. Opening Settings...")
+                    activeSubtitleModal = "GROQ_KEY"
+                    return
+                }
+                if (subtitleState.cues.isEmpty()) {
+                    bridge.showToast("No subtitles loaded to sync!")
+                    return
+                }
+
+                val currentPlayPos = player.currentPosition
+                val startMs = (currentPlayPos - 10_000L).coerceAtLeast(0L)
+
+                hudInfoText = "🎙️ Snapping 30s audio..."
+                hudType = "INFO"
+
+                scope.launch {
+                    try {
+                        val audioFile = AudioSnippetExtractor.extractAudioSlice(
+                            context = context,
+                            videoUri = video.uri,
+                            videoPath = video.path,
+                            startMs = startMs,
+                            durationMs = 30_000L
+                        )
+
+                        if (audioFile == null || audioFile.length() < 1000L) {
+                            hudInfoText = "❌ Audio track extract failed"
+                            bridge.showToast("Could not extract audio track from video")
+                            return@launch
+                        }
+
+                        hudInfoText = "⚡ Transcribing with Groq..."
+
+                        val whisperResult = GroqAiService.transcribeAudio(
+                            context = context,
+                            audioFile = audioFile,
+                            model = "whisper-large-v3-turbo"
+                        )
+
+                        try { audioFile.delete() } catch (_: Exception) {}
+
+                        if (whisperResult.fullText.isBlank()) {
+                            hudInfoText = "⚠️ No dialogue detected in clip"
+                            bridge.showToast("No dialogue detected in that 30s clip. Try when characters talk.")
+                            return@launch
+                        }
+
+                        hudInfoText = "🔍 Matching subtitles..."
+                        val offset = SubtitleMatcher.findBestSyncOffset(
+                            cues = subtitleState.cues,
+                            whisperResult = whisperResult,
+                            audioStartMs = startMs
+                        )
+
+                        if (offset != null) {
+                            subtitleState.delaySec = offset
+                            persistSubtitleImmediately()
+                            bridge.vibrate(60L)
+                            val sign = if (offset >= 0) "+$offset" else "$offset"
+                            hudInfoText = "✅ Auto-Synced! (${sign}s)"
+                            bridge.showToast("✅ Auto-Synced! Offset: ${sign}s")
+                        } else {
+                            hudInfoText = "⚠️ No matching lines in subtitle"
+                            bridge.showToast("Could not find dialogue match in subtitle file.")
+                        }
+                    } catch (e: Exception) {
+                        hudInfoText = "❌ Sync error: ${e.message}"
+                        bridge.showToast("Auto-Sync error: ${e.message}")
+                    } finally {
+                        scope.launch {
+                            delay(1800)
+                            if (hudType == "INFO") hudType = null
+                        }
+                    }
+                }
+            }
+
             // --- FLOATING SUBTITLE DELAY ADJUSTER (Screenshot 2) ---
             if (!isInPip && isDelayWidgetVisible) {
                 Box(
@@ -2934,6 +3013,7 @@ DisposableEffect(hostActivity) {
                     SubtitleDelayWidget(
                         subtitleState = subtitleState,
                         onDelayChanged = { persistSubtitleImmediately() },
+                        onTriggerAutoSync = { triggerAiAutoSync() },
                         onClose = { isDelayWidgetVisible = false }
                     )
                 }
@@ -2970,6 +3050,10 @@ DisposableEffect(hostActivity) {
                         onOpenDelay = {
                             activeSubtitleModal = null
                             isDelayWidgetVisible = true
+                        },
+                        onTriggerAutoSync = {
+                            activeSubtitleModal = null
+                            triggerAiAutoSync()
                         },
                         onOpenAiSettings = {
                             activeSubtitleModal = "GROQ_KEY"
