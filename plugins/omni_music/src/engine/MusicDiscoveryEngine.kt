@@ -131,6 +131,32 @@ object MusicDiscoveryEngine {
         TrackItem("aircAruvnKk", "But What Is a Neural Network?", "3Blue1Brown", "19:13", "https://img.youtube.com/vi/aircAruvnKk/hqdefault.jpg"),
         TrackItem("linlz7-Pnvw", "Switzerland in 8K Ultra HD", "Scenic Relaxation", "15:42", "https://img.youtube.com/vi/linlz7-Pnvw/hqdefault.jpg")
     )
+    fun fetchAutocompleteSuggestions(query: String): List<String> {
+        val clean = query.trim()
+        if (clean.length < 2) return emptyList()
+        return try {
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", WEB_USER_AGENT)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val raw = resp.body?.string() ?: return emptyList()
+                val arr = JSONArray(raw)
+                val suggestionsArr = arr.optJSONArray(1) ?: return emptyList()
+                val out = mutableListOf<String>()
+                for (i in 0 until minOf(suggestionsArr.length(), 7)) {
+                    val item = suggestionsArr.optString(i, "").trim()
+                    if (item.isNotEmpty()) out.add(item)
+                }
+                out
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     fun search(query: String, logger: (String, String) -> Unit): Pair<List<TrackItem>, String?> {
         val clean = query.trim()
