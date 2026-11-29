@@ -2,6 +2,7 @@ package com.omni.plugin.music.recorder
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -17,6 +18,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +60,7 @@ class MusicAudioRecorder {
     var isRecording by mutableStateOf(false)
     var userDeclinedThisSession by mutableStateOf(false)
     var hasPromptedThisSession by mutableStateOf(false)
+    var needsReArmAfterRevoke by mutableStateOf(false)
     var recorderState by mutableStateOf(RecorderState.IDLE)
 
     var activeSavingInfo by mutableStateOf<SavingInfo?>(null)
@@ -140,6 +143,11 @@ class MusicAudioRecorder {
             onComplete(false)
             return
         }
+        if (!forceManual && !isDeviceInteractiveAndUnlocked(context)) {
+            bridge.log("MUSIC_REC", "⏳ Screen locked/off -> Deferring re-arm prompt until resume.")
+            onComplete(false)
+            return
+        }
 
         if (!forceManual) {
             hasPromptedThisSession = true
@@ -179,6 +187,7 @@ class MusicAudioRecorder {
                             mediaProjection = mp
                             isArmed = true
                             userDeclinedThisSession = false
+                            needsReArmAfterRevoke = false
                             recorderState = RecorderState.ARMED_LISTENING
                             bridge.acquireWakeLock("OmniMusicRecorder")
                             bridge.log("MUSIC_REC", "🎙️ Auto-capture armed! Songs played from 0:00 will save offline.")
@@ -186,6 +195,7 @@ class MusicAudioRecorder {
                             onComplete(true)
                         } else {
                             userDeclinedThisSession = true
+                            needsReArmAfterRevoke = false
                             isArmed = false
                             recorderState = RecorderState.DECLINED
                             bridge.log("MUSIC_REC_WARN", "MediaProjection returned null. Playing music only.")
@@ -195,6 +205,7 @@ class MusicAudioRecorder {
                 } else {
                     isPromptInFlight = false
                     userDeclinedThisSession = true
+                    needsReArmAfterRevoke = false
                     isArmed = false
                     recorderState = RecorderState.DECLINED
                     bridge.log("MUSIC_REC", "MediaProjection declined by Mister X -> Streaming only.")
@@ -224,8 +235,28 @@ class MusicAudioRecorder {
         }
     }
 
+    private fun isDeviceInteractiveAndUnlocked(context: Context): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            val interactive = pm?.isInteractive ?: true
+            val locked = km?.isKeyguardLocked ?: false
+            interactive && !locked
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun checkPendingReArmOnResume(context: Context, bridge: HostBridge) {
+        if (needsReArmAfterRevoke && !isArmed && !userDeclinedThisSession && isDeviceInteractiveAndUnlocked(context)) {
+            bridge.log("MUSIC_REC", "🔄 Resumed after sudden revocation -> Prompting to re-arm tape.")
+            requestAutoArm(context, bridge)
+        }
+    }
+
     private fun handleProjectionRevoked() {
         Handler(Looper.getMainLooper()).post {
+            val wasArmed = isArmed
             if (isRecording) {
                 abortAndDiscard("Capture permission revoked by OS")
             }
@@ -235,6 +266,20 @@ class MusicAudioRecorder {
             recorderState = RecorderState.IDLE
             activeBridge?.stopProjectionService()
             activeBridge?.releaseWakeLock()
+
+            if (wasArmed && !userDeclinedThisSession) {
+                hasPromptedThisSession = false
+                needsReArmAfterRevoke = true
+                val ctx = activeContext
+                val bridge = activeBridge
+                if (ctx != null && bridge != null && isDeviceInteractiveAndUnlocked(ctx)) {
+                    bridge.log("MUSIC_REC", "🔄 Capture suddenly revoked while active -> Re-prompting Mister X!")
+                    bridge.showToast("⚠️ Recording interrupted — please allow capture again")
+                    requestAutoArm(ctx, bridge)
+                } else {
+                    activeBridge?.log("MUSIC_REC", "🔄 Capture revoked while screen locked/off -> Will prompt on resume.")
+                }
+            }
         }
     }
 
