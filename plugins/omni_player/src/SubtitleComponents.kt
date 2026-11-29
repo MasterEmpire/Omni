@@ -39,6 +39,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -491,6 +494,42 @@ fun SubtitleStyleSheet(
 // 3. FLOATING SUBTITLE DELAY CONTROLLER (Screenshot 2)
 // ========================================================
 
+private fun Modifier.repeatingClickable(
+    initialDelayMs: Long = 320L,
+    repeatIntervalMs: Long = 65L,
+    onClick: () -> Unit
+): Modifier = pointerInput(onClick) {
+    coroutineScope {
+        awaitPointerEventScope {
+            while (true) {
+                val down = awaitPointerEvent(PointerEventPass.Main)
+                if (down.type != PointerEventType.Press) continue
+                val downChange = down.changes.firstOrNull() ?: continue
+                downChange.consume()
+                onClick()
+
+                val job = launch {
+                    delay(initialDelayMs)
+                    while (isActive) {
+                        onClick()
+                        delay(repeatIntervalMs)
+                    }
+                }
+
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == downChange.id } ?: break
+                    if (event.type == PointerEventType.Release) {
+                        change.consume()
+                        break
+                    }
+                }
+                job.cancel()
+            }
+        }
+    }
+}
+
 @Composable
 fun SubtitleDelayWidget(
     subtitleState: SubtitleState,
@@ -526,7 +565,7 @@ fun SubtitleDelayWidget(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable {
+                    .repeatingClickable {
                         val rounded = (subtitleState.delaySec - 0.1f)
                         subtitleState.delaySec = String.format(Locale.US, "%.1f", rounded).toFloat()
                         onDelayChanged()
@@ -567,7 +606,7 @@ fun SubtitleDelayWidget(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable {
+                    .repeatingClickable {
                         val rounded = (subtitleState.delaySec + 0.1f)
                         subtitleState.delaySec = String.format(Locale.US, "%.1f", rounded).toFloat()
                         onDelayChanged()
