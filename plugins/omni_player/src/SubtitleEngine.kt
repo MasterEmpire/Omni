@@ -429,7 +429,6 @@ object PlaybackHistoryManager {
     }
 }
 
-object SrtParser {
 object AudioSnippetExtractor {
     suspend fun extractAudioSlice(
         context: Context,
@@ -757,6 +756,8 @@ object SubtitleMatcher {
         return (bestCluster.average().toFloat() * 10f).toInt() / 10f
     }
 }
+
+object SrtParser {
     fun parse(text: String): List<SubtitleCue> {
         val list = mutableListOf<SubtitleCue>()
         val normalized = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n")
