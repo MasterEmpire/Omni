@@ -2,6 +2,7 @@ package com.omni.plugin.music
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -99,8 +100,23 @@ class OmniMusicPlugin : PluginEntry() {
     private var pendingTrackToPlay by mutableStateOf<TrackItem?>(null)
     private var trackWasSeeked by mutableStateOf(false)
     private var autoPlayNextEnabled by mutableStateOf(true)
+    private var isShuffleEnabled by mutableStateOf(false)
     private var playQueue by mutableStateOf(MusicDiscoveryEngine.allCuratedTracks)
     private var currentQueueIndex by mutableIntStateOf(0)
+    private var showQueueSheet by mutableStateOf(false)
+
+    // Favorites, Recent Searches & Autocomplete
+    private var favoriteTracks by mutableStateOf(listOf<TrackItem>())
+    private var favoriteIds by mutableStateOf(setOf<String>())
+    private var recentSearches by mutableStateOf(listOf<String>())
+    private var searchSuggestions by mutableStateOf(listOf<String>())
+
+    // Native IFrame Fullscreen & Sleep Timer
+    private var fullscreenCustomView by mutableStateOf<View?>(null)
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var sleepTimerLabel by mutableStateOf("Off")
+    private var sleepTimerRemainingSec by mutableIntStateOf(0)
+    private var sleepAtEndOfTrack by mutableStateOf(false)
 
     // Offline Vault Player State
     private var activeVaultTrack by mutableStateOf<VaultTrack?>(null)
@@ -152,10 +168,19 @@ class OmniMusicPlugin : PluginEntry() {
 
         bridge.setOnBackPressedHandler {
             when {
+                fullscreenCustomView != null -> {
+                    exitFullscreen()
+                    true
+                }
+                showQueueSheet -> {
+                    showQueueSheet = false
+                    true
+                }
                 activeSearchQuery.isNotEmpty() || searchResults.isNotEmpty() || searchError != null -> {
                     activeSearchQuery = ""
                     searchResults = emptyList()
                     searchError = null
+                    searchSuggestions = emptyList()
                     true
                 }
                 currentTab != 0 -> {
@@ -178,6 +203,32 @@ class OmniMusicPlugin : PluginEntry() {
                 ) {
                     LaunchedEffect(Unit) {
                         reloadVault(context)
+                    }
+
+                    LaunchedEffect(sleepTimerRemainingSec) {
+                        if (sleepTimerRemainingSec > 0) {
+                            delay(1000L)
+                            if (sleepTimerRemainingSec == 1) {
+                                sleepTimerRemainingSec = 0
+                                sleepTimerLabel = "Off"
+                                triggerSleepPause()
+                            } else if (sleepTimerRemainingSec > 1) {
+                                sleepTimerRemainingSec -= 1
+                            }
+                        }
+                    }
+
+                    if (fullscreenCustomView != null) {
+                        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                            AndroidView(
+                                factory = {
+                                    val v = fullscreenCustomView!!
+                                    (v.parent as? android.view.ViewGroup)?.removeView(v)
+                                    v
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
 
                     LaunchedEffect(recorder.vaultRefreshSignal) {
@@ -207,6 +258,7 @@ class OmniMusicPlugin : PluginEntry() {
 
     override fun onStop(context: Context) {
         isPluginStopped = true
+        exitFullscreen()
         activeBridge?.log("MUSIC_LIFECYCLE", "🛑 Omni Music stopping. Saving telemetry & disarming tape...")
         saveStatsToDisk(context)
         activeBridge?.let { recorder.disarm(it) }
@@ -263,7 +315,11 @@ class OmniMusicPlugin : PluginEntry() {
                     } else if (playbackState == Player.STATE_ENDED) {
                         isVaultPlaying = false
                         vaultPositionMs = 0L
-                        if (autoPlayNextEnabled && isOfflineDeckActive) {
+                        if (sleepAtEndOfTrack) {
+                            sleepAtEndOfTrack = false
+                            sleepTimerLabel = "Off"
+                            activeBridge?.showToast("🌙 Sleep Timer stopped playback")
+                        } else if (autoPlayNextEnabled && isOfflineDeckActive) {
                             playNextVaultTrack(context)
                         }
                     }
@@ -291,7 +347,13 @@ class OmniMusicPlugin : PluginEntry() {
     private fun playNextVaultTrack(context: Context) {
         if (vaultTracks.isEmpty()) return
         val curIdx = vaultTracks.indexOfFirst { it.file.absolutePath == activeVaultTrack?.file?.absolutePath }
-        val nextIdx = if (curIdx >= 0 && curIdx + 1 < vaultTracks.size) curIdx + 1 else 0
+        val nextIdx = if (isShuffleEnabled && vaultTracks.size > 1) {
+            var r = (0 until vaultTracks.size).random()
+            while (r == curIdx) r = (0 until vaultTracks.size).random()
+            r
+        } else {
+            if (curIdx >= 0 && curIdx + 1 < vaultTracks.size) curIdx + 1 else 0
+        }
         playVaultTrack(context, vaultTracks[nextIdx])
     }
 
@@ -345,6 +407,24 @@ class OmniMusicPlugin : PluginEntry() {
                     val line = consoleMessage?.lineNumber() ?: 0
                     activeBridge?.log("MUSIC_CONSOLE", "[$level] $msg ($source:$line)")
                     return true
+                }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) return
+                    if (fullscreenCustomView != null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    activeBridge?.log("MUSIC_FULLSCREEN", "🖥️ Entering IFrame Fullscreen")
+                    fullscreenCustomView = view
+                    fullscreenCallback = callback
+                    activeBridge?.setImmersiveMode(true)
+                    activeBridge?.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+                }
+
+                override fun onHideCustomView() {
+                    activeBridge?.log("MUSIC_FULLSCREEN", "📱 Exiting IFrame Fullscreen")
+                    exitFullscreen()
                 }
             }
 
@@ -424,8 +504,9 @@ class OmniMusicPlugin : PluginEntry() {
                         }
                     </script>
                     <iframe id="player"
-                            src="https://www.youtube.com/embed/$initialVideoId?enablejsapi=1&origin=$appOrigin&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3"
-                            allow="autoplay; encrypted-media; picture-in-picture"
+                            src="https://www.youtube.com/embed/$initialVideoId?enablejsapi=1&origin=$appOrigin&fs=1&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3"
+                            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                            allowfullscreen="true"
                             referrerpolicy="strict-origin-when-cross-origin"
                             onload="onIframeLoad()">
                     </iframe>
@@ -607,7 +688,11 @@ class OmniMusicPlugin : PluginEntry() {
                         }
                         currentPlayingTrack?.let { recordCompletedPlay(it, trackDurationSec.roundToInt()) }
 
-                        if (autoPlayNextEnabled && playQueue.isNotEmpty()) {
+                        if (sleepAtEndOfTrack) {
+                            sleepAtEndOfTrack = false
+                            sleepTimerLabel = "Off"
+                            activeBridge?.showToast("🌙 Sleep Timer stopped playback")
+                        } else if (autoPlayNextEnabled && playQueue.isNotEmpty()) {
                             activeBridge?.log("MUSIC_QUEUE", "⏭️ Track ended -> Auto-playing next track in queue.")
                             playNextInQueue()
                         }
@@ -710,9 +795,59 @@ class OmniMusicPlugin : PluginEntry() {
         }
     }
 
+    private fun exitFullscreen() {
+        val cb = fullscreenCallback
+        fullscreenCallback = null
+        fullscreenCustomView = null
+        try { cb?.onCustomViewHidden() } catch (_: Exception) {}
+        activeBridge?.setImmersiveMode(false)
+        activeBridge?.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+    }
+
+    private fun triggerSleepPause() {
+        if (isOfflineDeckActive) {
+            exoPlayer?.pause()
+        } else {
+            pause()
+        }
+        activeBridge?.showToast("🌙 Sleep Timer paused playback")
+    }
+
+    private fun setSleepTimer(label: String, minutes: Int, atEndOfTrack: Boolean = false) {
+        sleepTimerLabel = label
+        sleepAtEndOfTrack = atEndOfTrack
+        sleepTimerRemainingSec = if (!atEndOfTrack && minutes > 0) minutes * 60 else 0
+        activeBridge?.showToast(
+            when {
+                atEndOfTrack -> "🌙 Sleep after this track"
+                minutes > 0 -> "🌙 Sleep timer set for ${minutes}m"
+                else -> "Sleep timer turned off"
+            }
+        )
+    }
+
+    private fun toggleFavorite(track: TrackItem) {
+        if (favoriteIds.contains(track.id)) {
+            favoriteTracks = favoriteTracks.filterNot { it.id == track.id }
+            favoriteIds = favoriteIds - track.id
+            activeBridge?.showToast("Removed from Liked")
+        } else {
+            favoriteTracks = listOf(track) + favoriteTracks.filterNot { it.id == track.id }
+            favoriteIds = favoriteIds + track.id
+            activeBridge?.showToast("❤️ Added to Liked")
+        }
+        activeBridge?.let { saveStatsToDisk(it.getPluginDir()) }
+    }
+
     private fun playNextInQueue() {
         if (playQueue.isEmpty()) return
-        val nextIdx = if (currentQueueIndex + 1 < playQueue.size) currentQueueIndex + 1 else 0
+        val nextIdx = if (isShuffleEnabled && playQueue.size > 1) {
+            var r = (0 until playQueue.size).random()
+            while (r == currentQueueIndex) r = (0 until playQueue.size).random()
+            r
+        } else {
+            if (currentQueueIndex + 1 < playQueue.size) currentQueueIndex + 1 else 0
+        }
         currentQueueIndex = nextIdx
         playTrack(playQueue[nextIdx], queueContext = null, switchTabToPlayer = false)
     }
@@ -764,6 +899,12 @@ class OmniMusicPlugin : PluginEntry() {
 
         activeSearchQuery = clean
         searchError = null
+        searchSuggestions = emptyList()
+
+        if (!clean.contains("youtu.be/") && !clean.contains("watch?v=")) {
+            recentSearches = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(12)
+            activeBridge?.let { saveStatsToDisk(it.getPluginDir()) }
+        }
 
         if (clean.contains("youtu.be/") || clean.contains("watch?v=")) {
             val videoId = clean.substringAfterLast("/").substringAfter("v=").take(11)
@@ -859,6 +1000,31 @@ class OmniMusicPlugin : PluginEntry() {
                     )
                 }
                 historyList = list
+
+                val favArr = json.optJSONArray("favorites") ?: JSONArray()
+                val favList = mutableListOf<TrackItem>()
+                for (i in 0 until favArr.length()) {
+                    val o = favArr.getJSONObject(i)
+                    favList.add(
+                        TrackItem(
+                            id = o.getString("id"),
+                            title = o.getString("title"),
+                            artist = o.getString("artist"),
+                            durationText = o.optString("durationText", ""),
+                            thumbnailUrl = o.optString("thumbnailUrl", "")
+                        )
+                    )
+                }
+                favoriteTracks = favList
+                favoriteIds = favList.map { it.id }.toSet()
+
+                val recArr = json.optJSONArray("recentSearches") ?: JSONArray()
+                val recList = mutableListOf<String>()
+                for (i in 0 until recArr.length()) {
+                    val s = recArr.optString(i, "").trim()
+                    if (s.isNotEmpty()) recList.add(s)
+                }
+                recentSearches = recList
             }
         } catch (_: Exception) {}
     }
@@ -891,6 +1057,22 @@ class OmniMusicPlugin : PluginEntry() {
                     arr.put(obj)
                 }
                 put("history", arr)
+
+                val favArr = JSONArray()
+                favoriteTracks.forEach { t ->
+                    favArr.put(JSONObject().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("artist", t.artist)
+                        put("durationText", t.durationText)
+                        put("thumbnailUrl", t.thumbnailUrl)
+                    })
+                }
+                put("favorites", favArr)
+
+                val recArr = JSONArray()
+                recentSearches.forEach { recArr.put(it) }
+                put("recentSearches", recArr)
             }
             statsFile.writeText(json.toString(2), Charsets.UTF_8)
         } catch (_: Exception) {}
@@ -1017,6 +1199,9 @@ class OmniMusicPlugin : PluginEntry() {
                     )
                 }
             }
+        }
+        if (showQueueSheet) {
+            UpNextQueueDialog(context)
         }
     }
 
@@ -1157,6 +1342,18 @@ class OmniMusicPlugin : PluginEntry() {
                     )
                 }
                 Row(
+                    modifier = Modifier.fillMaxWidth().clickable { isShuffleEnabled = !isShuffleEnabled },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Shuffle Queue", color = Color.White, fontSize = 12.sp)
+                    Switch(
+                        checked = isShuffleEnabled,
+                        onCheckedChange = { isShuffleEnabled = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color(0xFF1DB954))
+                    )
+                }
+                Row(
                     modifier = Modifier.fillMaxWidth().clickable { isVideoMode = !isVideoMode },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -1167,6 +1364,51 @@ class OmniMusicPlugin : PluginEntry() {
                         onCheckedChange = { isVideoMode = it },
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color(0xFF1DB954))
                     )
+                }
+
+                HorizontalDivider(color = Color(0xFF30363D))
+
+                // Sleep Timer Selector
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("SLEEP TIMER", color = Color(0xFF8B949E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    val timerText = when {
+                        sleepAtEndOfTrack -> "End of Track"
+                        sleepTimerRemainingSec > 0 -> formatSeconds(sleepTimerRemainingSec)
+                        else -> "Off"
+                    }
+                    Text(timerText, color = if (timerText != "Off") Color(0xFF1DB954) else Color(0xFF8B949E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val options = listOf(
+                        Triple("Off", 0, false),
+                        Triple("15m", 15, false),
+                        Triple("30m", 30, false),
+                        Triple("60m", 60, false),
+                        Triple("Track End", 0, true)
+                    )
+                    items(options) { (label, mins, endTrack) ->
+                        val active = sleepTimerLabel == label
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) Color(0xFF1DB954) else Color(0xFF0D1117),
+                            border = BorderStroke(1.dp, if (active) Color(0xFF1DB954) else Color(0xFF30363D)),
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                                setSleepTimer(label, mins, endTrack)
+                            }
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) Color.Black else Color(0xFFC9D1D9),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.weight(1f))
@@ -1261,7 +1503,20 @@ class OmniMusicPlugin : PluginEntry() {
                 }
             }
 
-            // Search Input
+            // Search Input + Live Autocomplete Trigger
+            LaunchedEffect(searchQuery) {
+                val trimmed = searchQuery.trim()
+                if (trimmed.length >= 2 && trimmed != activeSearchQuery && !trimmed.startsWith("http")) {
+                    delay(300L)
+                    val sug = withContext(Dispatchers.IO) {
+                        MusicDiscoveryEngine.fetchAutocompleteSuggestions(trimmed)
+                    }
+                    searchSuggestions = sug
+                } else {
+                    searchSuggestions = emptyList()
+                }
+            }
+
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -1281,6 +1536,7 @@ class OmniMusicPlugin : PluginEntry() {
                             activeSearchQuery = ""
                             searchResults = emptyList()
                             searchError = null
+                            searchSuggestions = emptyList()
                         }) {
                             Icon(Icons.Default.Close, contentDescription = "Clear", tint = Color(0xFF8B949E))
                         }
@@ -1302,6 +1558,64 @@ class OmniMusicPlugin : PluginEntry() {
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Live Autocomplete Suggestions
+            AnimatedVisibility(visible = searchSuggestions.isNotEmpty() && !isSearching) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF161B22),
+                    border = BorderStroke(1.dp, Color(0xFF30363D)),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) {
+                    Column {
+                        searchSuggestions.forEach { sug ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        searchQuery = sug
+                                        searchMusic(sug)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF8B949E), modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(sug, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recent Searches Chips when input is empty and not viewing search results
+            if (searchQuery.isEmpty() && searchResults.isEmpty() && recentSearches.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) {
+                    items(recentSearches) { recent ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF161B22),
+                            border = BorderStroke(1.dp, Color(0xFF30363D)),
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable {
+                                focusManager.clearFocus()
+                                searchQuery = recent
+                                searchMusic(recent)
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("🕒 $recent", color = Color(0xFFC9D1D9), fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -1490,6 +1804,17 @@ class OmniMusicPlugin : PluginEntry() {
 
                         items(MusicDiscoveryEngine.homeShelves) { shelf ->
                             ShelfSection(shelf = shelf)
+                        }
+                        if (favoriteTracks.isNotEmpty()) {
+                            item {
+                                ShelfSection(
+                                    shelf = DiscoveryShelf(
+                                        title = "❤️ Liked Tracks",
+                                        subtitle = "${favoriteTracks.size} favorite(s)",
+                                        tracks = favoriteTracks
+                                    )
+                                )
+                            }
                         }
 
                         if (historyList.isNotEmpty()) {
@@ -1854,23 +2179,47 @@ class OmniMusicPlugin : PluginEntry() {
 
             Spacer(Modifier.height(8.dp))
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = track.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${track.artist} • $streamQuality",
-                    color = Color(0xFF8B949E),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = track.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "${track.artist} • $streamQuality",
+                        color = Color(0xFF8B949E),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val isLiked = favoriteIds.contains(track.id)
+                    IconButton(onClick = { toggleFavorite(track) }, modifier = Modifier.size(36.dp)) {
+                        Text(if (isLiked) "❤️" else "🤍", fontSize = 19.sp)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isShuffleEnabled) Color(0xFF1DB954).copy(alpha = 0.2f) else Color(0xFF161B22),
+                        border = BorderStroke(1.dp, if (isShuffleEnabled) Color(0xFF1DB954) else Color(0xFF30363D)),
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                            isShuffleEnabled = !isShuffleEnabled
+                            bridge.showToast(if (isShuffleEnabled) "🔀 Shuffle ON" else "Shuffle OFF")
+                        }
+                    ) {
+                        Text("🔀", fontSize = 14.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                    }
+                }
             }
 
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1934,7 +2283,7 @@ class OmniMusicPlugin : PluginEntry() {
                 }
             }
 
-            // Up Next Preview + Auto-Next Toggle
+            // Clickable Up Next Queue Pill + Auto-Next Toggle
             val nextIdx = if (currentQueueIndex + 1 < playQueue.size) currentQueueIndex + 1 else 0
             val nextTrack = playQueue.getOrNull(nextIdx)
             Row(
@@ -1942,14 +2291,23 @@ class OmniMusicPlugin : PluginEntry() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (nextTrack != null && playQueue.size > 1) "Up Next: ${nextTrack.title}" else "Queue: 1 Track",
-                    color = Color(0xFF8B949E),
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF161B22),
+                    border = BorderStroke(1.dp, Color(0xFF30363D)),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp).clip(RoundedCornerShape(12.dp)).clickable {
+                        showQueueSheet = true
+                    }
+                ) {
+                    Text(
+                        text = if (nextTrack != null && playQueue.size > 1) "📋 Up Next (${playQueue.size}): ${nextTrack.title}" else "📋 Queue (${playQueue.size})",
+                        color = Color(0xFFC9D1D9),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
                 AutoNextPill()
             }
         }
@@ -1986,6 +2344,115 @@ class OmniMusicPlugin : PluginEntry() {
             }
         }
     }
+    @Composable
+    private fun UpNextQueueDialog(context: Context) {
+        AlertDialog(
+            onDismissRequest = { showQueueSheet = false },
+            containerColor = Color(0xFF161B22),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isOfflineDeckActive) "Offline Vault Queue (${vaultTracks.size})" else "Up Next (${playQueue.size})",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isShuffleEnabled) Color(0xFF1DB954) else Color(0xFF21262D),
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                            isShuffleEnabled = !isShuffleEnabled
+                        }
+                    ) {
+                        Text(
+                            text = if (isShuffleEnabled) "🔀 Shuffle ON" else "🔀 Off",
+                            color = if (isShuffleEnabled) Color.Black else Color(0xFFC9D1D9),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            },
+            text = {
+                if (isOfflineDeckActive) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(vaultTracks, key = { it.file.absolutePath }) { vt ->
+                            val isCurr = activeVaultTrack?.file?.absolutePath == vt.file.absolutePath
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isCurr) Color(0xFF58A6FF).copy(alpha = 0.16f) else Color(0xFF0D1117),
+                                border = BorderStroke(1.dp, if (isCurr) Color(0xFF58A6FF) else Color(0xFF30363D)),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    playVaultTrack(context, vt)
+                                    showQueueSheet = false
+                                }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(vt.title, color = if (isCurr) Color(0xFF58A6FF) else Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(vt.artist, color = Color(0xFF8B949E), fontSize = 10.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(playQueue.indices.toList()) { idx ->
+                            val item = playQueue[idx]
+                            val isCurr = idx == currentQueueIndex && currentPlayingTrack?.id == item.id
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isCurr) Color(0xFF1DB954).copy(alpha = 0.16f) else Color(0xFF0D1117),
+                                border = BorderStroke(1.dp, if (isCurr) Color(0xFF1DB954) else Color(0xFF30363D)),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    currentQueueIndex = idx
+                                    playTrack(item, queueContext = null, switchTabToPlayer = false)
+                                    showQueueSheet = false
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(item.title, color = if (isCurr) Color(0xFF1DB954) else Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(item.artist, color = Color(0xFF8B949E), fontSize = 10.sp, maxLines = 1)
+                                    }
+                                    if (!isCurr && playQueue.size > 1) {
+                                        IconButton(
+                                            onClick = {
+                                                val updated = playQueue.toMutableList()
+                                                updated.removeAt(idx)
+                                                playQueue = updated
+                                                if (idx < currentQueueIndex) currentQueueIndex -= 1
+                                            },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color(0xFF8B949E), modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showQueueSheet = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF21262D))
+                ) {
+                    Text("Close", color = Color(0xFFC9D1D9))
+                }
+            }
+        )
+    }
 
     @Composable
     private fun OfflineVaultTab(context: Context, bridge: HostBridge) {
@@ -1997,9 +2464,23 @@ class OmniMusicPlugin : PluginEntry() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Offline Music Vault", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
                     Text("Music/Omni Music • ${vaultTracks.size} Saved Track(s)", color = Color(0xFF1DB954), fontSize = 11.sp)
+                }
+                if (vaultTracks.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF1DB954),
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
+                            isShuffleEnabled = true
+                            val pick = vaultTracks.random()
+                            playVaultTrack(context, pick)
+                        }
+                    ) {
+                        Text("🔀 Shuffle", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
                 }
                 IconButton(onClick = { reloadVault(context) }) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh Vault", tint = Color(0xFF58A6FF))
