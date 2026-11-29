@@ -524,37 +524,48 @@ fun SubtitleStyleSheet(
 // 3. FLOATING SUBTITLE DELAY CONTROLLER (Screenshot 2)
 // ========================================================
 
+@Composable
 private fun Modifier.repeatingClickable(
-    initialDelayMs: Long = 320L,
-    repeatIntervalMs: Long = 65L,
-    onClick: () -> Unit
-): Modifier = pointerInput(onClick) {
-    coroutineScope {
-        awaitPointerEventScope {
-            while (true) {
-                val down = awaitPointerEvent(PointerEventPass.Main)
-                if (down.type != PointerEventType.Press) continue
-                val downChange = down.changes.firstOrNull() ?: continue
-                downChange.consume()
-                onClick()
-
-                val job = launch {
-                    delay(initialDelayMs)
-                    while (isActive) {
-                        onClick()
-                        delay(repeatIntervalMs)
-                    }
-                }
-
+    initialDelayMs: Long = 240L,
+    repeatIntervalMs: Long = 45L,
+    onStep: (stepMultiplier: Int) -> Unit
+): Modifier {
+    val currentOnStep by rememberUpdatedState(onStep)
+    return this.pointerInput(Unit) {
+        coroutineScope {
+            awaitPointerEventScope {
                 while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.firstOrNull { it.id == downChange.id } ?: break
-                    if (event.type == PointerEventType.Release) {
-                        change.consume()
-                        break
+                    val down = awaitPointerEvent(PointerEventPass.Main)
+                    if (down.type != PointerEventType.Press) continue
+                    val downChange = down.changes.firstOrNull() ?: continue
+                    if (downChange.isConsumed) continue
+                    downChange.consume()
+                    currentOnStep(1)
+
+                    val job = launch {
+                        delay(initialDelayMs)
+                        var ticks = 0
+                        while (isActive) {
+                            val mult = if (ticks > 20) 2 else 1
+                            currentOnStep(mult)
+                            ticks++
+                            delay(if (ticks > 10) 32L else repeatIntervalMs)
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == downChange.id }
+                            if (change == null || !change.pressed || event.type == PointerEventType.Release) {
+                                change?.consume()
+                                break
+                            }
+                        }
+                    } finally {
+                        job.cancel()
                     }
                 }
-                job.cancel()
             }
         }
     }
@@ -596,8 +607,8 @@ fun SubtitleDelayWidget(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .repeatingClickable {
-                        val rounded = (subtitleState.delaySec - 0.1f)
+                    .repeatingClickable { mult ->
+                        val rounded = subtitleState.delaySec - (0.1f * mult)
                         subtitleState.delaySec = String.format(Locale.US, "%.1f", rounded).toFloat()
                         onDelayChanged()
                     }
@@ -637,8 +648,8 @@ fun SubtitleDelayWidget(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .repeatingClickable {
-                        val rounded = (subtitleState.delaySec + 0.1f)
+                    .repeatingClickable { mult ->
+                        val rounded = subtitleState.delaySec + (0.1f * mult)
                         subtitleState.delaySec = String.format(Locale.US, "%.1f", rounded).toFloat()
                         onDelayChanged()
                     }
