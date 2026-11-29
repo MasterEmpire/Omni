@@ -786,28 +786,62 @@ fun SubtitleOnVideoOverlay(
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .pointerInput(cueText) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                isDragging = true
-                            },
-                            onDragEnd = {
-                                isDragging = false
-                                onPositionChanged(subtitleState.yFraction)
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val deltaFraction = -dragAmount.y / boxHeightPx
-                                val newFraction = (subtitleState.yFraction + deltaFraction).coerceIn(0.04f, 0.85f)
-                                subtitleState.yFraction = newFraction
+                        coroutineScope {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val down = awaitPointerEvent(PointerEventPass.Main)
+                                    if (down.type != PointerEventType.Press) continue
+                                    val downChange = down.changes.firstOrNull() ?: continue
+                                    val startPos = downChange.position
+
+                                    var dragActive = false
+                                    var isTapCandidate = true
+
+                                    // Snappy 160ms hold timer (quick & effortless)
+                                    val holdJob = launch {
+                                        delay(160L)
+                                        dragActive = true
+                                        isDragging = true
+                                    }
+
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        val change = event.changes.firstOrNull { it.id == downChange.id } ?: break
+
+                                        if (event.type == PointerEventType.Move) {
+                                            val dist = (change.position - startPos).getDistance()
+                                            if (dist > viewConfiguration.touchSlop) {
+                                                isTapCandidate = false
+                                                if (!dragActive) {
+                                                    holdJob.cancel()
+                                                    dragActive = true
+                                                    isDragging = true
+                                                }
+                                            }
+
+                                            if (dragActive) {
+                                                change.consume()
+                                                val deltaY = change.position.y - change.previousPosition.y
+                                                val deltaFraction = -deltaY / boxHeightPx
+                                                val newFraction = (subtitleState.yFraction + deltaFraction).coerceIn(0.04f, 0.85f)
+                                                subtitleState.yFraction = newFraction
+                                            }
+                                        } else if (event.type == PointerEventType.Release) {
+                                            holdJob.cancel()
+                                            change.consume()
+                                            if (dragActive) {
+                                                isDragging = false
+                                                onPositionChanged(subtitleState.yFraction)
+                                            } else if (isTapCandidate) {
+                                                onTapSubtitle()
+                                            }
+                                            break
+                                        }
+                                    }
+                                    holdJob.cancel()
+                                    if (isDragging) isDragging = false
+                                }
                             }
-                        )
-                    }
-                    .clickable {
-                        if (!isDragging) {
-                            onTapSubtitle()
                         }
                     }
             ) {
