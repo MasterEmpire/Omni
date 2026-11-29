@@ -89,6 +89,7 @@ class OmniMusicPlugin : PluginEntry() {
 
     private var activeBridge: HostBridge? = null
     private var playerWebView: WebView? = null
+    @Volatile private var isPluginStopped = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -132,6 +133,7 @@ class OmniMusicPlugin : PluginEntry() {
     )
 
     override fun onCreateView(context: Context, bridge: HostBridge, baseDir: String): View {
+        isPluginStopped = false
         activeBridge = bridge
         bridge.log("MUSIC_INIT", "🚀 Initializing Omni Music Plugin with Extreme Data-Saver Engine...")
         loadStatsFromDisk(context)
@@ -164,6 +166,7 @@ class OmniMusicPlugin : PluginEntry() {
     }
 
     override fun onStop(context: Context) {
+        isPluginStopped = true
         activeBridge?.log("MUSIC_LIFECYCLE", "🛑 Omni Music Plugin stopping. Flushing telemetry and releasing media locks...")
         saveStatsToDisk(context)
         activeBridge?.releaseWakeLock()
@@ -179,7 +182,18 @@ class OmniMusicPlugin : PluginEntry() {
     private fun getOrCreateWebView(context: Context): WebView {
         playerWebView?.let { return it }
         activeBridge?.log("MUSIC_WEBVIEW", "⚙️ Instantiating Single Persistent WebView instance...")
-        val wv = WebView(context).apply {
+        val wv = object : WebView(context) {
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                if (isPluginStopped) {
+                    super.onWindowVisibilityChanged(visibility)
+                } else {
+                    if (visibility != View.VISIBLE) {
+                        activeBridge?.log("MUSIC_BG_SHIELD", "🛡️ Intercepted OS background visibility ($visibility) -> Spoofed View.VISIBLE")
+                    }
+                    super.onWindowVisibilityChanged(View.VISIBLE)
+                }
+            }
+        }.apply {
             (parent as? android.view.ViewGroup)?.removeView(this)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -239,6 +253,18 @@ class OmniMusicPlugin : PluginEntry() {
                         window.onerror = function(msg, url, line) {
                             if (window.OmniBridge) window.OmniBridge.onNativeLog("DOM_ERR", msg + " (" + url + ":" + line + ")");
                         };
+
+                        try {
+                            Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
+                            Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
+                            Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
+                            Object.defineProperty(document, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
+                            var blockVisibility = function(e) { e.stopImmediatePropagation(); };
+                            document.addEventListener('visibilitychange', blockVisibility, true);
+                            document.addEventListener('webkitvisibilitychange', blockVisibility, true);
+                            window.addEventListener('pagehide', blockVisibility, true);
+                            window.addEventListener('blur', blockVisibility, true);
+                        } catch(e) {}
 
                         var player = null;
                         var tickInterval = null;
