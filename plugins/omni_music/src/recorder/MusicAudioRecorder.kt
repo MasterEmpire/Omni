@@ -57,6 +57,7 @@ class MusicAudioRecorder {
     var isArmed by mutableStateOf(false)
     var isRecording by mutableStateOf(false)
     var userDeclinedThisSession by mutableStateOf(false)
+    var hasPromptedThisSession by mutableStateOf(false)
     var recorderState by mutableStateOf(RecorderState.IDLE)
 
     var activeSavingInfo by mutableStateOf<SavingInfo?>(null)
@@ -80,6 +81,8 @@ class MusicAudioRecorder {
     private var projectionCallback: MediaProjection.Callback? = null
 
     private val recordLock = Any()
+    private val takeWriteLock = Any()
+    @Volatile private var keepCaptureLoopAlive = false
     private val transcodeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val transcodeDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -129,13 +132,17 @@ class MusicAudioRecorder {
             onComplete(true)
             return
         }
-        if (!forceManual && userDeclinedThisSession) {
+        if (!forceManual && (userDeclinedThisSession || hasPromptedThisSession)) {
             onComplete(false)
             return
         }
         if (isPromptInFlight) {
             onComplete(false)
             return
+        }
+
+        if (!forceManual) {
+            hasPromptedThisSession = true
         }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -222,6 +229,7 @@ class MusicAudioRecorder {
             if (isRecording) {
                 abortAndDiscard("Capture permission revoked by OS")
             }
+            stopPersistentCaptureLoop()
             mediaProjection = null
             isArmed = false
             recorderState = RecorderState.IDLE
@@ -236,6 +244,7 @@ class MusicAudioRecorder {
         }
         pauseDebounceJob?.cancel()
         pauseDebounceJob = null
+        stopPersistentCaptureLoop()
         isArmed = false
         recorderState = RecorderState.IDLE
         isVoluntaryProjectionStop = true
@@ -362,22 +371,10 @@ class MusicAudioRecorder {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || mediaProjection == null) return
 
         try {
-            val minBuf = AudioRecord.getMinBufferSize(44100, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-            val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection!!)
-                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                .build()
-
-            val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(44100)
-                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                .build()
-
-            val record = AudioRecord.Builder()
-                .setAudioPlaybackCaptureConfig(captureConfig)
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(minBuf * 2)
-                .build()
+            if (!ensurePersistentCaptureLoop()) {
+                activeBridge?.log("MUSIC_REC_ERR", "Could not start persistent AudioRecord stream.")
+                return
+            }
 
             val tempFile = File(stagingDir, ".recording_${System.currentTimeMillis()}.tmp")
             val fos = FileOutputStream(tempFile)
@@ -392,8 +389,7 @@ class MusicAudioRecorder {
                 outputStream = fos
             )
 
-            synchronized(recordLock) {
-                audioRecord = record
+            synchronized(takeWriteLock) {
                 activeTake = take
                 recordedBytesCount = 0L
                 dynamicExpectedDurationMs = expectedDurationMs
@@ -402,61 +398,119 @@ class MusicAudioRecorder {
                 lastDiscardInfo = null
             }
 
-            record.startRecording()
             recorderState = RecorderState.RECORDING
             activeBridge?.log("MUSIC_REC", "🔴 [CAPTURE START] '$trackTitle' by '$artistName' (Target: ${expectedDurationMs}ms)")
+        } catch (e: Exception) {
+            activeBridge?.log("MUSIC_REC_ERR", "Failed starting take: ${e.message}")
+            isRecording = false
+            recorderState = if (isArmed) RecorderState.ARMED_LISTENING else RecorderState.IDLE
+        }
+    }
 
-            recordThread = Thread {
-                val buffer = ByteArray(minBuf)
-                var consecutiveErrors = 0
-                var normalExit = false
+    @SuppressLint("MissingPermission")
+    private fun ensurePersistentCaptureLoop(): Boolean {
+        synchronized(recordLock) {
+            if (keepCaptureLoopAlive && audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING && recordThread?.isAlive == true) {
+                return true
+            }
+            val proj = mediaProjection ?: return false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
 
-                try {
-                    while (isRecording && audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+            return try {
+                val minBuf = AudioRecord.getMinBufferSize(44100, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+                val captureConfig = AudioPlaybackCaptureConfiguration.Builder(proj)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+
+                val format = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(44100)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                    .build()
+
+                val record = AudioRecord.Builder()
+                    .setAudioPlaybackCaptureConfig(captureConfig)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(minBuf * 2)
+                    .build()
+
+                if (record.state != AudioRecord.STATE_INITIALIZED) {
+                    record.release()
+                    return false
+                }
+
+                audioRecord = record
+                keepCaptureLoopAlive = true
+                record.startRecording()
+
+                recordThread = Thread {
+                    val buffer = ByteArray(minBuf)
+                    var consecutiveErrors = 0
+
+                    while (keepCaptureLoopAlive && audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         val read = record.read(buffer, 0, buffer.size)
                         if (read > 0) {
                             consecutiveErrors = 0
-                            fos.write(buffer, 0, read)
-                            recordedBytesCount += read
+                            var shouldAutoCommit = false
+                            var commitReason = ""
 
-                            val recMs = (recordedBytesCount * 1000L) / (44100 * 2 * 2)
-                            val targetMs = dynamicExpectedDurationMs
-                            if (targetMs > 0L && recMs >= targetMs - 200L) {
-                                activeBridge?.log("MUSIC_REC", "🎯 [AUTO-COMMIT] Reached target duration (${recMs}ms/${targetMs}ms).")
-                                normalExit = true
-                                finalizeCurrentRecording("Reached expected track duration", naturalEnd = true)
-                                break
+                            synchronized(takeWriteLock) {
+                                val take = activeTake
+                                if (isRecording && take != null) {
+                                    try {
+                                        take.outputStream.write(buffer, 0, read)
+                                        recordedBytesCount += read
+
+                                        val recMs = (recordedBytesCount * 1000L) / (44100 * 2 * 2)
+                                        val targetMs = dynamicExpectedDurationMs
+                                        if (targetMs > 0L && recMs >= targetMs - 200L) {
+                                            shouldAutoCommit = true
+                                            commitReason = "Reached expected duration (${recMs}ms/${targetMs}ms)"
+                                        }
+                                    } catch (e: Exception) {
+                                        activeBridge?.log("MUSIC_REC_ERR", "Take write error: ${e.message}")
+                                    }
+                                }
+                            }
+
+                            if (shouldAutoCommit) {
+                                activeBridge?.log("MUSIC_REC", "🎯 [AUTO-COMMIT] $commitReason")
+                                finalizeCurrentRecording(commitReason, naturalEnd = true)
                             }
                         } else if (read < 0) {
                             consecutiveErrors++
                             if (consecutiveErrors >= 5) {
-                                normalExit = true
-                                abortAndDiscard("AudioRecord read error ($read)")
+                                activeBridge?.log("MUSIC_REC_ERR", "AudioRecord read failed ($read). Stopping loop.")
+                                if (isRecording) abortAndDiscard("AudioRecord read error ($read)")
                                 break
                             }
-                            Thread.sleep(25)
+                            try { Thread.sleep(25) } catch (_: Exception) {}
                         }
                     }
-
-                    if (!normalExit && isRecording) {
-                        abortAndDiscard("Capture loop stopped unexpectedly")
-                    }
-                } catch (e: Exception) {
-                    abortAndDiscard("Write error: ${e.message}")
-                } finally {
-                    try {
-                        fos.flush()
-                        fos.close()
-                    } catch (_: Exception) {}
+                }.apply {
+                    priority = Thread.MAX_PRIORITY
+                    start()
                 }
-            }.apply {
-                priority = Thread.MAX_PRIORITY
-                start()
+                true
+            } catch (e: Exception) {
+                activeBridge?.log("MUSIC_REC_ERR", "Persistent capture init failed: ${e.message}")
+                false
             }
-        } catch (e: Exception) {
-            activeBridge?.log("MUSIC_REC_ERR", "Failed starting AudioRecord: ${e.message}")
-            isRecording = false
-            recorderState = if (isArmed) RecorderState.ARMED_LISTENING else RecorderState.IDLE
+        }
+    }
+
+    private fun stopPersistentCaptureLoop() {
+        synchronized(recordLock) {
+            keepCaptureLoopAlive = false
+            try {
+                audioRecord?.stop()
+                audioRecord?.release()
+            } catch (_: Exception) {}
+            audioRecord = null
+            try {
+                recordThread?.join(150)
+            } catch (_: Exception) {}
+            recordThread = null
         }
     }
 
@@ -466,68 +520,66 @@ class MusicAudioRecorder {
         pauseDebounceJob?.cancel()
         pauseDebounceJob = null
 
-        synchronized(recordLock) {
+        val take: ActiveRecordingTake?
+        val targetLength: Long
+        synchronized(takeWriteLock) {
             if (!isRecording) return
             isRecording = false
-
-            val take = activeTake
+            take = activeTake
             activeTake = null
-
-            try {
-                audioRecord?.stop()
-                audioRecord?.release()
-                audioRecord = null
-                recordThread?.join(150)
-            } catch (_: Exception) {}
-
+            targetLength = if (dynamicExpectedDurationMs > 0L) dynamicExpectedDurationMs else (take?.expectedDurationMs ?: 0L)
             recordedBytesCount = 0L
-            if (take == null) return
+            try {
+                take?.outputStream?.flush()
+                take?.outputStream?.close()
+            } catch (_: Exception) {}
+        }
 
-            val temp = take.tempFile
-            val totalPcmBytes = (temp.length() - 44L).coerceAtLeast(0L)
-            val recordedDurationMs = (totalPcmBytes * 1000L) / (44100 * 2 * 2)
-            val targetLength = if (dynamicExpectedDurationMs > 0L) dynamicExpectedDurationMs else take.expectedDurationMs
+        if (take == null) return
 
-            val isDurationComplete = when {
-                recordedDurationMs < 5000L -> false
-                targetLength <= 0L -> naturalEnd && recordedDurationMs >= 10_000L
-                naturalEnd && recordedDurationMs >= (targetLength * 0.80).toLong() -> true
-                else -> abs(recordedDurationMs - targetLength) <= 5000L || recordedDurationMs >= targetLength - 4000L
-            }
+        val temp = take.tempFile
+        val totalPcmBytes = (temp.length() - 44L).coerceAtLeast(0L)
+        val recordedDurationMs = (totalPcmBytes * 1000L) / (44100 * 2 * 2)
 
-            activeBridge?.log(
-                "MUSIC_REC",
-                "🏁 [FINALIZE] Reason: $reason | '${take.trackTitle}' | Recorded=${recordedDurationMs}ms | Target=${targetLength}ms | Complete=$isDurationComplete"
-            )
+        val isDurationComplete = when {
+            recordedDurationMs < 5000L -> false
+            targetLength <= 0L -> naturalEnd && recordedDurationMs >= 10_000L
+            naturalEnd && recordedDurationMs >= (targetLength * 0.80).toLong() -> true
+            else -> abs(recordedDurationMs - targetLength) <= 5000L || recordedDurationMs >= targetLength - 4000L
+        }
 
-            if (!wasInterrupted && isDurationComplete) {
-                lastCompletedTrackId = take.trackId
-                lastCompletedTimeMs = SystemClock.elapsedRealtime()
-                val ctx = activeContext
-                if (ctx != null) {
-                    jobToTranscode = TranscodeJob(
-                        tempPcmFile = temp,
-                        vaultDir = getVaultDirectory(ctx),
-                        artist = take.artistName,
-                        title = take.trackTitle,
-                        trackId = take.trackId,
-                        recordedDurationMs = recordedDurationMs,
-                        targetLengthMs = targetLength
-                    )
-                } else {
-                    temp.delete()
-                }
-                recorderState = if (isArmed) RecorderState.ARMED_LISTENING else RecorderState.IDLE
+        activeBridge?.log(
+            "MUSIC_REC",
+            "🏁 [FINALIZE] Reason: $reason | '${take.trackTitle}' | Recorded=${recordedDurationMs}ms | Target=${targetLength}ms | Complete=$isDurationComplete"
+        )
+
+        if (!wasInterrupted && isDurationComplete) {
+            lastCompletedTrackId = take.trackId
+            lastCompletedTimeMs = SystemClock.elapsedRealtime()
+            val ctx = activeContext
+            if (ctx != null) {
+                jobToTranscode = TranscodeJob(
+                    tempPcmFile = temp,
+                    vaultDir = getVaultDirectory(ctx),
+                    artist = take.artistName,
+                    title = take.trackTitle,
+                    trackId = take.trackId,
+                    recordedDurationMs = recordedDurationMs,
+                    targetLengthMs = targetLength
+                )
             } else {
                 temp.delete()
-                if (recordedDurationMs >= 3000L) {
-                    discardedCount++
-                    val failReason = if (wasInterrupted) reason else "Incomplete (${recordedDurationMs / 1000}s of ${targetLength / 1000}s)"
-                    lastDiscardInfo = DiscardInfo(take.trackTitle, failReason)
-                    recorderState = RecorderState.INTERRUPTED_DISCARDED
-                } else {
-                    recorderState = if (isArmed) RecorderState.ARMED_LISTENING else RecorderState.IDLE
-                }
+            }
+            recorderState = if (isArmed) RecorderState.ARMED_LISTENING else RecorderState.IDLE
+        } else {
+            temp.delete()
+            if (recordedDurationMs >= 3000L) {
+                discardedCount++
+                val failReason = if (wasInterrupted) reason else "Incomplete (${recordedDurationMs / 1000}s of ${targetLength / 1000}s)"
+                lastDiscardInfo = DiscardInfo(take.trackTitle, failReason)
+                recorderState = RecorderState.INTERRUPTED_DISCARDED
+            } else {
+                recorderState = if (isArmed) RecorderState.ARMED_LISTENING else RecorderState.IDLE
             }
         }
 
@@ -537,21 +589,23 @@ class MusicAudioRecorder {
     fun abortAndDiscard(reason: String) {
         pauseDebounceJob?.cancel()
         pauseDebounceJob = null
-        wasInterrupted = true
-        isRecording = false
 
-        val take = activeTake
-        activeTake = null
+        val take: ActiveRecordingTake?
+        val recordedMs: Long
+        synchronized(takeWriteLock) {
+            wasInterrupted = true
+            isRecording = false
+            take = activeTake
+            activeTake = null
+            recordedMs = (recordedBytesCount * 1000L) / (44100 * 2 * 2)
+            recordedBytesCount = 0L
+            try {
+                take?.outputStream?.flush()
+                take?.outputStream?.close()
+            } catch (_: Exception) {}
+        }
 
-        try {
-            audioRecord?.stop()
-            audioRecord?.release()
-            audioRecord = null
-        } catch (_: Exception) {}
-
-        val recordedMs = (recordedBytesCount * 1000L) / (44100 * 2 * 2)
         take?.tempFile?.delete()
-        recordedBytesCount = 0L
 
         if (recordedMs >= 3000L) {
             discardedCount++
@@ -563,7 +617,6 @@ class MusicAudioRecorder {
             recorderState = if (isArmed) RecorderState.ARMED_LISTENING else RecorderState.IDLE
         }
     }
-
     private fun dispatchBackgroundTranscode(job: TranscodeJob) {
         val saveInfo = SavingInfo(job.title, job.artist)
         activeSavingInfo = saveInfo
