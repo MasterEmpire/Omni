@@ -99,6 +99,7 @@ fun SubtitleHubSheet(
     onOpenDownload: () -> Unit,
     onOpenStyle: () -> Unit,
     onOpenDelay: () -> Unit,
+    onTriggerAutoSync: () -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
     onStateChanged: () -> Unit = {},
     onClose: () -> Unit
@@ -243,6 +244,35 @@ fun SubtitleHubSheet(
                     .clickable { onOpenDelay() }
                     .padding(vertical = 12.dp, horizontal = 4.dp)
             )
+            // AI Auto-Sync Subtitle Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onTriggerAutoSync() }
+                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("⚡", fontSize = 16.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Auto-Sync with AI (Whisper)",
+                            color = Color(0xFF00E676),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Snaps 30s audio & aligns subtitles automatically",
+                            color = Color(0xFF8B949E),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                Text("›", color = Color(0xFF00E676), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 6.dp))
 
             // AI Explainer & Warm Engine Row
@@ -534,6 +564,7 @@ private fun Modifier.repeatingClickable(
 fun SubtitleDelayWidget(
     subtitleState: SubtitleState,
     onDelayChanged: () -> Unit = {},
+    onTriggerAutoSync: () -> Unit = {},
     onClose: () -> Unit
 ) {
     Surface(
@@ -614,6 +645,27 @@ fun SubtitleDelayWidget(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text("+", color = Color.Black, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // AI Auto-Sync Button
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFF00E676).copy(alpha = 0.15f),
+                border = BorderStroke(1.dp, Color(0xFF00E676)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onTriggerAutoSync() }
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 5.dp)) {
+                    Text(
+                        text = "⚡ Sync",
+                        color = Color(0xFF00E676),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
