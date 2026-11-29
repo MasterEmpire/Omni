@@ -1,179 +1,188 @@
 -- AUTO-GENERATED SCHEMA DUMP
--- Date: 2026-10-16T15:42:56.527Z
+-- Date: 2026-11-29T10:42:50.798Z
 
 -- ========================
 -- TABLES & COLUMNS
 -- ========================
 Table: api_keys
-service (text), id (bigint), api_key (text), is_active (boolean), created_at (timestamp with time zone), name (text), cooldown_until (timestamp with time zone), last_used_at (timestamp with time zone)
+service (text), api_key (text), name (text), created_at (timestamp with time zone), id (bigint), is_active (boolean), last_used_at (timestamp with time zone), cooldown_until (timestamp with time zone)
 
 Table: asset_upload_queue
-file_path (text), book_name (text), zip_name (text), status (text), error_message (text), id (bigint), image_name (text), created_at (timestamp with time zone), updated_at (timestamp with time zone)
+created_at (timestamp with time zone), id (bigint), file_path (text), zip_name (text), image_name (text), book_name (text), updated_at (timestamp with time zone), error_message (text), status (text)
+
+Table: book_audio_lessons
+raw_transcribe_output (text), updated_at (timestamp with time zone), sanity_check (jsonb), sections_manifest (jsonb), created_at (timestamp with time zone), word_timestamps (jsonb), course_code (text), chapter_title (text), section_title (text), script_raw (text), audio_url (text), status (text), error_message (text), cue_timeline (jsonb), duration_seconds (numeric), page_number (integer), book_id (uuid), id (uuid)
 
 Table: book_flashcard_progress
-id (uuid), chapter_title (text), section_title (text), created_at (timestamp with time zone), updated_at (timestamp with time zone), locked_until (timestamp with time zone), course_code (text), cards_generated (integer), end_page (integer), error_message (text), start_page (integer), status (text), book_id (uuid), book_title (text)
+end_page (integer), error_message (text), locked_until (timestamp with time zone), section_title (text), chapter_title (text), cards_generated (integer), id (uuid), start_page (integer), course_code (text), created_at (timestamp with time zone), book_title (text), status (text), updated_at (timestamp with time zone), book_id (uuid)
 
 Table: book_pages
-page_number (integer), content_json (jsonb), created_at (timestamp with time zone), id (uuid), manual_flag (text), book_id (uuid), page_key (text)
+content_json (jsonb), page_number (integer), book_id (uuid), id (uuid), manual_flag (text), page_key (text), created_at (timestamp with time zone)
 
 Table: book_progress
-created_at (timestamp with time zone), error_message (text), updated_at (timestamp with time zone), page_number (integer), id (uuid), status (text), pdf_name (text)
+page_number (integer), created_at (timestamp with time zone), updated_at (timestamp with time zone), pdf_name (text), id (uuid), status (text), error_message (text)
 
 Table: book_question_links
-similarity_score (double precision), created_at (timestamp with time zone), id (uuid), chunk_id (uuid), question_id (uuid)
+chunk_id (uuid), created_at (timestamp with time zone), similarity_score (double precision), question_id (uuid), id (uuid)
 
 Table: book_results
-result_json (jsonb), pdf_name (text), id (uuid), created_at (timestamp with time zone), page_number (integer)
+page_number (integer), result_json (jsonb), created_at (timestamp with time zone), pdf_name (text), id (uuid)
 
 Table: books
-page_offset (integer), custom_css (text), course_code (text), author (text), cover_url (text), category (text), title (text), id (uuid), created_at (timestamp with time zone), toc (jsonb), ai_explore_enabled (boolean), is_published (boolean)
+author (text), prefix (text), ai_explore_enabled (boolean), id (uuid), created_at (timestamp with time zone), toc (jsonb), is_published (boolean), title (text), category (text), page_offset (integer), cover_url (text), friendly_name (text), course_code (text), custom_css (text), icon (text)
 
 Table: campus_channels
-created_at (timestamp with time zone), members_data (jsonb), id (uuid), channel_handle (text), last_scraped_id (bigint), telegram_peer_id (bigint), is_private (boolean), channel_title (text), last_extracted_at (timestamp with time zone), is_active (boolean)
+channel_handle (text), channel_title (text), last_extracted_at (timestamp with time zone), members_data (jsonb), is_private (boolean), telegram_peer_id (bigint), created_at (timestamp with time zone), is_active (boolean), last_scraped_id (bigint), id (uuid)
 
 Table: campus_feed
-sender_id (bigint), metadata (jsonb), image_url (text), created_at (timestamp with time zone), telegram_timestamp (timestamp with time zone), sender_username (text), sender_name (text), telegram_id (bigint), id (uuid), channel_handle (text), full_text (text)
+telegram_timestamp (timestamp with time zone), telegram_id (bigint), image_url (text), sender_username (text), id (uuid), sender_name (text), created_at (timestamp with time zone), full_text (text), metadata (jsonb), sender_id (bigint), channel_handle (text)
 
 Table: chunks
-prev_chunk_id (uuid), next_chunk_id (uuid), chunk_index (integer), created_at (timestamp with time zone), page_number (integer), document_id (uuid), id (uuid), toc_node_id (uuid), embedding (USER-DEFINED), chunk_text (text)
+created_at (timestamp with time zone), chunk_text (text), toc_node_id (uuid), prev_chunk_id (uuid), next_chunk_id (uuid), chunk_index (integer), id (uuid), document_id (uuid), page_number (integer), embedding (USER-DEFINED)
 
 Table: conduit_favorites
-category (text), target_id (text), id (uuid), created_at (timestamp with time zone), repo_name (text), metadata (jsonb)
+target_id (text), category (text), id (uuid), created_at (timestamp with time zone), metadata (jsonb), repo_name (text)
 
 Table: conduit_history
-note (text), meta (text), type (text), title (text), sha (text), repo_name (text), created_at (timestamp with time zone), ops (jsonb), conduit_id (integer), id (uuid)
+meta (text), note (text), type (text), title (text), sha (text), repo_name (text), created_at (timestamp with time zone), ops (jsonb), conduit_id (integer), id (uuid)
 
 Table: conduit_logs
-repo_name (text), id (uuid), type (text), data (jsonb), created_at (timestamp with time zone)
+type (text), repo_name (text), created_at (timestamp with time zone), data (jsonb), id (uuid)
 
 Table: conversation_members
-conversation_id (uuid), id (uuid), user_id (uuid), created_at (timestamp with time zone), last_read_at (timestamp with time zone), role (USER-DEFINED), muted_until (timestamp with time zone)
+user_id (uuid), id (uuid), conversation_id (uuid), muted_until (timestamp with time zone), created_at (timestamp with time zone), last_read_at (timestamp with time zone), role (USER-DEFINED)
 
 Table: conversations
-type (USER-DEFINED), avatar_url (text), metadata (jsonb), owner_id (uuid), last_message_at (timestamp with time zone), created_at (timestamp with time zone), title (character varying), id (uuid)
+avatar_url (text), type (USER-DEFINED), created_at (timestamp with time zone), last_message_at (timestamp with time zone), owner_id (uuid), metadata (jsonb), title (character varying), id (uuid)
 
 Table: course_flashcards
-front (text), id (uuid), book_id (uuid), ref_page (integer), created_at (timestamp with time zone), course_code (text), chapter_title (text), section_title (text), back (text)
+ref_page (integer), front (text), section_title (text), chapter_title (text), course_code (text), book_id (uuid), id (uuid), created_at (timestamp with time zone), back (text)
+
+Table: course_note_requests
+course_code (text), id (uuid), created_at (timestamp with time zone), language (text), user_id (uuid)
+
+Table: course_visual_assets
+id (text), created_at (timestamp with time zone), metadata (jsonb), unit_number (integer), asset_type (text), image_url (text), section_tag (text), title (text), course_code (text), updated_at (timestamp with time zone), content_payload (text), storage_path (text)
 
 Table: course_visual_notebooks
-metadata (jsonb), created_at (timestamp with time zone), page_number (integer), course_code (text), language (text), topic_title (text), html_body (text), scoped_css (text), id (uuid)
+html_body (text), topic_title (text), language (text), chapter_number (integer), course_code (text), id (uuid), page_number (integer), metadata (jsonb), created_at (timestamp with time zone), updated_at (timestamp with time zone), is_published (boolean), scoped_css (text)
 
 Table: courses
-name (text), code (text), created_at (timestamp with time zone), id (uuid), department_id (uuid)
+id (uuid), created_at (timestamp with time zone), department_id (uuid), code (text), name (text)
 
 Table: departments
-created_at (timestamp with time zone), name (text), id (uuid)
+name (text), id (uuid), created_at (timestamp with time zone)
 
 Table: documents
-storage_path (text), file_name (text), status (text), user_id (uuid), id (uuid), created_at (timestamp with time zone), last_processed_at (timestamp with time zone), page_count (integer), chunk_count (integer)
+storage_path (text), file_name (text), status (text), page_count (integer), last_processed_at (timestamp with time zone), chunk_count (integer), created_at (timestamp with time zone), user_id (uuid), id (uuid)
 
 Table: embedding_progress
-book_id (uuid), id (uuid), status (text), updated_at (timestamp with time zone), block_index (integer), error_message (text), locked_until (timestamp with time zone), page_number (integer)
+page_number (integer), locked_until (timestamp with time zone), error_message (text), status (text), updated_at (timestamp with time zone), id (uuid), book_id (uuid), block_index (integer)
 
 Table: exams
-general_instructions (text), program (text), media_summary (jsonb), exam_quality_notes (jsonb), university_id (uuid), time_allowed_minutes (integer), id (uuid), constants_provided (jsonb), total_marks (numeric), created_at (timestamp with time zone), date (text), course_id (uuid), exam_type (text)
+total_marks (numeric), constants_provided (jsonb), exam_quality_notes (jsonb), media_summary (jsonb), created_at (timestamp with time zone), course_id (uuid), id (uuid), university_id (uuid), exam_type (text), date (text), program (text), general_instructions (text), time_allowed_minutes (integer)
 
 Table: extracted_events
-source_ids (ARRAY), id (uuid), channel_id (uuid), event_date (timestamp with time zone), is_active (boolean), created_at (timestamp with time zone), title (text), description (text), event_type (text)
+title (text), description (text), event_type (text), created_at (timestamp with time zone), id (uuid), channel_id (uuid), event_date (timestamp with time zone), source_ids (ARRAY), is_active (boolean)
 
 Table: featured_events
-id (uuid), weight (integer), html_content (text), button_text (text), external_url (text), image_url (text), body (text), title (text), button_color (text), metadata (jsonb), tag_text (text), created_at (timestamp with time zone), is_active (boolean), app_route (jsonb), action_type (text), tag_color (text)
+created_at (timestamp with time zone), app_route (jsonb), id (uuid), body (text), button_text (text), tag_color (text), tag_text (text), metadata (jsonb), title (text), external_url (text), html_content (text), action_type (text), button_color (text), image_url (text), weight (integer), is_active (boolean)
 
 Table: linkoin_transactions
-user_id (uuid), transaction_type (text), id (uuid), idempotency_key (text), description (text), created_at (timestamp with time zone), amount (integer)
+idempotency_key (text), created_at (timestamp with time zone), amount (integer), transaction_type (text), description (text), user_id (uuid), id (uuid)
 
 Table: live_stage_questions
-created_at (timestamp with time zone), sender_id (uuid), text (text), conversation_id (uuid), status (text), id (uuid), is_pinned (boolean)
+status (text), sender_id (uuid), conversation_id (uuid), created_at (timestamp with time zone), text (text), is_pinned (boolean), id (uuid)
 
 Table: live_study_sessions
-lesson_topic (text), id (uuid), conversation_id (uuid), active_user_ids (ARRAY), last_updated_at (timestamp with time zone), lecture_chunks (jsonb), compiled_answers (jsonb), layout_blueprint (jsonb), generation_state (text), raw_source_text (text), course_name (text)
+course_name (text), lesson_topic (text), layout_blueprint (jsonb), compiled_answers (jsonb), lecture_chunks (jsonb), last_updated_at (timestamp with time zone), active_user_ids (ARRAY), conversation_id (uuid), id (uuid), generation_state (text), raw_source_text (text)
 
 Table: messages
-is_edited (boolean), reply_to_id (uuid), sender_id (uuid), forward_meta (jsonb), text (text), conversation_id (uuid), attachments (jsonb), id (uuid), created_at (timestamp with time zone)
+sender_id (uuid), attachments (jsonb), created_at (timestamp with time zone), is_edited (boolean), reply_to_id (uuid), forward_meta (jsonb), text (text), id (uuid), conversation_id (uuid)
 
 Table: migration_progress
-processed_at (timestamp with time zone), pdf_name (text), remote_id (text), status (text), id (uuid), error_message (text), page_index (text)
+page_index (text), status (text), processed_at (timestamp with time zone), id (uuid), pdf_name (text), remote_id (text), error_message (text)
 
 Table: migration_sync_state
-id (integer), current_offset (integer), last_run_at (timestamp with time zone)
+current_offset (integer), last_run_at (timestamp with time zone), id (integer)
 
 Table: miron_messages
-quizzes (jsonb), id (uuid), thread_id (uuid), user_id (uuid), snapshots (jsonb), ui_command (jsonb), created_at (timestamp with time zone), flashcards (jsonb), thought_process (text), text (text), role (text)
+user_id (uuid), quizzes (jsonb), ui_command (jsonb), created_at (timestamp with time zone), flashcards (jsonb), thread_id (uuid), id (uuid), role (text), text (text), snapshots (jsonb), thought_process (text)
 
 Table: miron_threads
-last_message_at (timestamp with time zone), created_at (timestamp with time zone), updated_at (timestamp with time zone), id (uuid), user_id (uuid), title (text), course_code (text), context_passage (text), is_pinned (boolean)
+last_message_at (timestamp with time zone), is_pinned (boolean), updated_at (timestamp with time zone), created_at (timestamp with time zone), title (text), user_id (uuid), course_code (text), context_passage (text), id (uuid)
 
 Table: news_feed
-title (text), post_url (text), image_url (text), is_ad (boolean), created_at (timestamp with time zone), id (bigint), telegram_id (bigint), telegram_timestamp (timestamp with time zone), full_text (text), channel (text), snippet (text), category (text)
+snippet (text), id (bigint), category (text), post_url (text), full_text (text), image_url (text), telegram_timestamp (timestamp with time zone), created_at (timestamp with time zone), is_ad (boolean), channel (text), telegram_id (bigint), title (text)
 
 Table: notifications
-action_data (jsonb), title (text), id (uuid), icon (text), type (text), description (text), insight (text), created_at (timestamp with time zone), is_read (boolean), user_id (uuid)
+created_at (timestamp with time zone), action_data (jsonb), is_read (boolean), user_id (uuid), id (uuid), type (text), title (text), description (text), insight (text), icon (text)
 
 Table: payment_submissions
-discount_applied (numeric), payment_method (text), transaction_ref (text), sms_text (text), screenshot_url (text), updated_at (timestamp with time zone), status (text), credits_applied (integer), rejection_reason (text), created_at (timestamp with time zone), amount (integer), user_id (uuid), id (uuid), plan (text)
+discount_applied (numeric), transaction_ref (text), sms_text (text), user_id (uuid), id (uuid), amount (integer), created_at (timestamp with time zone), updated_at (timestamp with time zone), rejection_reason (text), status (text), plan (text), screenshot_url (text), payment_method (text), credits_applied (integer)
 
 Table: peer_questions
-user_id (uuid), created_at (timestamp with time zone), replies_count (integer), course_tag (text), id (uuid), body (text), title (text)
+created_at (timestamp with time zone), user_id (uuid), id (uuid), course_tag (text), body (text), title (text), replies_count (integer)
 
 Table: poll_votes
-created_at (timestamp with time zone), option_index (integer), user_id (uuid), message_id (uuid), id (uuid)
+id (uuid), user_id (uuid), option_index (integer), created_at (timestamp with time zone), message_id (uuid)
 
 Table: profiles
-avatar_url (text), level (text), username (text), department (text), sex (text), id (uuid), linkoin_balance (integer), updated_at (timestamp with time zone), last_seen_at (timestamp with time zone), university_id (uuid), last_username_change_at (timestamp with time zone), telegram_id (bigint), registered_with_telegram (boolean), current_streak (integer), longest_streak (integer), last_streak_update (date), class_id (uuid), is_pro (boolean), pro_expires_at (timestamp with time zone), show_on_leaderboard (boolean), telegram_username (text), theme (text), bio (text), phone (text), program (text), target_department (text), year (text), freshman_stream (text), full_name (text)
+freshman_stream (text), department (text), pro_expires_at (timestamp with time zone), is_pro (boolean), username (text), level (text), avatar_url (text), class_id (uuid), university_id (uuid), last_streak_update (date), telegram_username (text), last_seen_at (timestamp with time zone), updated_at (timestamp with time zone), full_name (text), last_username_change_at (timestamp with time zone), sex (text), telegram_id (bigint), id (uuid), longest_streak (integer), current_streak (integer), registered_with_telegram (boolean), linkoin_balance (integer), target_department (text), phone (text), program (text), bio (text), year (text), theme (text), show_on_leaderboard (boolean)
 
 Table: question_book_mappings
-snippet (text), page_key (text), status (text), created_at (timestamp with time zone), processed_at (timestamp with time zone), content_index (integer), is_valid (boolean), book_id (uuid), question_id (uuid), id (uuid), error_message (text)
+created_at (timestamp with time zone), processed_at (timestamp with time zone), content_index (integer), is_valid (boolean), book_id (uuid), question_id (uuid), id (uuid), error_message (text), status (text), page_key (text), snippet (text)
 
 Table: question_processing_progress
-processed_at (timestamp with time zone), book_id (uuid), error_message (text), status (text), created_at (timestamp with time zone), question_id (uuid)
+created_at (timestamp with time zone), error_message (text), question_id (uuid), book_id (uuid), status (text), processed_at (timestamp with time zone)
 
 Table: question_reports
-id (uuid), created_at (timestamp with time zone), source (text), question_id (uuid), status (text), report_text (text)
+report_text (text), source (text), question_id (uuid), status (text), created_at (timestamp with time zone), id (uuid)
 
 Table: questions
-points (numeric), explanation (text), transcription_quality (jsonb), text (text), question_order (integer), question_type (text), created_at (timestamp with time zone), retry_count (integer), question_number (text), embedding_status (text), media (jsonb), matching_data (jsonb), embedding (USER-DEFINED), correct_answer (jsonb), id (uuid), section_id (uuid), options (jsonb)
+embedding (USER-DEFINED), question_number (text), question_type (text), text (text), id (uuid), section_id (uuid), embedding_status (text), points (numeric), options (jsonb), matching_data (jsonb), explanation (text), media (jsonb), transcription_quality (jsonb), question_order (integer), created_at (timestamp with time zone), retry_count (integer), correct_answer (jsonb)
 
 Table: referrals
-id (uuid), referrer_id (uuid), referee_id (uuid), created_at (timestamp with time zone), status (text)
+referrer_id (uuid), referee_id (uuid), created_at (timestamp with time zone), status (text), id (uuid)
 
 Table: sections
-instructions (text), exam_id (uuid), total_points (numeric), shared_context (jsonb), section_order (integer), created_at (timestamp with time zone), title (text), id (uuid)
+created_at (timestamp with time zone), id (uuid), instructions (text), title (text), exam_id (uuid), shared_context (jsonb), total_points (numeric), section_order (integer)
 
 Table: squad_bans
-banned_until (timestamp with time zone), id (uuid), user_id (uuid), conversation_id (uuid), created_at (timestamp with time zone)
+id (uuid), user_id (uuid), conversation_id (uuid), created_at (timestamp with time zone), banned_until (timestamp with time zone)
 
 Table: system_config
-key (text), value (jsonb)
+value (jsonb), key (text)
 
 Table: telegram_login_tokens
-id (uuid), metadata (jsonb), expires_at (timestamp with time zone), created_at (timestamp with time zone), token_hash (text), telegram_id (bigint)
+id (uuid), telegram_id (bigint), created_at (timestamp with time zone), expires_at (timestamp with time zone), metadata (jsonb), token_hash (text)
 
 Table: universities
-name (text), short_name (text), created_at (timestamp with time zone), id (uuid)
+created_at (timestamp with time zone), name (text), id (uuid), icon (text), short_name (text)
 
 Table: user_course_progress
-updated_at (timestamp with time zone), section_title (text), created_at (timestamp with time zone), last_read_at (timestamp with time zone), completion_pct (numeric), reading_seconds (integer), furthest_page (integer), current_page (integer), book_id (uuid), user_id (uuid), id (uuid), course_code (text), chapter_title (text)
+chapter_title (text), book_id (uuid), course_code (text), current_page (integer), furthest_page (integer), reading_seconds (integer), completion_pct (numeric), last_read_at (timestamp with time zone), created_at (timestamp with time zone), updated_at (timestamp with time zone), id (uuid), user_id (uuid), section_title (text)
 
 Table: user_custom_flashcards
-ref (text), back (text), front (text), course_code (text), id (uuid), is_mistake (boolean), created_at (timestamp with time zone), chapter_title (text), user_id (uuid)
+created_at (timestamp with time zone), ref (text), course_code (text), id (uuid), chapter_title (text), front (text), back (text), is_mistake (boolean), user_id (uuid)
 
 Table: user_daily_telemetry
-id (uuid), date (date), total_active_seconds (integer), time_exam_seconds (integer), time_books_seconds (integer), time_miron_seconds (integer), time_connect_seconds (integer), time_discover_seconds (integer), time_home_seconds (integer), total_interactions (integer), updated_at (timestamp with time zone), user_id (uuid)
+time_miron_seconds (integer), time_discover_seconds (integer), time_books_seconds (integer), updated_at (timestamp with time zone), time_home_seconds (integer), total_interactions (integer), date (date), total_active_seconds (integer), time_exam_seconds (integer), id (uuid), user_id (uuid), time_connect_seconds (integer)
 
 Table: user_device_seats
-user_id (uuid), is_primary (boolean), last_active_at (timestamp with time zone), last_lease_at (timestamp with time zone), created_at (timestamp with time zone), device_id (text), device_type (text), device_name (text), id (uuid)
+last_lease_at (timestamp with time zone), last_active_at (timestamp with time zone), device_name (text), device_type (text), created_at (timestamp with time zone), id (uuid), user_id (uuid), device_id (text), is_primary (boolean)
 
 Table: user_flashcard_reviews
-card_type (text), last_reviewed_at (timestamp with time zone), next_review_at (timestamp with time zone), review_count (integer), card_id (uuid), user_id (uuid), id (uuid), difficulty (text)
+difficulty (text), review_count (integer), next_review_at (timestamp with time zone), last_reviewed_at (timestamp with time zone), id (uuid), user_id (uuid), card_type (text), card_id (uuid)
 
 Table: user_flashcard_srs
-last_reviewed_at (timestamp with time zone), lapses (integer), repetitions (integer), ease_factor (numeric), state (text), user_id (uuid), card_type (text), interval_days (numeric), next_review_at (timestamp with time zone), card_id (uuid)
+next_review_at (timestamp with time zone), state (text), card_type (text), last_reviewed_at (timestamp with time zone), lapses (integer), repetitions (integer), ease_factor (numeric), interval_days (numeric), card_id (uuid), user_id (uuid)
 
 Table: user_mistake_flashcards
-reference_info (text), course_code (text), source_question_id (uuid), front (text), id (uuid), user_id (uuid), created_at (timestamp with time zone), back (text)
+source_question_id (uuid), course_code (text), created_at (timestamp with time zone), user_id (uuid), reference_info (text), back (text), front (text), id (uuid)
 
 Table: user_question_attempts
-attempted_at (timestamp with time zone), topic_tag (text), course_code (text), source_id (text), id (uuid), user_id (uuid), question_id (uuid), question_snapshot (jsonb), user_answer (jsonb), is_correct (boolean), source_type (text)
+source_id (text), source_type (text), question_snapshot (jsonb), user_id (uuid), question_id (uuid), is_correct (boolean), attempted_at (timestamp with time zone), user_answer (jsonb), topic_tag (text), course_code (text), id (uuid)
 
 -- ========================
 -- RLS POLICIES
@@ -255,6 +264,12 @@ Table: user_custom_flashcards | Policy: Users own their custom flashcards | Cmd:
 Table: course_visual_notebooks | Policy: Allow public read access to visual course notebooks | Cmd: SELECT | Using: true
 Table: telegram_login_tokens | Policy: Deny all public access to telegram_login_tokens | Cmd: ALL | Using: false
 null
+Table: sections | Policy: Auth read only | Cmd: SELECT | Using: (EXISTS ( SELECT 1
+   FROM exams e
+  WHERE (e.id = sections.exam_id)))
+Table: questions | Policy: Auth read only | Cmd: SELECT | Using: (EXISTS ( SELECT 1
+   FROM sections s
+  WHERE (s.id = questions.section_id)))
 Table: course_flashcards | Policy: Allow authenticated read for course_flashcards | Cmd: SELECT | Using: ((EXISTS ( SELECT 1
    FROM profiles p
   WHERE ((p.id = auth.uid()) AND (p.is_pro = true) AND ((p.pro_expires_at IS NULL) OR (p.pro_expires_at > now()))))) OR (NOT (EXISTS ( SELECT 1
@@ -264,13 +279,13 @@ Table: course_flashcards | Policy: Allow authenticated read for course_flashcard
            FROM book_flashcard_progress bfp
           WHERE ((bfp.course_code = course_flashcards.course_code) AND (bfp.cards_generated > 0))
           GROUP BY bfp.chapter_title) oc
-  WHERE ((oc.ch_title = course_flashcards.chapter_title) AND (oc.ch_idx >= (oc.total_ch - LEAST((oc.total_ch - 1), ((ceil(((oc.total_ch)::numeric * 0.5)))::integer)::bigint))))))))
-Table: sections | Policy: Auth read only | Cmd: SELECT | Using: (EXISTS ( SELECT 1
-   FROM exams e
-  WHERE (e.id = sections.exam_id)))
-Table: questions | Policy: Auth read only | Cmd: SELECT | Using: (EXISTS ( SELECT 1
-   FROM sections s
-  WHERE (s.id = questions.section_id)))
+  WHERE ((oc.ch_title = course_flashcards.chapter_title) AND (oc.ch_idx >= (oc.total_ch - LEAST((oc.total_ch - 1), ((ceil(((oc.total_ch)::numeric * 0.7)))::integer)::bigint))))))))
+Table: course_note_requests | Policy: Users can delete their own course_note_requests | Cmd: DELETE | Using: (auth.uid() = user_id)
+Table: course_note_requests | Policy: Allow public read access to course_note_requests | Cmd: SELECT | Using: true
+null
+Table: course_visual_assets | Policy: Public read course_visual_assets | Cmd: SELECT | Using: true
+Table: course_visual_assets | Policy: Service role manage course_visual_assets | Cmd: ALL | Using: true
+Table: book_audio_lessons | Policy: Allow authenticated read for ready audio lessons | Cmd: SELECT | Using: (status = 'ready'::text)
 
 -- ========================
 -- FUNCTIONS & RPCs
@@ -554,6 +569,200 @@ BEGIN
 END;
 
 
+-- Function: get_book_reader_payload
+
+DECLARE
+    v_book record;
+    v_pages jsonb;
+BEGIN
+    SELECT id, title, course_code, toc, page_offset, custom_css, ai_explore_enabled, icon, friendly_name, prefix
+    INTO v_book
+    FROM public.books
+    WHERE id = p_book_id AND is_published = true;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('error', 'Book not found or unavailable');
+    END IF;
+
+    SELECT coalesce(
+        jsonb_agg(
+            jsonb_build_object(
+                'id', bp.id,
+                'page_number', bp.page_number,
+                'page_key', bp.page_key,
+                'manual_flag', bp.manual_flag,
+                'content_json', bp.content_json
+            )
+            ORDER BY bp.page_number ASC
+        ),
+        '[]'::jsonb
+    )
+    INTO v_pages
+    FROM public.book_pages bp
+    WHERE bp.book_id = p_book_id;
+
+    RETURN jsonb_build_object(
+        'book_id', v_book.id,
+        'title', v_book.title,
+        'course_code', v_book.course_code,
+        'icon', v_book.icon,
+        'friendly_name', v_book.friendly_name,
+        'prefix', v_book.prefix,
+        'toc', coalesce(v_book.toc, '[]'::jsonb),
+        'page_offset', coalesce(v_book.page_offset, 0),
+        'custom_css', v_book.custom_css,
+        'ai_explore_enabled', coalesce(v_book.ai_explore_enabled, false),
+        'pages', v_pages
+    );
+END;
+
+
+-- Function: submit_question_attempt
+
+DECLARE
+    v_user_id uuid := auth.uid();
+    v_q record;
+    v_is_correct boolean := false;
+    v_correct_idx int;
+    v_selected_idx int := -1;
+    v_user_text text;
+    v_attempt_id uuid;
+    v_options jsonb;
+    v_opt_elem jsonb;
+    v_idx int;
+    v_course_code text;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    -- If no question ID provided (e.g. Miron dynamic scratchpad), log as untracked evaluation
+    IF p_question_id IS NULL THEN
+        RETURN jsonb_build_object('success', true, 'is_correct', null);
+    END IF;
+
+    SELECT id, text, question_type, options, correct_answer, matching_data, explanation
+    INTO v_q
+    FROM public.questions
+    WHERE id = p_question_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Question % not found.', p_question_id;
+    END IF;
+
+    v_course_code := UPPER(COALESCE(p_course_code, 'GENERAL'));
+
+    -- 1. Evaluate True / False
+    IF LOWER(COALESCE(v_q.question_type, '')) = 'true_false' THEN
+        v_user_text := CASE 
+            WHEN jsonb_typeof(p_user_answer) = 'string' THEN trim(both '"' from p_user_answer::text)
+            WHEN p_user_answer ? 'text' THEN p_user_answer->>'text'
+            ELSE p_user_answer::text
+        END;
+        
+        IF v_q.correct_answer::text IN ('true', '"True"', '\"true\"') THEN
+            v_is_correct := (v_user_text ILIKE 'true');
+        ELSE
+            v_is_correct := (v_user_text ILIKE 'false');
+        END IF;
+
+    -- 2. Evaluate Multiple Choice / Reading Comprehension
+    ELSIF LOWER(COALESCE(v_q.question_type, '')) IN ('multiple_choice', 'reading_comprehension') THEN
+        v_correct_idx := CASE 
+            WHEN jsonb_typeof(v_q.correct_answer) = 'array' THEN (v_q.correct_answer->>0)::int
+            ELSE (v_q.correct_answer::text)::int
+        END;
+
+        IF jsonb_typeof(p_user_answer) = 'number' THEN
+            v_is_correct := ((p_user_answer::text)::int = v_correct_idx);
+        ELSE
+            v_user_text := CASE 
+                WHEN jsonb_typeof(p_user_answer) = 'string' THEN trim(both '"' from p_user_answer::text)
+                WHEN p_user_answer ? 'text' THEN p_user_answer->>'text'
+                ELSE p_user_answer::text
+            END;
+
+            v_options := COALESCE(v_q.options, '[]'::jsonb);
+            v_idx := 0;
+            FOR v_opt_elem IN SELECT * FROM jsonb_array_elements(v_options)
+            LOOP
+                IF (v_opt_elem->>'text' = v_user_text) OR (trim(both '"' from v_opt_elem::text) = v_user_text) THEN
+                    v_selected_idx := v_idx;
+                    EXIT;
+                END IF;
+                v_idx := v_idx + 1;
+            END LOOP;
+
+            v_is_correct := (v_selected_idx = v_correct_idx);
+        END IF;
+
+    -- 3. Evaluate Matching
+    ELSIF LOWER(COALESCE(v_q.question_type, '')) = 'matching' THEN
+        IF v_q.correct_answer IS NOT NULL AND p_user_answer IS NOT NULL THEN
+            v_is_correct := (p_user_answer = v_q.correct_answer);
+        END IF;
+
+    -- 4. Evaluate Fill In The Blank
+    ELSIF LOWER(COALESCE(v_q.question_type, '')) = 'fill_in_the_blank' THEN
+        IF jsonb_typeof(v_q.correct_answer) = 'array' AND jsonb_typeof(p_user_answer) = 'array' THEN
+            v_is_correct := true;
+            FOR v_idx IN 0 .. (jsonb_array_length(v_q.correct_answer) - 1)
+            LOOP
+                IF LOWER(TRIM(COALESCE(p_user_answer->>v_idx, ''))) <> LOWER(TRIM(COALESCE(v_q.correct_answer->>v_idx, ''))) THEN
+                    v_is_correct := false;
+                    EXIT;
+                END IF;
+            END LOOP;
+        END IF;
+    ELSE
+        -- Workout / Short answer auto-pass to allow self-graded step work
+        v_is_correct := true;
+    END IF;
+
+    -- Commit attempt record
+    INSERT INTO public.user_question_attempts (
+        user_id, question_id, course_code, topic_tag,
+        source_type, source_id, question_snapshot,
+        user_answer, is_correct, attempted_at
+    ) VALUES (
+        v_user_id, p_question_id, v_course_code, COALESCE(p_topic_tag, 'Core Concept'),
+        COALESCE(p_source_type, 'exam'), p_source_id,
+        jsonb_build_object(
+            'text', v_q.text,
+            'options', v_q.options,
+            'type', v_q.question_type,
+            'correct_answer', v_q.correct_answer
+        ),
+        p_user_answer, v_is_correct, now()
+    ) RETURNING id INTO v_attempt_id;
+
+    -- Provision Mistake Vault card if incorrect
+    IF NOT v_is_correct THEN
+        INSERT INTO public.user_mistake_flashcards (
+            user_id, course_code, source_question_id, front, back, reference_info
+        )
+        SELECT 
+            v_user_id,
+            v_course_code,
+            p_question_id,
+            v_q.text,
+            COALESCE(v_q.explanation, 'Review the concept and formulas related to this question.'),
+            COALESCE(p_topic_tag, 'Exam Practice')
+        WHERE NOT EXISTS (
+            SELECT 1 FROM public.user_mistake_flashcards
+            WHERE user_id = v_user_id AND source_question_id = p_question_id
+        );
+    END IF;
+
+    RETURN jsonb_build_object(
+        'attempt_id', v_attempt_id,
+        'is_correct', v_is_correct,
+        'correct_answer', v_q.correct_answer,
+        'explanation', v_q.explanation
+    );
+END;
+
+
 -- Function: acquire_next_flashcard_job
 
 #variable_conflict use_column
@@ -704,6 +913,75 @@ BEGIN
 END;
 
 
+-- Function: get_profile_completion_status
+
+DECLARE
+    v_uid uuid := COALESCE(p_user_id, auth.uid());
+    v_p record;
+    v_has_pw boolean := false;
+    v_is_synth boolean := false;
+    v_score int := 0;
+    v_next_action jsonb := null;
+BEGIN
+    IF v_uid IS NULL THEN
+        RETURN jsonb_build_object('score', 0, 'next_action', null);
+    END IF;
+
+    SELECT * INTO v_p FROM public.profiles WHERE id = v_uid;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('score', 0, 'next_action', null);
+    END IF;
+
+    SELECT 
+        COALESCE((encrypted_password IS NOT NULL AND encrypted_password != ''), false),
+        (email LIKE '%@linkup.invalid')
+    INTO v_has_pw, v_is_synth
+    FROM auth.users
+    WHERE id = v_uid;
+
+    IF v_p.university_id IS NOT NULL THEN v_score := v_score + 15; END IF;
+    IF v_p.department IS NOT NULL AND v_p.department != '' THEN v_score := v_score + 15; END IF;
+    IF v_p.program IS NOT NULL AND v_p.program != '' THEN v_score := v_score + 10; END IF;
+    IF (v_p.department = 'Freshman' AND v_p.freshman_stream IS NOT NULL AND v_p.target_department IS NOT NULL)
+       OR (v_p.department != 'Freshman' AND v_p.year IS NOT NULL AND v_p.year != '') THEN
+        v_score := v_score + 10;
+    END IF;
+    IF v_p.avatar_url IS NOT NULL AND v_p.avatar_url NOT LIKE '%ui-avatars.com%' THEN v_score := v_score + 10; END IF;
+    IF v_p.bio IS NOT NULL AND trim(v_p.bio) != '' THEN v_score := v_score + 10; END IF;
+    IF v_p.sex IS NOT NULL AND v_p.sex != '' THEN v_score := v_score + 10; END IF;
+    IF v_has_pw AND NOT COALESCE(v_is_synth, false) THEN v_score := v_score + 10; END IF;
+    IF v_p.registered_with_telegram = true AND v_p.phone IS NOT NULL THEN v_score := v_score + 10; END IF;
+
+    v_score := LEAST(100, v_score);
+
+    IF NOT v_has_pw OR COALESCE(v_is_synth, false) THEN
+        v_next_action := jsonb_build_object('type', 'password', 'label', 'Set Password', 'badge', '+10%', 'icon', 'fas fa-key');
+    ELSIF NOT (COALESCE(v_p.registered_with_telegram, false) AND v_p.phone IS NOT NULL) THEN
+        v_next_action := jsonb_build_object('type', 'telegram', 'label', 'Verify Telegram', 'badge', '+10%', 'icon', 'fab fa-telegram-plane');
+    ELSIF v_p.university_id IS NULL THEN
+        v_next_action := jsonb_build_object('type', 'editor', 'target', 'university', 'label', 'Select University', 'badge', '+15%', 'icon', 'fas fa-graduation-cap');
+    ELSIF v_p.department IS NULL OR v_p.department = '' THEN
+        v_next_action := jsonb_build_object('type', 'editor', 'target', 'department', 'label', 'Choose Department', 'badge', '+15%', 'icon', 'fas fa-building-columns');
+    ELSIF v_p.program IS NULL OR v_p.program = '' THEN
+        v_next_action := jsonb_build_object('type', 'editor', 'target', 'program', 'label', 'Select Program', 'badge', '+10%', 'icon', 'fas fa-clock');
+    ELSIF (v_p.department = 'Freshman' AND (v_p.freshman_stream IS NULL OR v_p.target_department IS NULL))
+       OR (v_p.department != 'Freshman' AND (v_p.year IS NULL OR v_p.year = '')) THEN
+        v_next_action := jsonb_build_object('type', 'editor', 'target', 'academic_sub', 'label', CASE WHEN v_p.department = 'Freshman' THEN 'Select Stream' ELSE 'Select Year' END, 'badge', '+10%', 'icon', 'fas fa-book-bookmark');
+    ELSIF v_p.bio IS NULL OR trim(v_p.bio) = '' THEN
+        v_next_action := jsonb_build_object('type', 'editor', 'target', 'bio', 'label', 'Write Bio', 'badge', '+10%', 'icon', 'fas fa-pencil');
+    ELSIF v_p.avatar_url IS NULL OR v_p.avatar_url LIKE '%ui-avatars.com%' THEN
+        v_next_action := jsonb_build_object('type', 'editor', 'target', 'avatar', 'label', 'Add Avatar', 'badge', '+10%', 'icon', 'fas fa-camera');
+    ELSIF v_p.sex IS NULL OR v_p.sex = '' THEN
+        v_next_action := jsonb_build_object('type', 'editor', 'target', 'sex', 'label', 'Select Gender', 'badge', '+10%', 'icon', 'fas fa-venus-mars');
+    END IF;
+
+    RETURN jsonb_build_object(
+        'score', v_score,
+        'next_action', v_next_action
+    );
+END;
+
+
 -- Function: merge_transient_account
 
 BEGIN
@@ -816,6 +1094,46 @@ BEGIN
         SELECT COALESCE(linkoin_balance, 0) FROM public.profiles WHERE id = p_old_user_id
     )
     WHERE id = p_new_user_id;
+END;
+
+
+-- Function: submit_question_attempts_batch
+
+DECLARE
+    v_user_id uuid := auth.uid();
+    v_item jsonb;
+    v_res jsonb;
+    v_total int := 0;
+    v_correct int := 0;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required.';
+    END IF;
+
+    IF p_attempts IS NULL OR jsonb_typeof(p_attempts) <> 'array' THEN
+        RETURN jsonb_build_object('total', 0, 'correct', 0);
+    END IF;
+
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_attempts)
+    LOOP
+        IF (v_item->>'question_id') IS NOT NULL THEN
+            v_res := public.submit_question_attempt(
+                p_question_id => (v_item->>'question_id')::uuid,
+                p_user_answer => v_item->'user_answer',
+                p_source_type => COALESCE(v_item->>'source_type', 'exam'),
+                p_source_id   => v_item->>'source_id',
+                p_topic_tag   => COALESCE(v_item->>'topic_tag', 'General'),
+                p_course_code => COALESCE(v_item->>'course_code', 'GENERAL')
+            );
+
+            v_total := v_total + 1;
+            IF (v_res->>'is_correct')::boolean IS TRUE THEN
+                v_correct := v_correct + 1;
+            END IF;
+        END IF;
+    END LOOP;
+
+    RETURN jsonb_build_object('total', v_total, 'correct', v_correct);
 END;
 
 
@@ -1408,6 +1726,55 @@ BEGIN
 END;
 
 
+-- Function: get_course_flashcard_chapters
+
+DECLARE
+    v_chapters jsonb;
+BEGIN
+    -- Try book_flashcard_progress (official structured pipeline)
+    WITH ordered_chapters AS (
+        SELECT 
+            bfp.chapter_title AS ch_title,
+            (row_number() OVER (ORDER BY MIN(bfp.start_page) ASC) - 1)::int AS ch_idx,
+            count(*) OVER ()::int AS total_ch
+        FROM public.book_flashcard_progress bfp
+        WHERE bfp.course_code = p_course_code AND bfp.cards_generated > 0
+        GROUP BY bfp.chapter_title
+    )
+    SELECT jsonb_agg(
+        jsonb_build_object(
+            'title', ch_title,
+            'is_pro_gated', (ch_idx >= (total_ch - LEAST(total_ch - 1, CEIL(total_ch * 0.7)::int)))
+        ) ORDER BY ch_idx ASC
+    )
+    INTO v_chapters
+    FROM ordered_chapters;
+
+    -- Fallback directly to course_flashcards table if progress records are missing
+    IF v_chapters IS NULL OR jsonb_array_length(v_chapters) = 0 THEN
+        WITH ordered_raw AS (
+            SELECT 
+                cf.chapter_title AS ch_title,
+                (row_number() OVER (ORDER BY MIN(cf.ref_page) ASC) - 1)::int AS ch_idx,
+                count(*) OVER ()::int AS total_ch
+            FROM public.course_flashcards cf
+            WHERE cf.course_code = p_course_code
+            GROUP BY cf.chapter_title
+        )
+        SELECT jsonb_agg(
+            jsonb_build_object(
+                'title', ch_title,
+                'is_pro_gated', (ch_idx >= (total_ch - LEAST(total_ch - 1, CEIL(total_ch * 0.7)::int)))
+            ) ORDER BY ch_idx ASC
+        )
+        INTO v_chapters
+        FROM ordered_raw;
+    END IF;
+
+    RETURN COALESCE(v_chapters, '[]'::jsonb);
+END;
+
+
 -- Function: check_self_reply
 
 DECLARE
@@ -1452,6 +1819,125 @@ BEGIN
         RETURN QUERY SELECT TRUE, found_provider;
     ELSE
         RETURN QUERY SELECT FALSE, NULL::TEXT;
+    END IF;
+END;
+
+
+-- Function: get_srs_session_queue
+
+DECLARE
+    v_user_id UUID := auth.uid();
+    v_is_pro BOOLEAN := false;
+    v_pro_expires_at TIMESTAMPTZ;
+    v_is_chapter_gated BOOLEAN := false;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+
+    -- Check User Pro / Gold Status
+    SELECT COALESCE(profiles.is_pro, false), profiles.pro_expires_at
+    INTO v_is_pro, v_pro_expires_at
+    FROM public.profiles
+    WHERE profiles.id = v_user_id;
+
+    IF v_is_pro AND (v_pro_expires_at IS NULL OR v_pro_expires_at > NOW()) THEN
+        v_is_pro := true;
+    ELSE
+        v_is_pro := false;
+    END IF;
+
+    IF p_is_vault OR p_course_code = 'VAULT' THEN
+        RETURN QUERY
+        SELECT 
+            card.id, card.front, card.back, card.ref, card.chapter_title, card.is_mistake,
+            card.due_status, card.interval_days, card.ease_factor, card.repetitions
+        FROM (
+            SELECT 
+                umf.id, umf.front, umf.back, COALESCE(umf.reference_info, 'Exam Mistake Review') as ref,
+                COALESCE(umf.course_code, 'Mistake Vault') as chapter_title, true as is_mistake,
+                CASE WHEN srs.card_id IS NULL THEN 'new' WHEN srs.next_review_at <= NOW() THEN 'overdue' ELSE 'future' END as due_status,
+                COALESCE(srs.interval_days, 0) as interval_days, COALESCE(srs.ease_factor, 2.5) as ease_factor,
+                COALESCE(srs.repetitions, 0) as repetitions, COALESCE(srs.next_review_at, umf.created_at) as sort_date,
+                CASE WHEN srs.next_review_at <= NOW() THEN 1 WHEN srs.card_id IS NULL THEN 2 ELSE 3 END as priority_bucket
+            FROM public.user_mistake_flashcards umf
+            LEFT JOIN public.user_flashcard_srs srs ON srs.card_id = umf.id AND srs.user_id = v_user_id
+            WHERE umf.user_id = v_user_id
+
+            UNION ALL
+
+            SELECT 
+                ucf.id, ucf.front, ucf.back, COALESCE(ucf.ref, 'Miron AI • Mistake Review') as ref,
+                COALESCE(ucf.course_code, 'Mistake Vault') as chapter_title, true as is_mistake,
+                CASE WHEN srs.card_id IS NULL THEN 'new' WHEN srs.next_review_at <= NOW() THEN 'overdue' ELSE 'future' END as due_status,
+                COALESCE(srs.interval_days, 0) as interval_days, COALESCE(srs.ease_factor, 2.5) as ease_factor,
+                COALESCE(srs.repetitions, 0) as repetitions, COALESCE(srs.next_review_at, ucf.created_at) as sort_date,
+                CASE WHEN srs.next_review_at <= NOW() THEN 1 WHEN srs.card_id IS NULL THEN 2 ELSE 3 END as priority_bucket
+            FROM public.user_custom_flashcards ucf
+            LEFT JOIN public.user_flashcard_srs srs ON srs.card_id = ucf.id AND srs.user_id = v_user_id
+            WHERE ucf.user_id = v_user_id AND ucf.is_mistake = true
+        ) card
+        ORDER BY card.priority_bucket ASC, card.sort_date ASC
+        LIMIT p_limit;
+    ELSE
+        -- 70% Course Deck Chapter Paywall Enforcement
+        IF NOT v_is_pro AND p_chapter_title IS NOT NULL THEN
+            WITH ordered_chapters AS (
+                SELECT 
+                    bfp.chapter_title AS ch_title,
+                    ROW_NUMBER() OVER (ORDER BY MIN(bfp.start_page) ASC) - 1 AS ch_idx,
+                    COUNT(*) OVER () AS total_ch
+                FROM public.book_flashcard_progress bfp
+                WHERE bfp.course_code = p_course_code AND bfp.cards_generated > 0
+                GROUP BY bfp.chapter_title
+            )
+            SELECT (oc.ch_idx >= (oc.total_ch - LEAST(oc.total_ch - 1, CEIL(oc.total_ch * 0.7)::int)))
+            INTO v_is_chapter_gated
+            FROM ordered_chapters oc
+            WHERE oc.ch_title = p_chapter_title;
+
+            IF COALESCE(v_is_chapter_gated, false) = true THEN
+                RAISE EXCEPTION 'PRO_REQUIRED';
+            END IF;
+        END IF;
+
+        RETURN QUERY
+        SELECT 
+            card.id, card.front, card.back, card.ref, card.chapter_title, card.is_mistake,
+            card.due_status, card.interval_days, card.ease_factor, card.repetitions
+        FROM (
+            SELECT 
+                cf.id, cf.front, cf.back,
+                CASE WHEN cf.ref_page IS NOT NULL THEN 'Page ' || cf.ref_page ELSE COALESCE(cf.section_title, 'Textbook Section') END as ref,
+                COALESCE(cf.chapter_title, cf.course_code) as chapter_title, false as is_mistake,
+                CASE WHEN srs.card_id IS NULL THEN 'new' WHEN srs.next_review_at <= NOW() THEN 'overdue' ELSE 'future' END as due_status,
+                COALESCE(srs.interval_days, 0) as interval_days, COALESCE(srs.ease_factor, 2.5) as ease_factor,
+                COALESCE(srs.repetitions, 0) as repetitions, COALESCE(srs.next_review_at, '9999-12-31'::timestamptz) as sort_date,
+                CASE WHEN srs.next_review_at <= NOW() THEN 1 WHEN srs.card_id IS NULL THEN 2 ELSE 3 END as priority_bucket,
+                cf.ref_page as page_num
+            FROM public.course_flashcards cf
+            LEFT JOIN public.user_flashcard_srs srs ON srs.card_id = cf.id AND srs.user_id = v_user_id
+            WHERE cf.course_code = p_course_code
+              AND (p_chapter_title IS NULL OR cf.chapter_title = p_chapter_title)
+
+            UNION ALL
+
+            SELECT 
+                ucf.id, ucf.front, ucf.back, COALESCE(ucf.ref, 'Miron AI • Synthesis') as ref,
+                COALESCE(ucf.chapter_title, ucf.course_code) as chapter_title, false as is_mistake,
+                CASE WHEN srs.card_id IS NULL THEN 'new' WHEN srs.next_review_at <= NOW() THEN 'overdue' ELSE 'future' END as due_status,
+                COALESCE(srs.interval_days, 0) as interval_days, COALESCE(srs.ease_factor, 2.5) as ease_factor,
+                COALESCE(srs.repetitions, 0) as repetitions, COALESCE(srs.next_review_at, '9999-12-31'::timestamptz) as sort_date,
+                CASE WHEN srs.next_review_at <= NOW() THEN 1 WHEN srs.card_id IS NULL THEN 2 ELSE 3 END as priority_bucket,
+                99999 as page_num
+            FROM public.user_custom_flashcards ucf
+            LEFT JOIN public.user_flashcard_srs srs ON srs.card_id = ucf.id AND srs.user_id = v_user_id
+            WHERE ucf.user_id = v_user_id 
+              AND ucf.course_code = p_course_code
+              AND (p_chapter_title IS NULL OR ucf.chapter_title = p_chapter_title)
+        ) card
+        ORDER BY card.priority_bucket ASC, card.sort_date ASC, card.page_num ASC NULLS LAST
+        LIMIT p_limit;
     END IF;
 END;
 
@@ -1533,54 +2019,6 @@ BEGIN
     WHERE id = OLD.conversation_id
       AND metadata->'pinned_message'->>'id' = OLD.id::text;
     RETURN OLD;
-END;
-
-
--- Function: get_book_reader_payload
-
-DECLARE
-    v_book record;
-    v_pages jsonb;
-BEGIN
-    -- 1. Fetch Book Metadata (Enforcing visibility filter)
-    SELECT id, title, course_code, toc, page_offset, custom_css, ai_explore_enabled
-    INTO v_book
-    FROM public.books
-    WHERE id = p_book_id AND is_published = true;
-
-    IF NOT FOUND THEN
-        RETURN jsonb_build_object('error', 'Book not found or unavailable');
-    END IF;
-
-    -- 2. Aggregate all book pages sequentially
-    SELECT coalesce(
-        jsonb_agg(
-            jsonb_build_object(
-                'id', bp.id,
-                'page_number', bp.page_number,
-                'page_key', bp.page_key,
-                'manual_flag', bp.manual_flag,
-                'content_json', bp.content_json
-            )
-            ORDER BY bp.page_number ASC
-        ),
-        '[]'::jsonb
-    )
-    INTO v_pages
-    FROM public.book_pages bp
-    WHERE bp.book_id = p_book_id;
-
-    -- 3. Return clean atomic payload
-    RETURN jsonb_build_object(
-        'book_id', v_book.id,
-        'title', v_book.title,
-        'course_code', v_book.course_code,
-        'toc', coalesce(v_book.toc, '[]'::jsonb),
-        'page_offset', coalesce(v_book.page_offset, 0),
-        'custom_css', v_book.custom_css,
-        'ai_explore_enabled', coalesce(v_book.ai_explore_enabled, false),
-        'pages', v_pages
-    );
 END;
 
 
@@ -2066,200 +2504,17 @@ BEGIN
 END;
 
 
--- Function: get_srs_session_queue
-
-#variable_conflict use_column
-DECLARE
-    v_user_id UUID := auth.uid();
-    v_is_pro BOOLEAN := false;
-    v_pro_expires_at TIMESTAMPTZ;
-    v_is_chapter_gated BOOLEAN := false;
-BEGIN
-    IF v_user_id IS NULL THEN
-        RAISE EXCEPTION 'Authentication required';
-    END IF;
-
-    -- 1. Check User Pro / Gold Status
-    SELECT COALESCE(profiles.is_pro, false), profiles.pro_expires_at
-    INTO v_is_pro, v_pro_expires_at
-    FROM public.profiles
-    WHERE profiles.id = v_user_id;
-
-    IF v_is_pro AND (v_pro_expires_at IS NULL OR v_pro_expires_at > NOW()) THEN
-        v_is_pro := true;
-    ELSE
-        v_is_pro := false;
-    END IF;
-
-    -- 2. Mistake Vault: Always 100% Free for Everyone
-    IF p_is_vault OR p_course_code = 'VAULT' THEN
-        RETURN QUERY
-        SELECT 
-            card.id, card.front, card.back, card.ref, card.chapter_title, card.is_mistake,
-            card.due_status, card.interval_days, card.ease_factor, card.repetitions
-        FROM (
-            SELECT 
-                umf.id,
-                umf.front,
-                umf.back,
-                COALESCE(umf.reference_info, 'Exam Mistake Review') as ref,
-                COALESCE(umf.course_code, 'Mistake Vault') as chapter_title,
-                true as is_mistake,
-                CASE 
-                    WHEN srs.card_id IS NULL THEN 'new'
-                    WHEN srs.next_review_at <= NOW() THEN 'overdue'
-                    ELSE 'future'
-                END as due_status,
-                COALESCE(srs.interval_days, 0) as interval_days,
-                COALESCE(srs.ease_factor, 2.5) as ease_factor,
-                COALESCE(srs.repetitions, 0) as repetitions,
-                COALESCE(srs.next_review_at, umf.created_at) as sort_date,
-                CASE 
-                    WHEN srs.next_review_at <= NOW() THEN 1
-                    WHEN srs.card_id IS NULL THEN 2
-                    ELSE 3
-                END as priority_bucket
-            FROM public.user_mistake_flashcards umf
-            LEFT JOIN public.user_flashcard_srs srs 
-                   ON srs.card_id = umf.id AND srs.user_id = v_user_id
-            WHERE umf.user_id = v_user_id
-
-            UNION ALL
-
-            SELECT 
-                ucf.id,
-                ucf.front,
-                ucf.back,
-                COALESCE(ucf.ref, 'Miron AI • Mistake Review') as ref,
-                COALESCE(ucf.course_code, 'Mistake Vault') as chapter_title,
-                true as is_mistake,
-                CASE 
-                    WHEN srs.card_id IS NULL THEN 'new'
-                    WHEN srs.next_review_at <= NOW() THEN 'overdue'
-                    ELSE 'future'
-                END as due_status,
-                COALESCE(srs.interval_days, 0) as interval_days,
-                COALESCE(srs.ease_factor, 2.5) as ease_factor,
-                COALESCE(srs.repetitions, 0) as repetitions,
-                COALESCE(srs.next_review_at, ucf.created_at) as sort_date,
-                CASE 
-                    WHEN srs.next_review_at <= NOW() THEN 1
-                    WHEN srs.card_id IS NULL THEN 2
-                    ELSE 3
-                END as priority_bucket
-            FROM public.user_custom_flashcards ucf
-            LEFT JOIN public.user_flashcard_srs srs 
-                   ON srs.card_id = ucf.id AND srs.user_id = v_user_id
-            WHERE ucf.user_id = v_user_id AND ucf.is_mistake = true
-        ) card
-        ORDER BY card.priority_bucket ASC, card.sort_date ASC
-        LIMIT p_limit;
-    ELSE
-        -- 3. Course Deck Chapter Paywall Enforcement (50% Tail-Gated)
-        IF NOT v_is_pro AND p_chapter_title IS NOT NULL THEN
-            WITH ordered_chapters AS (
-                SELECT 
-                    bfp.chapter_title AS ch_title,
-                    ROW_NUMBER() OVER (ORDER BY MIN(bfp.start_page) ASC) - 1 AS ch_idx,
-                    COUNT(*) OVER () AS total_ch
-                FROM public.book_flashcard_progress bfp
-                WHERE bfp.course_code = p_course_code AND bfp.cards_generated > 0
-                GROUP BY bfp.chapter_title
-            )
-            SELECT (oc.ch_idx >= (oc.total_ch - LEAST(oc.total_ch - 1, CEIL(oc.total_ch * 0.5)::int)))
-            INTO v_is_chapter_gated
-            FROM ordered_chapters oc
-            WHERE oc.ch_title = p_chapter_title;
-
-            IF COALESCE(v_is_chapter_gated, false) = true THEN
-                RAISE EXCEPTION 'PRO_REQUIRED';
-            END IF;
-        END IF;
-
-        -- 4. Serve Course Flashcards
-        RETURN QUERY
-        SELECT 
-            card.id, card.front, card.back, card.ref, card.chapter_title, card.is_mistake,
-            card.due_status, card.interval_days, card.ease_factor, card.repetitions
-        FROM (
-            SELECT 
-                cf.id,
-                cf.front,
-                cf.back,
-                CASE 
-                    WHEN cf.ref_page IS NOT NULL THEN 'Page ' || cf.ref_page
-                    ELSE COALESCE(cf.section_title, 'Textbook Section')
-                END as ref,
-                COALESCE(cf.chapter_title, cf.course_code) as chapter_title,
-                false as is_mistake,
-                CASE 
-                    WHEN srs.card_id IS NULL THEN 'new'
-                    WHEN srs.next_review_at <= NOW() THEN 'overdue'
-                    ELSE 'future'
-                END as due_status,
-                COALESCE(srs.interval_days, 0) as interval_days,
-                COALESCE(srs.ease_factor, 2.5) as ease_factor,
-                COALESCE(srs.repetitions, 0) as repetitions,
-                COALESCE(srs.next_review_at, '9999-12-31'::timestamptz) as sort_date,
-                CASE 
-                    WHEN srs.next_review_at <= NOW() THEN 1
-                    WHEN srs.card_id IS NULL THEN 2
-                    ELSE 3
-                END as priority_bucket,
-                cf.ref_page as page_num
-            FROM public.course_flashcards cf
-            LEFT JOIN public.user_flashcard_srs srs 
-                   ON srs.card_id = cf.id AND srs.user_id = v_user_id
-            WHERE cf.course_code = p_course_code
-              AND (p_chapter_title IS NULL OR cf.chapter_title = p_chapter_title)
-
-            UNION ALL
-
-            SELECT 
-                ucf.id,
-                ucf.front,
-                ucf.back,
-                COALESCE(ucf.ref, 'Miron AI • Synthesis') as ref,
-                COALESCE(ucf.chapter_title, ucf.course_code) as chapter_title,
-                false as is_mistake,
-                CASE 
-                    WHEN srs.card_id IS NULL THEN 'new'
-                    WHEN srs.next_review_at <= NOW() THEN 'overdue'
-                    ELSE 'future'
-                END as due_status,
-                COALESCE(srs.interval_days, 0) as interval_days,
-                COALESCE(srs.ease_factor, 2.5) as ease_factor,
-                COALESCE(srs.repetitions, 0) as repetitions,
-                COALESCE(srs.next_review_at, '9999-12-31'::timestamptz) as sort_date,
-                CASE 
-                    WHEN srs.next_review_at <= NOW() THEN 1
-                    WHEN srs.card_id IS NULL THEN 2
-                    ELSE 3
-                END as priority_bucket,
-                99999 as page_num
-            FROM public.user_custom_flashcards ucf
-            LEFT JOIN public.user_flashcard_srs srs 
-                   ON srs.card_id = ucf.id AND srs.user_id = v_user_id
-            WHERE ucf.user_id = v_user_id 
-              AND ucf.course_code = p_course_code
-              AND (p_chapter_title IS NULL OR ucf.chapter_title = p_chapter_title)
-        ) card
-        ORDER BY card.priority_bucket ASC, card.sort_date ASC, card.page_num ASC NULLS LAST
-        LIMIT p_limit;
-    END IF;
-END;
-
-
 -- Function: get_available_books
 
   SELECT 
-    pdf_name, 
-    count(*)::int AS completed_pages,
-    min(page_number)::int AS min_page,
-    max(page_number)::int AS max_page
-  FROM book_results
-  GROUP BY pdf_name
-  ORDER BY pdf_name ASC;
+    b.title AS pdf_name, 
+    count(bp.id)::int AS completed_pages,
+    coalesce(min(bp.page_number), 1)::int AS min_page,
+    coalesce(max(bp.page_number), 1)::int AS max_page
+  FROM public.books b
+  JOIN public.book_pages bp ON bp.book_id = b.id
+  GROUP BY b.id, b.title
+  ORDER BY b.title ASC;
 
 
 -- Function: check_phone_registered
@@ -2464,41 +2719,6 @@ BEGIN
 END;
 
 
--- Function: claim_telegram_verification_reward
-
-DECLARE
-    v_user record;
-    v_key text;
-BEGIN
-    -- 1. Fetch user status and lock the row to prevent concurrent race conditions
-    SELECT id, registered_with_telegram INTO v_user
-    FROM public.profiles
-    WHERE id = auth.uid()
-    FOR UPDATE;
-
-    IF v_user IS NULL THEN
-        RAISE EXCEPTION 'User not found';
-    END IF;
-
-    IF v_user.registered_with_telegram IS NOT TRUE THEN
-        RAISE EXCEPTION 'You must verify your Telegram account first.';
-    END IF;
-
-    -- 2. Check Idempotency (Has this specific reward already been claimed?)
-    v_key := 'tg_verify_reward_' || v_user.id::text;
-
-    IF EXISTS (SELECT 1 FROM public.linkoin_transactions WHERE idempotency_key = v_key) THEN
-        RAISE EXCEPTION 'Reward already claimed.';
-    END IF;
-
-    -- 3. Insert transaction (Trigger automatically updates balance)
-    INSERT INTO public.linkoin_transactions (user_id, amount, transaction_type, description, idempotency_key)
-    VALUES (v_user.id, 50, 'reward', 'Telegram Verification Mission', v_key);
-
-    RETURN jsonb_build_object('success', true, 'amount_granted', 50);
-END;
-
-
 -- Function: update_user_streak
 
 DECLARE
@@ -2530,34 +2750,6 @@ BEGIN
 END;
 
 
--- Function: trigger_referral_reward
-
-DECLARE
-    v_referral record;
-    v_referrer_key text;
-BEGIN
-    -- Only trigger when registered_with_telegram transitions from false to true
-    IF NEW.registered_with_telegram = true AND OLD.registered_with_telegram = false THEN
-        
-        -- Check if this user was invited by someone
-        SELECT * INTO v_referral FROM public.referrals WHERE referee_id = NEW.id AND status = 'pending' LIMIT 1;
-        
-        IF v_referral IS NOT NULL THEN
-            -- 1. Mark as completed
-            UPDATE public.referrals SET status = 'completed' WHERE id = v_referral.id;
-            
-            v_referrer_key := 'ref_bonus_referrer_' || v_referral.referee_id::text;
-            
-            -- 2. Reward the Referrer (+30). The referee relies on the 100 default coins given on signup.
-            INSERT INTO public.linkoin_transactions (user_id, amount, transaction_type, description, idempotency_key)
-            VALUES (v_referral.referrer_id, 30, 'reward', 'Squad Network Invite Bonus', v_referrer_key)
-            ON CONFLICT (idempotency_key) DO NOTHING;
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-
-
 -- Function: sync_linkoin_balance
 
 BEGIN
@@ -2571,6 +2763,48 @@ BEGIN
     -- Drop bypass flag
     PERFORM set_config('linkup.bypass_protect', 'false', true);
 
+    RETURN NEW;
+END;
+
+
+-- Function: trigger_referral_reward
+
+DECLARE
+    v_referral record;
+    v_referrer_key text;
+    v_clean_phone text;
+    v_phone_ref_key text;
+BEGIN
+    IF NEW.registered_with_telegram = true AND (OLD.registered_with_telegram IS DISTINCT FROM true) THEN
+        SELECT * INTO v_referral FROM public.referrals WHERE referee_id = NEW.id AND status = 'pending' LIMIT 1;
+        
+        IF v_referral IS NOT NULL THEN
+            v_referrer_key := 'ref_bonus_tgid_' || COALESCE(NEW.telegram_id::text, NEW.id::text);
+            v_clean_phone := regexp_replace(COALESCE(NEW.phone, ''), '[^0-9]', '', 'g');
+            v_phone_ref_key := CASE WHEN v_clean_phone <> '' THEN 'ref_bonus_phone_' || v_clean_phone ELSE NULL END;
+
+            -- Check if this Telegram ID or phone number was ever a referee before
+            IF NOT EXISTS (
+                SELECT 1 FROM public.linkoin_transactions
+                WHERE idempotency_key = v_referrer_key
+                   OR (v_phone_ref_key IS NOT NULL AND idempotency_key = v_phone_ref_key)
+            ) THEN
+                UPDATE public.referrals SET status = 'completed' WHERE id = v_referral.id;
+                
+                INSERT INTO public.linkoin_transactions (user_id, amount, transaction_type, description, idempotency_key)
+                VALUES (v_referral.referrer_id, 30, 'reward', 'Squad Network Invite Bonus', v_referrer_key)
+                ON CONFLICT (idempotency_key) DO NOTHING;
+
+                IF v_phone_ref_key IS NOT NULL THEN
+                    INSERT INTO public.linkoin_transactions (user_id, amount, transaction_type, description, idempotency_key)
+                    VALUES (v_referral.referrer_id, 0, 'sentinel', 'Referee Phone Lock Sentinel', v_phone_ref_key)
+                    ON CONFLICT (idempotency_key) DO NOTHING;
+                END IF;
+            ELSE
+                UPDATE public.referrals SET status = 'completed' WHERE id = v_referral.id;
+            END IF;
+        END IF;
+    END IF;
     RETURN NEW;
 END;
 
@@ -2881,6 +3115,59 @@ BEGIN
 
     UPDATE public.conversations SET metadata = current_meta WHERE id = req_conv_id;
     RETURN new_token;
+END;
+
+
+-- Function: get_referral_milestones
+
+DECLARE
+    v_user_id uuid := auth.uid();
+    v_completed_count int := 0;
+    v_tier int;
+    v_key text;
+    v_is_claimed boolean;
+    v_milestones jsonb := '[]'::jsonb;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+
+    -- Count distinct completed (phone-verified) referrals
+    SELECT count(*)::int INTO v_completed_count
+    FROM public.referrals
+    WHERE referrer_id = v_user_id AND status = 'completed';
+
+    FOREACH v_tier IN ARRAY ARRAY[3, 7, 15]
+    LOOP
+        v_key := 'ref_milestone_tier_' || v_tier::text || '_' || v_user_id::text;
+        
+        SELECT EXISTS (
+            SELECT 1 FROM public.linkoin_transactions 
+            WHERE idempotency_key = v_key
+        ) INTO v_is_claimed;
+
+        v_milestones := v_milestones || jsonb_build_object(
+            'tier', v_tier,
+            'duration_label', CASE 
+                WHEN v_tier = 3 THEN '1 Month Free'
+                WHEN v_tier = 7 THEN '1 Semester Free'
+                ELSE '1 Year Free'
+            END,
+            'duration_days', CASE 
+                WHEN v_tier = 3 THEN 30
+                WHEN v_tier = 7 THEN 180
+                ELSE 365
+            END,
+            'is_unlocked', (v_completed_count >= v_tier),
+            'is_claimed', v_is_claimed,
+            'current', v_completed_count
+        );
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'completed_count', v_completed_count,
+        'milestones', v_milestones
+    );
 END;
 
 
@@ -3230,6 +3517,127 @@ BEGIN
 END;
 
 
+-- Function: claim_referral_milestone
+
+DECLARE
+    v_user_id uuid := auth.uid();
+    v_completed_count int := 0;
+    v_key text;
+    v_duration interval;
+    v_duration_name text;
+    v_new_expires_at timestamptz;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+
+    IF p_tier NOT IN (3, 7, 15) THEN
+        RAISE EXCEPTION 'Invalid milestone tier. Must be 3, 7, or 15.';
+    END IF;
+
+    -- 1. Validate referral count
+    SELECT count(*)::int INTO v_completed_count
+    FROM public.referrals
+    WHERE referrer_id = v_user_id AND status = 'completed';
+
+    IF v_completed_count < p_tier THEN
+        RAISE EXCEPTION 'Milestone not reached. You have % of % verified referrals.', v_completed_count, p_tier;
+    END IF;
+
+    -- 2. Idempotency Check
+    v_key := 'ref_milestone_tier_' || p_tier::text || '_' || v_user_id::text;
+    IF EXISTS (SELECT 1 FROM public.linkoin_transactions WHERE idempotency_key = v_key) THEN
+        RAISE EXCEPTION 'Milestone already claimed.';
+    END IF;
+
+    -- 3. Determine award duration
+    IF p_tier = 3 THEN
+        v_duration := INTERVAL '30 days';
+        v_duration_name := '1 Month';
+    ELSIF p_tier = 7 THEN
+        v_duration := INTERVAL '180 days';
+        v_duration_name := '1 Semester';
+    ELSE
+        v_duration := INTERVAL '365 days';
+        v_duration_name := '1 Year';
+    END IF;
+
+    -- 4. Record milestone claim in ledger
+    INSERT INTO public.linkoin_transactions (
+        user_id, amount, transaction_type, description, idempotency_key
+    ) VALUES (
+        v_user_id, 0, 'reward', 'Referral Milestone: ' || v_duration_name || ' Free Gold', v_key
+    );
+
+    -- 5. Raise transaction-local bypass flag and extend Pro expiration cumulatively
+    PERFORM set_config('linkup.bypass_protect', 'true', true);
+
+    UPDATE public.profiles
+    SET is_pro = true,
+        pro_expires_at = GREATEST(now(), COALESCE(pro_expires_at, now())) + v_duration,
+        updated_at = now()
+    WHERE id = v_user_id
+    RETURNING pro_expires_at INTO v_new_expires_at;
+
+    PERFORM set_config('linkup.bypass_protect', 'false', true);
+
+    -- 6. Dispatch celebration notification
+    INSERT INTO public.notifications (
+        user_id, type, title, description, icon, action_data
+    ) VALUES (
+        v_user_id,
+        'reward',
+        'Free LinkUp Gold Unlocked! 👑',
+        'Congratulations! You referred ' || p_tier || ' verified classmates and unlocked ' || v_duration_name || ' of LinkUp Gold for free!',
+        'fa-crown',
+        jsonb_build_object('action', 'open_profile')
+    );
+
+    RETURN jsonb_build_object(
+        'success', true,
+        'tier', p_tier,
+        'duration', v_duration_name,
+        'pro_expires_at', v_new_expires_at
+    );
+END;
+
+
+-- Function: get_book_page_blocks
+
+DECLARE
+    v_target_book_id uuid := p_book_id;
+BEGIN
+    -- 1. Auto-resolve book_id from course_code or title if not explicitly passed
+    IF v_target_book_id IS NULL AND p_course_code IS NOT NULL THEN
+        SELECT b.id INTO v_target_book_id
+        FROM books b
+        WHERE b.course_code ILIKE ('%' || p_course_code || '%')
+           OR b.title ILIKE ('%' || p_course_code || '%')
+        ORDER BY b.is_published DESC, b.created_at DESC
+        LIMIT 1;
+    END IF;
+
+    -- If no book can be identified, return empty
+    IF v_target_book_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    -- 2. Return the exact pages requested
+    RETURN QUERY
+    SELECT 
+        bp.page_number,
+        bp.content_json,
+        b.id AS book_id,
+        b.title AS book_title,
+        b.course_code
+    FROM book_pages bp
+    JOIN books b ON b.id = bp.book_id
+    WHERE bp.book_id = v_target_book_id
+      AND (p_page_numbers IS NULL OR bp.page_number = ANY(p_page_numbers))
+    ORDER BY bp.page_number ASC;
+END;
+
+
 -- Function: get_featured_events
 
 BEGIN
@@ -3241,6 +3649,80 @@ BEGIN
     FROM public.featured_events fe
     WHERE fe.is_active = true
     ORDER BY COALESCE(fe.weight, 10) DESC, fe.created_at DESC;
+END;
+
+
+-- Function: calculate_membership_quote
+
+DECLARE
+    v_user_id uuid := auth.uid();
+    v_config jsonb;
+    v_sem_cfg jsonb;
+    v_ann_cfg jsonb;
+    v_sem_base numeric;
+    v_ann_base numeric;
+    v_target_plan text;
+    v_active_base numeric;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Unauthorized';
+    END IF;
+
+    -- 1. Strictly query backend pricing configuration
+    SELECT value INTO v_config FROM public.system_config WHERE key = 'membership_plans';
+    IF v_config IS NULL THEN
+        RAISE EXCEPTION 'System Configuration Error: "membership_plans" is missing in system_config.';
+    END IF;
+
+    v_sem_cfg := v_config->'semester';
+    v_ann_cfg := v_config->'annual';
+
+    IF v_sem_cfg IS NULL OR (v_sem_cfg->>'base_price') IS NULL THEN
+        RAISE EXCEPTION 'System Configuration Error: Semester plan base_price is not configured in system_config.';
+    END IF;
+
+    IF v_ann_cfg IS NULL OR (v_ann_cfg->>'base_price') IS NULL THEN
+        RAISE EXCEPTION 'System Configuration Error: Annual plan base_price is not configured in system_config.';
+    END IF;
+
+    v_sem_base := (v_sem_cfg->>'base_price')::numeric;
+    v_ann_base := (v_ann_cfg->>'base_price')::numeric;
+
+    v_target_plan := LOWER(COALESCE(p_plan, 'annual'));
+    IF v_target_plan = 'semester' THEN
+        v_active_base := v_sem_base;
+    ELSE
+        v_active_base := v_ann_base;
+    END IF;
+
+    -- Return strictly server-backed prices without hardcoded numbers
+    RETURN jsonb_build_object(
+        'plans', jsonb_build_object(
+            'semester', jsonb_build_object(
+                'plan', 'semester',
+                'title', COALESCE(v_sem_cfg->>'title', 'Semester Pass'),
+                'period', COALESCE(v_sem_cfg->>'period', 'Single semester'),
+                'base_price', v_sem_base,
+                'discount_amount', 0,
+                'final_price', v_sem_base,
+                'credits_applied', 0
+            ),
+            'annual', jsonb_build_object(
+                'plan', 'annual',
+                'title', COALESCE(v_ann_cfg->>'title', 'Annual Pass'),
+                'period', COALESCE(v_ann_cfg->>'period', 'Full academic year'),
+                'base_price', v_ann_base,
+                'discount_amount', 0,
+                'final_price', v_ann_base,
+                'credits_applied', 0,
+                'savings_pct', (v_ann_cfg->>'savings_pct')::integer
+            )
+        ),
+        'base_price', v_active_base,
+        'discount_amount', 0,
+        'final_price', v_active_base,
+        'credits_applied', 0
+    );
 END;
 
 
@@ -3340,45 +3822,76 @@ END;
 -- Function: validate_payment_submission_on_insert
 
 DECLARE
-    v_balance integer;
+    v_config jsonb;
+    v_plan_cfg jsonb;
     v_base_price numeric;
-    v_max_credits integer := 500;
-    v_eligible_credits integer := 0;
-    v_computed_discount numeric := 0;
+    v_plan_key text;
 BEGIN
     IF auth.role() = 'authenticated' THEN
-        -- Force identity alignment
         NEW.user_id := auth.uid();
         NEW.status := 'pending';
 
-        -- Validate plan
-        IF lower(NEW.plan) = 'annual' THEN
-            v_base_price := 299;
-            NEW.plan := 'annual';
-        ELSE
-            v_base_price := 199;
-            NEW.plan := 'semester';
+        v_plan_key := LOWER(COALESCE(NEW.plan, 'semester'));
+        IF v_plan_key NOT IN ('annual', 'semester') THEN
+            v_plan_key := 'semester';
+        END IF;
+        NEW.plan := v_plan_key;
+
+        SELECT value INTO v_config FROM public.system_config WHERE key = 'membership_plans';
+        IF v_config IS NULL THEN
+            RAISE EXCEPTION 'System Configuration Error: "membership_plans" is not configured.';
         END IF;
 
-        -- Fetch ground-truth balance
-        SELECT COALESCE(linkoin_balance, 0) INTO v_balance
-        FROM public.profiles
-        WHERE id = NEW.user_id;
-
-        IF NEW.credits_applied > 0 AND v_balance > 0 THEN
-            -- Enforce ceiling and real balance check
-            v_eligible_credits := LEAST(v_balance, v_max_credits, NEW.credits_applied);
-            v_computed_discount := FLOOR(v_eligible_credits * 0.10);
-            NEW.discount_applied := v_computed_discount;
-            NEW.credits_applied := (v_computed_discount * 10)::integer;
-            NEW.amount := v_base_price - v_computed_discount;
-        ELSE
-            NEW.credits_applied := 0;
-            NEW.discount_applied := 0;
-            NEW.amount := v_base_price;
+        v_plan_cfg := v_config->v_plan_key;
+        IF v_plan_cfg IS NULL OR (v_plan_cfg->>'base_price') IS NULL THEN
+            RAISE EXCEPTION 'Price configuration for plan "%" is not defined in system_config.', v_plan_key;
         END IF;
+
+        v_base_price := (v_plan_cfg->>'base_price')::numeric;
+
+        NEW.credits_applied := 0;
+        NEW.discount_applied := 0;
+        NEW.amount := v_base_price;
     END IF;
     RETURN NEW;
+END;
+
+
+-- Function: get_visual_notebook_sheets
+
+DECLARE
+    v_is_pro boolean := false;
+BEGIN
+    -- 1. Check if the requesting user has an active Gold Pass
+    IF auth.uid() IS NOT NULL THEN
+        SELECT COALESCE(is_pro, false) INTO v_is_pro 
+        FROM public.profiles 
+        WHERE profiles.id = auth.uid() 
+          AND (pro_expires_at IS NULL OR pro_expires_at > now());
+    END IF;
+
+    -- 2. Return the data, actively redacting the content payload for locked chapters
+    RETURN QUERY
+    SELECT 
+        cvn.id,
+        cvn.topic_title,
+        -- REDACTION GATE: Nullify HTML body if they aren't Pro and it's past Ch 1
+        CASE 
+            WHEN v_is_pro = true OR cvn.chapter_number <= 1 THEN cvn.html_body 
+            ELSE NULL 
+        END AS html_body,
+        -- REDACTION GATE: Nullify CSS
+        CASE 
+            WHEN v_is_pro = true OR cvn.chapter_number <= 1 THEN cvn.scoped_css 
+            ELSE NULL 
+        END AS scoped_css,
+        cvn.page_number,
+        cvn.chapter_number
+    FROM public.course_visual_notebooks cvn
+    WHERE cvn.course_code = UPPER(TRIM(p_course_code))
+      AND LOWER(cvn.language) = LOWER(TRIM(p_language))
+      AND cvn.is_published = true
+    ORDER BY cvn.page_number ASC;
 END;
 
 
@@ -3464,6 +3977,35 @@ BEGIN
 END;
 
 
+-- Function: toggle_course_note_request
+
+DECLARE
+    v_user_id uuid := auth.uid();
+    v_code text := UPPER(TRIM(p_course_code));
+    v_lang text := LOWER(TRIM(p_language));
+    v_count int;
+BEGIN
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required to vote.';
+    END IF;
+
+    -- Insert the vote (Ignores if they already voted to prevent duplicate spam)
+    INSERT INTO public.course_note_requests (user_id, course_code, language)
+    VALUES (v_user_id, v_code, v_lang)
+    ON CONFLICT (user_id, course_code, language) DO NOTHING;
+
+    -- Tally the fresh total
+    SELECT count(*)::int INTO v_count
+    FROM public.course_note_requests
+    WHERE UPPER(TRIM(course_code)) = v_code AND LOWER(TRIM(language)) = v_lang;
+
+    RETURN jsonb_build_object(
+        'count', COALESCE(v_count, 0),
+        'has_voted', true
+    );
+END;
+
+
 -- Function: get_user_weaknesses
 
 BEGIN
@@ -3496,6 +4038,35 @@ BEGIN
         COALESCE(p.is_pro, false) AS is_pro
     FROM public.profiles p
     WHERE p.id = ANY(user_ids);
+END;
+
+
+-- Function: get_course_note_request_status
+
+DECLARE
+    v_count int;
+    v_has_voted boolean := false;
+    v_user_id uuid := auth.uid();
+    v_code text := UPPER(TRIM(p_course_code));
+    v_lang text := LOWER(TRIM(p_language));
+BEGIN
+    SELECT count(*)::int INTO v_count
+    FROM public.course_note_requests
+    WHERE UPPER(TRIM(course_code)) = v_code AND LOWER(TRIM(language)) = v_lang;
+
+    IF v_user_id IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1 FROM public.course_note_requests
+            WHERE UPPER(TRIM(course_code)) = v_code 
+              AND LOWER(TRIM(language)) = v_lang
+              AND user_id = v_user_id
+        ) INTO v_has_voted;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'count', COALESCE(v_count, 0),
+        'has_voted', v_has_voted
+    );
 END;
 
 
@@ -3623,58 +4194,6 @@ BEGIN
 END;
 
 
--- Function: calculate_membership_quote
-
-DECLARE
-    v_user_id uuid := auth.uid();
-    v_balance integer := 0;
-    v_base_price numeric := 199;
-    v_max_credits integer := 500; -- Hard cap rule
-    v_eligible_credits integer := 0;
-    v_discount numeric := 0;
-    v_final_price numeric := 199;
-BEGIN
-    IF v_user_id IS NULL THEN
-        RAISE EXCEPTION 'Unauthorized';
-    END IF;
-
-    -- Base pricing
-    IF lower(p_plan) = 'annual' THEN
-        v_base_price := 299;
-    ELSE
-        v_base_price := 199;
-    END IF;
-
-    -- Fetch ground-truth user balance
-    SELECT COALESCE(linkoin_balance, 0) INTO v_balance
-    FROM public.profiles
-    WHERE id = v_user_id;
-
-    IF p_use_credits AND v_balance > 0 THEN
-        -- Consume up to 500 credits max
-        v_eligible_credits := LEAST(v_balance, v_max_credits);
-        
-        -- Each 10 credits = 1 ETB (0.1 ETB per credit)
-        v_discount := FLOOR(v_eligible_credits * 0.10);
-        v_eligible_credits := (v_discount * 10)::integer; -- Only burn whole ETB increments
-        v_final_price := v_base_price - v_discount;
-    ELSE
-        v_eligible_credits := 0;
-        v_discount := 0;
-        v_final_price := v_base_price;
-    END IF;
-
-    RETURN jsonb_build_object(
-        'base_price', v_base_price,
-        'discount_amount', v_discount,
-        'final_price', v_final_price,
-        'credits_applied', v_eligible_credits,
-        'credits_available', v_balance,
-        'credits_remaining', (v_balance - v_eligible_credits)
-    );
-END;
-
-
 -- Function: get_and_lock_asset_uploads
 
 BEGIN
@@ -3701,35 +4220,143 @@ END;
 -- Function: get_compiled_book
 
 DECLARE
+    v_book_id uuid;
     v_prefix text;
+    v_folder text;
     v_result jsonb;
 BEGIN
-    -- Construct target public bucket prefix (e.g. 'https://xyz.supabase.co/storage/v1/object/public/book-assets/Physics.pdf/')
-    IF base_storage_url IS NOT NULL AND base_storage_url <> '' THEN
-        v_prefix := rtrim(base_storage_url, '/') || '/' || target_pdf || '/';
-    ELSE
-        v_prefix := '/storage/v1/object/public/book-assets/' || target_pdf || '/';
+    -- Match by ID, Title, Course Code, or Friendly Name (with or without .pdf)
+    SELECT 
+        b.id, 
+        coalesce(b.prefix, b.category, b.title)
+    INTO v_book_id, v_folder
+    FROM public.books b
+    WHERE b.id::text = target_pdf
+       OR b.title ILIKE target_pdf
+       OR b.title ILIKE replace(target_pdf, '.pdf', '')
+       OR (b.title || '.pdf') ILIKE target_pdf
+       OR b.friendly_name ILIKE target_pdf
+       OR b.course_code ILIKE target_pdf
+       OR replace(b.course_code, ' ', '_') ILIKE target_pdf
+    LIMIT 1;
+
+    -- Return empty if no book found
+    IF v_book_id IS NULL THEN
+        RETURN '{}'::jsonb;
     END IF;
 
+    -- Determine asset storage prefix
+    IF base_storage_url IS NOT NULL AND base_storage_url <> '' THEN
+        v_prefix := rtrim(base_storage_url, '/') || '/' || v_folder || '/';
+    ELSE
+        v_prefix := '/storage/v1/object/public/book-assets/' || v_folder || '/';
+    END IF;
+
+    -- Compile pages into the { "page-1": { "content": [...] }, ... } format expected by the frontend
     SELECT coalesce(
-        jsonb_object_agg(
-            kv.key,
-            kv.value
-        ),
+        jsonb_object_agg(sub.page_key, sub.page_data),
         '{}'::jsonb
     )
     INTO v_result
     FROM (
         SELECT 
-            -- Fast C-level replacement of 'assets/' placeholder with the public storage URL
-            replace(result_json::text, 'assets/', v_prefix)::jsonb AS result_json
-        FROM public.book_results
-        WHERE pdf_name = target_pdf
-        ORDER BY page_number ASC
-    ) sub,
-    LATERAL jsonb_each(sub.result_json) kv;
+            coalesce(nullif(bp.page_key, ''), 'page-' || bp.page_number) AS page_key,
+            CASE 
+                -- When content_json is an array of page blocks
+                WHEN jsonb_typeof(cleaned.c_json) = 'array' THEN
+                    jsonb_build_object(
+                        'content', cleaned.c_json,
+                        'page', bp.page_number,
+                        'manual_flag', nullif(bp.manual_flag, '')
+                    )
+                -- When content_json is already wrapped with a content key
+                WHEN jsonb_typeof(cleaned.c_json) = 'object' AND cleaned.c_json ? 'content' THEN
+                    cleaned.c_json || jsonb_build_object(
+                        'page', bp.page_number,
+                        'manual_flag', coalesce(nullif(bp.manual_flag, ''), cleaned.c_json->>'manual_flag')
+                    )
+                -- Fallback wrap
+                ELSE
+                    jsonb_build_object(
+                        'content', jsonb_build_array(cleaned.c_json),
+                        'page', bp.page_number,
+                        'manual_flag', nullif(bp.manual_flag, '')
+                    )
+            END AS page_data
+        FROM public.book_pages bp
+        CROSS JOIN LATERAL (
+            SELECT replace(bp.content_json::text, 'assets/', v_prefix)::jsonb AS c_json
+        ) cleaned
+        WHERE bp.book_id = v_book_id
+        ORDER BY bp.page_number ASC
+    ) sub;
 
     RETURN v_result;
+END;
+
+
+-- Function: delete_associated_audio_from_bucket
+
+DECLARE
+    v_supabase_url TEXT := 'https://ryaxynjczfwqyqvpmorl.supabase.co'; -- Replace with your project URL
+    v_service_key  TEXT := 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ5YXh5bmpjemZ3cXlxdnBtb3JsIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MTU0OTAxMSwiZXhwIjoyMDk3MTI1MDExfQ.LcldW3o4TnZ77vLWSuZaamIRmd7eIP7RUzj9b_kPpwg';      -- Replace with your Service Role Key
+    v_sanitized_folder TEXT;
+    v_file_path TEXT;
+    v_api_url TEXT;
+BEGIN
+    -- Only trigger if this lesson had an audio file path/id
+    IF OLD.id IS NOT NULL THEN
+        -- Format path identical to synthesize-audio.mjs: sanitized_course_code/lesson_id.mp3
+        v_sanitized_folder := regexp_replace(lower(trim(COALESCE(OLD.course_code, 'misc'))), '\s+', '_', 'g');
+        v_sanitized_folder := regexp_replace(v_sanitized_folder, '[^a-z0-9_\-]', '', 'g');
+        v_file_path := v_sanitized_folder || '/' || OLD.id || '.mp3';
+
+        -- Storage API DELETE endpoint
+        v_api_url := v_supabase_url || '/storage/v1/object/book-audio-lectures/' || v_file_path;
+
+        -- Fire async HTTP DELETE via pg_net (non-blocking)
+        PERFORM net.http_delete(
+            url := v_api_url,
+            headers := jsonb_build_object(
+                'Authorization', 'Bearer ' || v_service_key,
+                'apikey', v_service_key
+            )
+        );
+    END IF;
+
+    RETURN OLD;
+END;
+
+
+-- Function: get_user_course_positions
+
+BEGIN
+    RETURN QUERY
+    SELECT 
+        ucp.book_id,
+        b.title AS book_title,
+        COALESCE(ucp.course_code, b.course_code) AS course_code,
+        ucp.current_page,
+        ucp.furthest_page,
+        ucp.chapter_title,
+        ucp.section_title,
+        ucp.reading_seconds,
+        ucp.completion_pct,
+        ucp.last_read_at
+    FROM public.user_course_progress ucp
+    JOIN public.books b ON ucp.book_id = b.id
+    WHERE ucp.user_id = p_user_id
+    ORDER BY ucp.last_read_at DESC;
+END;
+
+
+-- Function: get_payment_methods
+
+DECLARE
+    v_val JSONB;
+BEGIN
+    SELECT value INTO v_val FROM public.system_config WHERE key = 'payment_methods';
+    RETURN COALESCE(v_val, '{}'::jsonb);
 END;
 
 
@@ -3738,7 +4365,8 @@ END;
 DECLARE
     v_user_id UUID := auth.uid();
     v_date DATE := CURRENT_DATE;
-    v_dur INT := GREATEST(p_duration_seconds, 0);
+    -- Clamp single flush to max 60 seconds (prevents wake-up time-warp)
+    v_dur INT := LEAST(GREATEST(p_duration_seconds, 0), 60);
     v_act INT := GREATEST(p_interactions, 0);
     
     v_book_id UUID;
@@ -3753,7 +4381,7 @@ BEGIN
         RETURN jsonb_build_object('success', false, 'reason', 'unauthenticated');
     END IF;
 
-    -- 1. Daily Roll-up Telemetry update
+    -- 1. Daily Roll-up Telemetry update (enforce 16h = 57,600s daily ceiling)
     INSERT INTO public.user_daily_telemetry (
         user_id, date, total_active_seconds,
         time_exam_seconds, time_books_seconds, time_miron_seconds,
@@ -3770,13 +4398,13 @@ BEGIN
         v_act, NOW()
     )
     ON CONFLICT (user_id, date) DO UPDATE SET
-        total_active_seconds = user_daily_telemetry.total_active_seconds + EXCLUDED.total_active_seconds,
-        time_exam_seconds = user_daily_telemetry.time_exam_seconds + EXCLUDED.time_exam_seconds,
-        time_books_seconds = user_daily_telemetry.time_books_seconds + EXCLUDED.time_books_seconds,
-        time_miron_seconds = user_daily_telemetry.time_miron_seconds + EXCLUDED.time_miron_seconds,
-        time_connect_seconds = user_daily_telemetry.time_connect_seconds + EXCLUDED.time_connect_seconds,
-        time_discover_seconds = user_daily_telemetry.time_discover_seconds + EXCLUDED.time_discover_seconds,
-        time_home_seconds = user_daily_telemetry.time_home_seconds + EXCLUDED.time_home_seconds,
+        total_active_seconds = LEAST(57600, user_daily_telemetry.total_active_seconds + EXCLUDED.total_active_seconds),
+        time_exam_seconds = LEAST(57600, user_daily_telemetry.time_exam_seconds + EXCLUDED.time_exam_seconds),
+        time_books_seconds = LEAST(57600, user_daily_telemetry.time_books_seconds + EXCLUDED.time_books_seconds),
+        time_miron_seconds = LEAST(57600, user_daily_telemetry.time_miron_seconds + EXCLUDED.time_miron_seconds),
+        time_connect_seconds = LEAST(57600, user_daily_telemetry.time_connect_seconds + EXCLUDED.time_connect_seconds),
+        time_discover_seconds = LEAST(57600, user_daily_telemetry.time_discover_seconds + EXCLUDED.time_discover_seconds),
+        time_home_seconds = LEAST(57600, user_daily_telemetry.time_home_seconds + EXCLUDED.time_home_seconds),
         total_interactions = user_daily_telemetry.total_interactions + EXCLUDED.total_interactions,
         updated_at = NOW();
 
@@ -3819,38 +4447,6 @@ BEGIN
     END IF;
 
     RETURN jsonb_build_object('success', true);
-END;
-
-
--- Function: get_user_course_positions
-
-BEGIN
-    RETURN QUERY
-    SELECT 
-        ucp.book_id,
-        b.title AS book_title,
-        COALESCE(ucp.course_code, b.course_code) AS course_code,
-        ucp.current_page,
-        ucp.furthest_page,
-        ucp.chapter_title,
-        ucp.section_title,
-        ucp.reading_seconds,
-        ucp.completion_pct,
-        ucp.last_read_at
-    FROM public.user_course_progress ucp
-    JOIN public.books b ON ucp.book_id = b.id
-    WHERE ucp.user_id = p_user_id
-    ORDER BY ucp.last_read_at DESC;
-END;
-
-
--- Function: get_payment_methods
-
-DECLARE
-    v_val JSONB;
-BEGIN
-    SELECT value INTO v_val FROM public.system_config WHERE key = 'payment_methods';
-    RETURN COALESCE(v_val, '{}'::jsonb);
 END;
 
 
@@ -3944,12 +4540,71 @@ BEGIN
 END;
 
 
+-- Function: claim_telegram_verification_reward
+
+DECLARE
+    v_user record;
+    v_user_key text;
+    v_tgid_key text;
+    v_phone_key text;
+    v_clean_phone text;
+BEGIN
+    -- 1. Fetch user status and lock row
+    SELECT id, registered_with_telegram, telegram_id, phone INTO v_user
+    FROM public.profiles
+    WHERE id = auth.uid()
+    FOR UPDATE;
+
+    IF v_user IS NULL THEN
+        RAISE EXCEPTION 'User not found';
+    END IF;
+
+    IF v_user.registered_with_telegram IS NOT TRUE OR v_user.telegram_id IS NULL THEN
+        RAISE EXCEPTION 'You must verify your Telegram account first.';
+    END IF;
+
+    -- 2. Build idempotency keys
+    v_user_key := 'tg_verify_reward_' || v_user.id::text;
+    v_tgid_key := 'tg_verify_reward_tgid_' || v_user.telegram_id::text;
+    
+    v_clean_phone := regexp_replace(COALESCE(v_user.phone, ''), '[^0-9]', '', 'g');
+    v_phone_key := CASE WHEN v_clean_phone <> '' THEN 'tg_verify_reward_phone_' || v_clean_phone ELSE NULL END;
+
+    -- 3. Check if user UUID, Telegram ID, or phone number has ever received this reward
+    IF EXISTS (
+        SELECT 1 FROM public.linkoin_transactions 
+        WHERE idempotency_key = v_user_key
+           OR idempotency_key = v_tgid_key
+           OR (v_phone_key IS NOT NULL AND idempotency_key = v_phone_key)
+    ) THEN
+        RAISE EXCEPTION 'This account, Telegram identity, or phone number has already claimed the verification reward.';
+    END IF;
+
+    -- 4. Credit account with primary Telegram ID key
+    INSERT INTO public.linkoin_transactions (user_id, amount, transaction_type, description, idempotency_key)
+    VALUES (v_user.id, 50, 'reward', 'Telegram Verification Mission', v_tgid_key);
+
+    -- 5. Burn phone sentinel (0 amount) to permanently prevent recycled credit farming
+    IF v_phone_key IS NOT NULL THEN
+        INSERT INTO public.linkoin_transactions (user_id, amount, transaction_type, description, idempotency_key)
+        VALUES (v_user.id, 0, 'sentinel', 'Phone Lock Sentinel for Telegram Verification', v_phone_key)
+        ON CONFLICT (idempotency_key) DO NOTHING;
+    END IF;
+
+    -- 6. Stamp legacy user key for backward-compatibility
+    INSERT INTO public.linkoin_transactions (user_id, amount, transaction_type, description, idempotency_key)
+    VALUES (v_user.id, 0, 'sentinel', 'User Lock Sentinel for Telegram Verification', v_user_key)
+    ON CONFLICT (idempotency_key) DO NOTHING;
+
+    RETURN jsonb_build_object('success', true, 'amount_granted', 50);
+END;
+
+
 -- Function: protect_profile_fields
 
 BEGIN
     IF auth.role() = 'authenticated' THEN
-        
-        -- ONLY bypass these 4 fields if the internal system flag is raised
+        -- Only bypass protected balance columns if internal system flag is raised
         IF current_setting('linkup.bypass_protect', true) IS DISTINCT FROM 'true' THEN
             NEW.linkoin_balance = OLD.linkoin_balance;
             NEW.level = OLD.level;
@@ -3957,7 +4612,12 @@ BEGIN
             NEW.pro_expires_at = OLD.pro_expires_at;
         END IF;
 
-        -- Phone Normalization (ALWAYS enforced, never bypassed)
+        -- SECURITY BLOCKADE: Verified phone numbers cannot be edited via client forms
+        IF OLD.registered_with_telegram = true AND NEW.phone IS DISTINCT FROM OLD.phone THEN
+            RAISE EXCEPTION 'Security Policy: Verified phone numbers cannot be changed directly in settings. Please update your number via our verified Telegram bot.';
+        END IF;
+
+        -- Phone Normalization
         IF NEW.phone IS NOT NULL THEN
             NEW.phone := replace(NEW.phone, ' ', '');
             IF NEW.phone LIKE '0%' THEN
@@ -3967,7 +4627,7 @@ BEGIN
             END IF;
         END IF;
 
-        -- Identity & Telegram Trust Invalidation (ALWAYS enforced, never bypassed)
+        -- Identity & Telegram Trust Invalidation on unverified changes
         IF NEW.phone IS DISTINCT FROM OLD.phone THEN
             NEW.registered_with_telegram := false;
             NEW.telegram_id := NULL;
@@ -4226,6 +4886,15 @@ BEGIN
         'mistakes_due', v_mistakes_due,
         'course_decks', COALESCE(v_decks, '[]'::jsonb)
     );
+END;
+
+
+-- Function: cooldown_gemini_api_key
+
+BEGIN
+    UPDATE public.api_keys
+    SET cooldown_until = NOW() + (p_seconds || ' seconds')::interval
+    WHERE id = p_id;
 END;
 
 
