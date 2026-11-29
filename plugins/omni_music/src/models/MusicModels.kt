@@ -76,3 +76,7 @@ data class SavingInfo(
     val artist: String,
     val isTranscoding: Boolean = true
 )
+enum class AppMode(val label: String) {
+    MUSIC("Music"),
+    VIDEO("Home / Video")
+}
