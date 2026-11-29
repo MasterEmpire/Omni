@@ -185,11 +185,18 @@ class OmniMusicPlugin : PluginEntry() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+
+            // Enable third-party cookies so Google embed identity checks pass
+            val cookieManager = android.webkit.CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(this, true)
+
             settings.apply {
                 javaScriptEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 domStorageEnabled = true
                 databaseEnabled = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 cacheMode = WebSettings.LOAD_DEFAULT
                 userAgentString = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
             }
@@ -214,6 +221,7 @@ class OmniMusicPlugin : PluginEntry() {
 
             addJavascriptInterface(MusicBridge(), "OmniBridge")
 
+            val appOrigin = "https://" + context.packageName
             val initialVideoId = currentPlayingTrack?.id ?: "fJ9rUzIMcZQ"
             val htmlPayload = """
                 <!DOCTYPE html>
@@ -223,11 +231,15 @@ class OmniMusicPlugin : PluginEntry() {
                     <meta name="referrer" content="strict-origin-when-cross-origin">
                     <style>
                         body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                        #player { width: 100%; height: 100%; }
+                        #player { width: 100%; height: 100%; border: 0; }
                     </style>
                 </head>
                 <body>
-                    <div id="player"></div>
+                    <iframe id="player"
+                            src="https://www.youtube.com/embed/${'$'}initialVideoId?enablejsapi=1&origin=${'$'}appOrigin&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3"
+                            allow="autoplay; encrypted-media; picture-in-picture"
+                            referrerpolicy="strict-origin-when-cross-origin">
+                    </iframe>
                     <script>
                         window.onerror = function(msg, url, line) {
                             if (window.OmniBridge) window.OmniBridge.onNativeLog("DOM_ERR", msg + " (" + url + ":" + line + ")");
@@ -243,24 +255,9 @@ class OmniMusicPlugin : PluginEntry() {
                         var tickInterval = null;
 
                         function onYouTubeIframeAPIReady() {
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "API script ready. Initializing YT.Player with initial video '$initialVideoId'...");
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "API script ready. Binding YT.Player to pre-rendered iframe...");
                             try {
                                 player = new YT.Player('player', {
-                                    height: '100%',
-                                    width: '100%',
-                                    videoId: '$initialVideoId',
-                                    playerVars: {
-                                        'autoplay': 0,
-                                        'controls': 1,
-                                        'disablekb': 1,
-                                        'fs': 0,
-                                        'iv_load_policy': 3,
-                                        'modestbranding': 1,
-                                        'playsinline': 1,
-                                        'rel': 0,
-                                        'enablejsapi': 1,
-                                        'origin': 'https://www.youtube.com'
-                                    },
                                     events: {
                                         'onReady': onPlayerReady,
                                         'onStateChange': onPlayerStateChange,
@@ -369,8 +366,8 @@ class OmniMusicPlugin : PluginEntry() {
                 </html>
             """.trimIndent()
 
-            activeBridge?.log("MUSIC_WEBVIEW", "Loading data with base URL: https://www.youtube.com")
-            loadDataWithBaseURL("https://www.youtube.com", htmlPayload, "text/html", "UTF-8", null)
+            activeBridge?.log("MUSIC_WEBVIEW", "Loading data with app origin: $appOrigin")
+            loadDataWithBaseURL(appOrigin, htmlPayload, "text/html", "UTF-8", null)
         }
         playerWebView = wv
         return wv
