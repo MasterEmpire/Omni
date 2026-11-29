@@ -436,9 +436,11 @@ class OmniPlayerPlugin : PluginEntry() {
         var currentPos by remember { mutableLongStateOf(0L) }
         var totalDuration by remember { mutableLongStateOf(1L) }
         var libraryRefreshTick by remember { mutableIntStateOf(0) }
+        var activeLoadedVideoId by remember { mutableStateOf<Long?>(null) }
+        var suppressAutoNextUntilMs by remember { mutableLongStateOf(0L) }
 
         fun saveCurrentVideoState(vid: VideoItem?) {
-            if (vid == null) return
+            if (vid == null || activeLoadedVideoId != vid.id) return
             PlaybackHistoryManager.saveVideoState(
                 context = context,
                 videoId = vid.id.toString(),
@@ -481,6 +483,7 @@ class OmniPlayerPlugin : PluginEntry() {
         // Load media only when the active video changes
         LaunchedEffect(currentPlayingVideo?.id) {
             val vid = currentPlayingVideo ?: return@LaunchedEffect
+            activeLoadedVideoId = null
             subtitleState.clearSubtitle()
             val savedState = PlaybackHistoryManager.getSavedState(context, vid.id.toString())
             if (savedState != null) {
@@ -532,6 +535,7 @@ class OmniPlayerPlugin : PluginEntry() {
             player.prepare()
             player.play()
             isPlaying = true
+            activeLoadedVideoId = vid.id
 
             if (isBackgroundAudioEnabled) {
                 bridge.updateMediaPlayback(vid.name, "Omni Background Player", true)
@@ -585,21 +589,28 @@ class OmniPlayerPlugin : PluginEntry() {
                     } else if (playbackState == Player.STATE_ENDED) {
                         val finishedVid = currentPlayingVideo
                         if (finishedVid != null) {
-                            PlaybackHistoryManager.saveVideoState(
-                                context = context,
-                                videoId = finishedVid.id.toString(),
-                                positionMs = 0L,
-                                subtitleName = subtitleState.currentSubtitleName,
-                                rawSrtText = subtitleState.rawSrtContent,
-                                delaySec = subtitleState.delaySec,
-                                yFraction = subtitleState.yFraction,
-                                isEnabled = subtitleState.isEnabled
-                            )
+                            if (activeLoadedVideoId == finishedVid.id) {
+                                PlaybackHistoryManager.saveVideoState(
+                                    context = context,
+                                    videoId = finishedVid.id.toString(),
+                                    positionMs = 0L,
+                                    subtitleName = subtitleState.currentSubtitleName,
+                                    rawSrtText = subtitleState.rawSrtContent,
+                                    delaySec = subtitleState.delaySec,
+                                    yFraction = subtitleState.yFraction,
+                                    isEnabled = subtitleState.isEnabled
+                                )
+                            }
                             libraryRefreshTick++
-                            if (isAutoPlayNextEnabled) {
+                            val wasManualSeekToEnd = System.currentTimeMillis() < suppressAutoNextUntilMs
+                            if (wasManualSeekToEnd) {
+                                player.pause()
+                            } else if (isAutoPlayNextEnabled) {
                                 val curIdx = videoQueue.indexOfFirst { it.id == finishedVid.id }
                                 if (curIdx >= 0 && curIdx < videoQueue.lastIndex) {
                                     val nextVid = videoQueue[curIdx + 1]
+                                    activeLoadedVideoId = null
+                                    subtitleState.clearSubtitle()
                                     currentPlayingVideo = nextVid
                                     bridge.showToast("Up Next: ${nextVid.name}")
                                 }
@@ -638,9 +649,18 @@ class OmniPlayerPlugin : PluginEntry() {
                 },
                 onToggleBackgroundAudio = { toggleBackgroundAudio() },
                 onSeekTo = { targetMs ->
-                    val clamped = targetMs.coerceIn(0L, totalDuration.coerceAtLeast(1L))
-                    currentPos = clamped
-                    player.seekTo(clamped)
+                    val dur = totalDuration.coerceAtLeast(1L)
+                    val clamped = targetMs.coerceIn(0L, dur)
+                    if (clamped >= dur - 1200L) {
+                        suppressAutoNextUntilMs = System.currentTimeMillis() + 3000L
+                        player.pause()
+                        val safeEnd = (dur - 200L).coerceAtLeast(0L)
+                        currentPos = safeEnd
+                        player.seekTo(safeEnd)
+                    } else {
+                        currentPos = clamped
+                        player.seekTo(clamped)
+                    }
                 },
                 onClosePlayer = {
                     bridge.setImmersiveMode(false)
@@ -1659,12 +1679,36 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
 
-        // Keep cinema screen in permanent edge-to-edge immersive mode so video never shifts/glitches
-        DisposableEffect(isInPip) {
-            if (!isInPip) {
-                bridge.setImmersiveMode(true)
+        // Toggle system navigation & status bars smoothly with controls while keeping edge-to-edge locked (zero video jump)
+        LaunchedEffect(showControls, isLocked, isInPip, hostActivity) {
+            val win = hostActivity?.window ?: return@LaunchedEffect
+            if (isInPip) return@LaunchedEffect
+
+            val shouldHideBars = !showControls || isLocked
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                win.setDecorFitsSystemWindows(false)
+                val controller = win.insetsController ?: return@LaunchedEffect
+                if (shouldHideBars) {
+                    controller.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+                    controller.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                } else {
+                    controller.show(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                win.decorView.systemUiVisibility = if (shouldHideBars) {
+                    (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        or View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                } else {
+                    (View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                }
             }
-            onDispose {}
         }
 
         // Auto-Hide Controls Timer (4 seconds)
@@ -1833,7 +1877,7 @@ DisposableEffect(hostActivity) {
                                             change.consume()
                                             if (isDragging) {
                                                 if (gestureMode == 3) {
-                                                    player.seekTo(hudSeekTarget)
+                                                    onSeekTo(hudSeekTarget)
                                                 }
                                                 scope.launch {
                                                     delay(900)
@@ -2126,7 +2170,7 @@ DisposableEffect(hostActivity) {
                             scope.launch {
                                 try {
                                     showControls = false
-                                    delay(45L)
+                                    delay(100L)
                                     val screenBmp = VideoSnapshotHelper.captureScreen(hostActivity)
                                     if (screenBmp != null) {
                                         showShutterFlash = true
@@ -2472,7 +2516,7 @@ DisposableEffect(hostActivity) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(start = 12.dp, top = 4.dp)
                             ) {
-                                val isRotationLocked = rotationStep == 1 || rotationStep == 3
+                                val isRotationLocked = rotationStep == 1 || rotationStep == 2
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (isRotationLocked) Color(0xFF00E676).copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.6f),
@@ -2497,14 +2541,7 @@ DisposableEffect(hostActivity) {
                                                     val target = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                                     currentOrientation = target
                                                     bridge.setScreenOrientation(target)
-                                                    hudInfoText = if (isLandscape) "Rotated to Portrait" else "Rotated to Landscape"
-                                                }
-                                                2 -> {
-                                                    rotationStep = 3
-                                                    val target = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                                    currentOrientation = target
-                                                    bridge.setScreenOrientation(target)
-                                                    hudInfoText = if (isLandscape) "Locked: Landscape" else "Locked: Portrait"
+                                                    hudInfoText = if (isLandscape) "Locked: Portrait" else "Locked: Landscape"
                                                 }
                                                 else -> {
                                                     rotationStep = 0
@@ -2515,7 +2552,7 @@ DisposableEffect(hostActivity) {
                                             }
                                             hudType = "INFO"
                                             scope.launch {
-                                                delay(1000)
+                                                delay(900)
                                                 if (hudType == "INFO") hudType = null
                                             }
                                         }
@@ -2731,7 +2768,7 @@ DisposableEffect(hostActivity) {
                                 }
 
                                 IconButton(onClick = {
-                                    player.seekTo((player.currentPosition + 10000).coerceAtMost(totalDuration))
+                                    onSeekTo(player.currentPosition + 10000)
                                 }) {
                                     CineSeekArcIcon(isForward = true, seconds = 10, tint = Color.White)
                                 }
