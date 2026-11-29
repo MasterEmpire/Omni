@@ -74,6 +74,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import okhttp3.MediaType.Companion.toMediaType
@@ -656,7 +659,22 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
 
-        // Track Timeline Progress across fullscreen & background mini-player
+                val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner, isBackgroundAudioEnabled) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
+                    if (!isBackgroundAudioEnabled && player.isPlaying) {
+                        player.pause()
+                        saveCurrentVideoState(currentPlayingVideo)
+                    }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+// Track Timeline Progress across fullscreen & background mini-player
         LaunchedEffect(player, currentPlayingVideo?.id, isPlaying) {
             while (isActive && currentPlayingVideo != null) {
                 if (player.isPlaying) {
@@ -1775,7 +1793,18 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
 
-        DisposableEffect(hostActivity) {
+                DisposableEffect(isPlaying, hostActivity) {
+            val window = hostActivity?.window
+            if (isPlaying) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+DisposableEffect(hostActivity) {
             onDispose {
                 hostActivity?.window?.let { win ->
                     val lp = win.attributes
@@ -1804,11 +1833,13 @@ class OmniPlayerPlugin : PluginEntry() {
                         this.player = player
                         useController = false
                         resizeMode = currentResizeMode
+                        keepScreenOn = true
                         playerViewRef = this
                     }
                 },
                 update = { pv ->
                     pv.resizeMode = currentResizeMode
+                    pv.keepScreenOn = isPlaying
                 },
                 modifier = Modifier.fillMaxSize()
             )
