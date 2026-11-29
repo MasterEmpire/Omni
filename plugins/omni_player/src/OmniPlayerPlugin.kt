@@ -34,6 +34,8 @@ import android.util.Size
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
+import android.view.TextureView
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1472,7 +1474,9 @@ class OmniPlayerPlugin : PluginEntry() {
         var rotationStep by remember { mutableIntStateOf(0) }
         val currentConfig = LocalConfiguration.current
         val isLandscape = currentConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+        var aspectLayoutRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
+        var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+        var isCapturingCleanFrame by remember { mutableStateOf(false) }
         var showShutterFlash by remember { mutableStateOf(false) }
         var isSavingSnapshot by remember { mutableStateOf(false) }
 
@@ -1680,11 +1684,11 @@ class OmniPlayerPlugin : PluginEntry() {
         }
 
         // Toggle system navigation & status bars smoothly with controls while keeping edge-to-edge locked (zero video jump)
-        LaunchedEffect(showControls, isLocked, isInPip, hostActivity) {
+        LaunchedEffect(showControls, isLocked, isInPip, isCapturingCleanFrame, hostActivity) {
             val win = hostActivity?.window ?: return@LaunchedEffect
             if (isInPip) return@LaunchedEffect
 
-            val shouldHideBars = !showControls || isLocked
+            val shouldHideBars = !showControls || isLocked || isCapturingCleanFrame
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 win.setDecorFitsSystemWindows(false)
                 val controller = win.insetsController ?: return@LaunchedEffect
@@ -1752,20 +1756,56 @@ DisposableEffect(hostActivity) {
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            // 1. AndroidView ExoPlayer Video Surface
+            DisposableEffect(player) {
+                val sizeListener = object : Player.Listener {
+                    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                        val layout = aspectLayoutRef ?: return
+                        if (videoSize.width > 0 && videoSize.height > 0) {
+                            val ratio = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                            layout.setAspectRatio(ratio)
+                        }
+                    }
+                }
+                player.addListener(sizeListener)
+                onDispose {
+                    player.removeListener(sizeListener)
+                    textureViewRef?.let { tv ->
+                        player.clearVideoTextureView(tv)
+                    }
+                }
+            }
+
+            // 1. AndroidView ExoPlayer TextureView Video Surface (Composited in-window for WYSIWYG Screenshots)
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        this.player = player
-                        useController = false
+                    val texView = TextureView(ctx).apply {
+                        keepScreenOn = true
+                    }
+                    val aspectLayout = AspectRatioFrameLayout(ctx).apply {
                         resizeMode = currentResizeMode
                         keepScreenOn = true
-                        playerViewRef = this
+                        addView(
+                            texView,
+                            ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
                     }
+                    textureViewRef = texView
+                    aspectLayoutRef = aspectLayout
+                    player.setVideoTextureView(texView)
+                    val vs = player.videoSize
+                    if (vs.width > 0 && vs.height > 0) {
+                        val ratio = (vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+                        aspectLayout.setAspectRatio(ratio)
+                    }
+                    aspectLayout
                 },
-                update = { pv ->
-                    pv.resizeMode = currentResizeMode
-                    pv.keepScreenOn = isPlaying
+                update = { aspectLayout ->
+                    aspectLayout.resizeMode = currentResizeMode
+                    aspectLayout.keepScreenOn = isPlaying
+                    textureViewRef?.keepScreenOn = isPlaying
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1943,7 +1983,7 @@ DisposableEffect(hostActivity) {
             )
 
             // 2. Left Edge-Anchored Brightness HUD
-            if (!isInPip && hudType == "BRIGHTNESS") {
+            if (!isInPip && !isCapturingCleanFrame && hudType == "BRIGHTNESS") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.Black.copy(alpha = 0.85f),
@@ -1990,7 +2030,7 @@ DisposableEffect(hostActivity) {
             }
 
             // 3. Right Edge-Anchored Volume HUD
-            if (!isInPip && hudType == "VOLUME") {
+            if (!isInPip && !isCapturingCleanFrame && hudType == "VOLUME") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.Black.copy(alpha = 0.85f),
@@ -2037,7 +2077,7 @@ DisposableEffect(hostActivity) {
             }
 
             // 4. Center / Top Seeking / Fast-Forward / Hold-2X / Info HUD
-            if (!isInPip && hudType == "HOLD_2X") {
+            if (!isInPip && !isCapturingCleanFrame && hudType == "HOLD_2X") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.Black.copy(alpha = 0.85f),
@@ -2058,7 +2098,7 @@ DisposableEffect(hostActivity) {
                 }
             }
 
-            if (!isInPip && hudType == "INFO" && hudInfoText.isNotEmpty()) {
+            if (!isInPip && !isCapturingCleanFrame && hudType == "INFO" && hudInfoText.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color.Black.copy(alpha = 0.85f),
@@ -2076,7 +2116,7 @@ DisposableEffect(hostActivity) {
                 }
             }
 
-            if (!isInPip && (hudType == "SEEK" || hudType == "DOUBLE_SEEK")) {
+            if (!isInPip && !isCapturingCleanFrame && (hudType == "SEEK" || hudType == "DOUBLE_SEEK")) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color.Black.copy(alpha = 0.85f),
@@ -2120,6 +2160,7 @@ DisposableEffect(hostActivity) {
             }
 
             // 5. Floating Screen Lock Key (Disappears on its spot)
+            if (!isCapturingCleanFrame) {
             AnimatedVisibility(
                 visible = (showControls || isLocked) && !isInPip,
                 enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(200)),
@@ -2147,7 +2188,10 @@ DisposableEffect(hostActivity) {
                 }
             }
 
+            }
+
             // 6. Floating Camera Shutter (Disappears on its spot)
+            if (!isCapturingCleanFrame) {
             AnimatedVisibility(
                 visible = showControls && !isLocked && !isInPip,
                 enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(200)),
@@ -2169,9 +2213,11 @@ DisposableEffect(hostActivity) {
                             bridge.vibrate(60L)
                             scope.launch {
                                 try {
+                                    isCapturingCleanFrame = true
                                     showControls = false
-                                    delay(100L)
+                                    delay(220L)
                                     val screenBmp = VideoSnapshotHelper.captureScreen(hostActivity)
+                                    isCapturingCleanFrame = false
                                     if (screenBmp != null) {
                                         showShutterFlash = true
                                         launch {
@@ -2190,6 +2236,7 @@ DisposableEffect(hostActivity) {
                                         bridge.showToast("Could not capture screen")
                                     }
                                 } finally {
+                                    isCapturingCleanFrame = false
                                     isSavingSnapshot = false
                                     showControls = true
                                 }
@@ -2200,6 +2247,7 @@ DisposableEffect(hostActivity) {
                         CineCameraIcon(tint = Color.White)
                     }
                 }
+            }
             }
 
             AnimatedVisibility(
@@ -2339,6 +2387,7 @@ DisposableEffect(hostActivity) {
                 modifier = Modifier.fillMaxSize()
             )
             // 7. X-PLAYER CINEMA OVERLAYS (FADES IN-PLACE, NO SLIDING)
+            if (!isCapturingCleanFrame) {
             AnimatedVisibility(
                 visible = showControls && !isLocked && !isInPip,
                 enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(200)),
@@ -2842,6 +2891,8 @@ DisposableEffect(hostActivity) {
 
 
 
+            }
+
             fun triggerAiAutoSync() {
                 if (!GroqAiService.isKeyConfigured(context)) {
                     bridge.showToast("Groq API Key required. Opening Settings...")
@@ -2922,7 +2973,7 @@ DisposableEffect(hostActivity) {
             }
 
             // --- FLOATING SUBTITLE DELAY ADJUSTER (Screenshot 2) ---
-            if (!isInPip && isDelayWidgetVisible) {
+            if (!isInPip && !isCapturingCleanFrame && isDelayWidgetVisible) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
