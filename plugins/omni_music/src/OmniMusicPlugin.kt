@@ -100,6 +100,7 @@ class OmniMusicPlugin : PluginEntry() {
     private var trackDurationSec by mutableFloatStateOf(0f)
     private var streamQuality by mutableStateOf("144p (Data Shield)")
     private var isVideoMode by mutableStateOf(true) // Toggle between Video mode and Album Art
+    private var pendingTrackToPlay by mutableStateOf<TrackItem?>(null)
 
     // Telemetry & Bandwidth Stats State
     private var sessionDataUsedBytes by mutableLongStateOf(0L)
@@ -175,207 +176,211 @@ class OmniMusicPlugin : PluginEntry() {
         playerWebView = null
     }
 
+    private fun getOrCreateWebView(context: Context): WebView {
+        playerWebView?.let { return it }
+        activeBridge?.log("MUSIC_WEBVIEW", "⚙️ Instantiating Single Persistent WebView instance...")
+        val wv = WebView(context).apply {
+            (parent as? android.view.ViewGroup)?.removeView(this)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            settings.apply {
+                javaScriptEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                domStorageEnabled = true
+                databaseEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+                userAgentString = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                    val msg = consoleMessage?.message() ?: ""
+                    val level = consoleMessage?.messageLevel() ?: ConsoleMessage.MessageLevel.LOG
+                    val source = consoleMessage?.sourceId() ?: ""
+                    val line = consoleMessage?.lineNumber() ?: 0
+                    activeBridge?.log("MUSIC_CONSOLE", "[$level] $msg ($source:$line)")
+                    return true
+                }
+            }
+
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    activeBridge?.log("MUSIC_WEBVIEW", "📄 Host HTML page finished loading: $url")
+                }
+            }
+
+            addJavascriptInterface(MusicBridge(), "OmniBridge")
+
+            val initialVideoId = currentPlayingTrack?.id ?: "fJ9rUzIMcZQ"
+            val htmlPayload = """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+                    <meta name="referrer" content="strict-origin-when-cross-origin">
+                    <style>
+                        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+                        #player { width: 100%; height: 100%; }
+                    </style>
+                </head>
+                <body>
+                    <div id="player"></div>
+                    <script>
+                        window.onerror = function(msg, url, line) {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("DOM_ERR", msg + " (" + url + ":" + line + ")");
+                        };
+
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Injecting YouTube IFrame API script...");
+                        var tag = document.createElement('script');
+                        tag.src = "https://www.youtube.com/iframe_api";
+                        var firstScriptTag = document.getElementsByTagName('script')[0];
+                        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+                        var player;
+                        var tickInterval = null;
+
+                        function onYouTubeIframeAPIReady() {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "API script ready. Initializing YT.Player with initial video '$initialVideoId'...");
+                            try {
+                                player = new YT.Player('player', {
+                                    height: '100%',
+                                    width: '100%',
+                                    videoId: '$initialVideoId',
+                                    playerVars: {
+                                        'autoplay': 0,
+                                        'controls': 1,
+                                        'disablekb': 1,
+                                        'fs': 0,
+                                        'iv_load_policy': 3,
+                                        'modestbranding': 1,
+                                        'playsinline': 1,
+                                        'rel': 0,
+                                        'enablejsapi': 1,
+                                        'origin': 'https://www.youtube.com'
+                                    },
+                                    events: {
+                                        'onReady': onPlayerReady,
+                                        'onStateChange': onPlayerStateChange,
+                                        'onPlaybackQualityChange': onPlayerQualityChange,
+                                        'onError': onPlayerError
+                                    }
+                                });
+                            } catch(e) {
+                                if (window.OmniBridge) window.OmniBridge.onNativeLog("INIT_EXC", e.message);
+                            }
+                        }
+
+                        function onPlayerReady(event) {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YT.Player onReady fired! Setting suggested quality to small (144p)...");
+                            if (player.setPlaybackQuality) {
+                                player.setPlaybackQuality('small');
+                            }
+                            window.OmniBridge.onNativeReady();
+                        }
+
+                        function onPlayerStateChange(event) {
+                            var state = event.data;
+                            var dur = (player && player.getDuration) ? player.getDuration() : 0;
+                            var stateName = "UNKNOWN(" + state + ")";
+                            if (state === -1) stateName = "UNSTARTED";
+                            else if (state === 0) stateName = "ENDED";
+                            else if (state === 1) stateName = "PLAYING";
+                            else if (state === 2) stateName = "PAUSED";
+                            else if (state === 3) stateName = "BUFFERING";
+                            else if (state === 5) stateName = "CUED";
+
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_STATE", "State changed to: " + stateName + " | Duration: " + dur + "s");
+                            window.OmniBridge.onNativeStateChange(state, dur);
+
+                            if (state === 1) { // PLAYING
+                                if (player.setPlaybackQuality) player.setPlaybackQuality('small');
+                                startTicker();
+                            } else {
+                                stopTicker();
+                            }
+                        }
+
+                        function onPlayerQualityChange(event) {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "Playback quality adjusted to: " + event.data);
+                            window.OmniBridge.onNativeQuality(event.data);
+                        }
+
+                        function onPlayerError(event) {
+                            var errCode = event.data;
+                            var desc = "Unknown error: " + errCode;
+                            if (errCode === 2) desc = "Invalid video parameter or bad ID (2)";
+                            else if (errCode === 5) desc = "HTML5 player internal error (5)";
+                            else if (errCode === 100) desc = "Video not found or removed (100)";
+                            else if (errCode === 101 || errCode === 150) desc = "Embedded playback disallowed by content owner (101/150)";
+                            else if (errCode === 152) desc = "Origin / Embed identity verification failed (152)";
+                            if (window.OmniBridge) window.OmniBridge.onNativeError(errCode, desc);
+                        }
+
+                        function startTicker() {
+                            stopTicker();
+                            tickInterval = setInterval(function() {
+                                if (player && player.getCurrentTime) {
+                                    var cur = player.getCurrentTime();
+                                    var dur = player.getDuration ? player.getDuration() : 0;
+                                    window.OmniBridge.onNativeTick(cur, dur);
+                                }
+                            }, 1000);
+                        }
+
+                        function stopTicker() {
+                            if (tickInterval) {
+                                clearInterval(tickInterval);
+                                tickInterval = null;
+                            }
+                        }
+
+                        function loadTrack(videoId) {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "loadTrack called with videoId: " + videoId);
+                            if (player && player.loadVideoById) {
+                                player.loadVideoById({
+                                    videoId: videoId,
+                                    suggestedQuality: 'small'
+                                });
+                                if (player.setPlaybackQuality) player.setPlaybackQuality('small');
+                            } else {
+                                if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION_WARN", "player.loadVideoById is not available yet!");
+                            }
+                        }
+
+                        function playVideo() {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "playVideo called");
+                            if (player && player.playVideo) player.playVideo();
+                        }
+
+                        function pauseVideo() {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "pauseVideo called");
+                            if (player && player.pauseVideo) player.pauseVideo();
+                        }
+
+                        function seekTo(sec) {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "seekTo: " + sec);
+                            if (player && player.seekTo) player.seekTo(sec, true);
+                        }
+                    </script>
+                </body>
+                </html>
+            """.trimIndent()
+
+            activeBridge?.log("MUSIC_WEBVIEW", "Loading data with base URL: https://www.youtube.com")
+            loadDataWithBaseURL("https://www.youtube.com", htmlPayload, "text/html", "UTF-8", null)
+        }
+        playerWebView = wv
+        return wv
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Composable
     private fun PersistentPlayerComponent(context: Context, modifier: Modifier = Modifier) {
         AndroidView(
-            factory = {
-                activeBridge?.log("MUSIC_WEBVIEW", "⚙️ Building Persistent WebView instance...")
-                WebView(context).apply {
-                    layoutParams = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                    settings.apply {
-                        javaScriptEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        domStorageEnabled = true
-                        databaseEnabled = true
-                        cacheMode = WebSettings.LOAD_DEFAULT
-                        // Set modern Chrome Mobile User-Agent to avoid Webview identity blocks
-                        userAgentString = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
-                    }
-
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                            val msg = consoleMessage?.message() ?: ""
-                            val level = consoleMessage?.messageLevel() ?: ConsoleMessage.MessageLevel.LOG
-                            val source = consoleMessage?.sourceId() ?: ""
-                            val line = consoleMessage?.lineNumber() ?: 0
-                            activeBridge?.log("MUSIC_CONSOLE", "[$level] $msg ($source:$line)")
-                            return true
-                        }
-                    }
-
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            activeBridge?.log("MUSIC_WEBVIEW", "📄 Host HTML page finished loading: $url")
-                        }
-                    }
-
-                    addJavascriptInterface(MusicBridge(), "OmniBridge")
-
-                    val initialVideoId = currentPlayingTrack?.id ?: "fJ9rUzIMcZQ"
-                    val htmlPayload = """
-                        <!DOCTYPE html>
-                        <html>
-                        <head>
-                            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-                            <meta name="referrer" content="strict-origin-when-cross-origin">
-                            <style>
-                                body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                                #player { width: 100%; height: 100%; }
-                            </style>
-                        </head>
-                        <body>
-                            <div id="player"></div>
-                            <script>
-                                window.onerror = function(msg, url, line) {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("DOM_ERR", msg + " (" + url + ":" + line + ")");
-                                };
-
-                                if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Injecting YouTube IFrame API script...");
-                                var tag = document.createElement('script');
-                                tag.src = "https://www.youtube-nocookie.com/iframe_api";
-                                var firstScriptTag = document.getElementsByTagName('script')[0];
-                                firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-
-                                var player;
-                                var tickInterval = null;
-
-                                function onYouTubeIframeAPIReady() {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "API script ready. Initializing YT.Player with initial video '$initialVideoId'...");
-                                    try {
-                                        player = new YT.Player('player', {
-                                            height: '100%',
-                                            width: '100%',
-                                            videoId: '$initialVideoId',
-                                            playerVars: {
-                                                'autoplay': 0,
-                                                'controls': 1,
-                                                'disablekb': 1,
-                                                'fs': 0,
-                                                'iv_load_policy': 3,
-                                                'modestbranding': 1,
-                                                'playsinline': 1,
-                                                'rel': 0,
-                                                'enablejsapi': 1,
-                                                'origin': 'https://www.youtube-nocookie.com'
-                                            },
-                                            events: {
-                                                'onReady': onPlayerReady,
-                                                'onStateChange': onPlayerStateChange,
-                                                'onPlaybackQualityChange': onPlayerQualityChange,
-                                                'onError': onPlayerError
-                                            }
-                                        });
-                                    } catch(e) {
-                                        if (window.OmniBridge) window.OmniBridge.onNativeLog("INIT_EXC", e.message);
-                                    }
-                                }
-
-                                function onPlayerReady(event) {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YT.Player onReady fired! Setting suggested quality to small (144p)...");
-                                    if (player.setPlaybackQuality) {
-                                        player.setPlaybackQuality('small');
-                                    }
-                                    window.OmniBridge.onNativeReady();
-                                }
-
-                                function onPlayerStateChange(event) {
-                                    var state = event.data;
-                                    var dur = (player && player.getDuration) ? player.getDuration() : 0;
-                                    var stateName = "UNKNOWN(" + state + ")";
-                                    if (state === -1) stateName = "UNSTARTED";
-                                    else if (state === 0) stateName = "ENDED";
-                                    else if (state === 1) stateName = "PLAYING";
-                                    else if (state === 2) stateName = "PAUSED";
-                                    else if (state === 3) stateName = "BUFFERING";
-                                    else if (state === 5) stateName = "CUED";
-
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_STATE", "State changed to: " + stateName + " | Duration: " + dur + "s");
-                                    window.OmniBridge.onNativeStateChange(state, dur);
-
-                                    if (state === 1) { // PLAYING
-                                        if (player.setPlaybackQuality) player.setPlaybackQuality('small');
-                                        startTicker();
-                                    } else {
-                                        stopTicker();
-                                    }
-                                }
-
-                                function onPlayerQualityChange(event) {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "Playback quality adjusted to: " + event.data);
-                                    window.OmniBridge.onNativeQuality(event.data);
-                                }
-
-                                function onPlayerError(event) {
-                                    var errCode = event.data;
-                                    var desc = "Unknown error: " + errCode;
-                                    if (errCode === 2) desc = "Invalid video parameter or bad ID (2)";
-                                    else if (errCode === 5) desc = "HTML5 player internal error (5)";
-                                    else if (errCode === 100) desc = "Video not found or removed (100)";
-                                    else if (errCode === 101 || errCode === 150) desc = "Embedded playback disallowed by content owner (101/150)";
-                                    else if (errCode === 152) desc = "Origin / Embed identity verification failed (152)";
-                                    if (window.OmniBridge) window.OmniBridge.onNativeError(errCode, desc);
-                                }
-
-                                function startTicker() {
-                                    stopTicker();
-                                    tickInterval = setInterval(function() {
-                                        if (player && player.getCurrentTime) {
-                                            var cur = player.getCurrentTime();
-                                            var dur = player.getDuration ? player.getDuration() : 0;
-                                            window.OmniBridge.onNativeTick(cur, dur);
-                                        }
-                                    }, 1000);
-                                }
-
-                                function stopTicker() {
-                                    if (tickInterval) {
-                                        clearInterval(tickInterval);
-                                        tickInterval = null;
-                                    }
-                                }
-
-                                function loadTrack(videoId) {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "loadTrack called with videoId: " + videoId);
-                                    if (player && player.loadVideoById) {
-                                        player.loadVideoById({
-                                            videoId: videoId,
-                                            suggestedQuality: 'small'
-                                        });
-                                        if (player.setPlaybackQuality) player.setPlaybackQuality('small');
-                                    } else {
-                                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION_WARN", "player.loadVideoById is not available yet!");
-                                    }
-                                }
-
-                                function playVideo() {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "playVideo called");
-                                    if (player && player.playVideo) player.playVideo();
-                                }
-
-                                function pauseVideo() {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "pauseVideo called");
-                                    if (player && player.pauseVideo) player.pauseVideo();
-                                }
-
-                                function seekTo(sec) {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "seekTo: " + sec);
-                                    if (player && player.seekTo) player.seekTo(sec, true);
-                                }
-                            </script>
-                        </body>
-                        </html>
-                    """.trimIndent()
-
-                    activeBridge?.log("MUSIC_WEBVIEW", "Loading data with base URL: https://www.youtube-nocookie.com")
-                    loadDataWithBaseURL("https://www.youtube-nocookie.com", htmlPayload, "text/html", "UTF-8", null)
-                    playerWebView = this
-                }
-            },
+            factory = { getOrCreateWebView(context) },
             modifier = modifier
         )
     }
@@ -391,6 +396,12 @@ class OmniMusicPlugin : PluginEntry() {
             mainHandler.post {
                 isPlayerReady = true
                 activeBridge?.log("MUSIC_IFRAME", "✅ YouTube IFrame Player engine initialized & ready.")
+                pendingTrackToPlay?.let { pending ->
+                    activeBridge?.log("MUSIC_ACTION", "🚀 Auto-executing queued track on ready: '${pending.title}' [${pending.id}]")
+                    val jsCall = "javascript:loadTrack('${pending.id}');"
+                    playerWebView?.post { playerWebView?.evaluateJavascript(jsCall, null) }
+                    pendingTrackToPlay = null
+                }
             }
         }
 
@@ -465,9 +476,14 @@ class OmniMusicPlugin : PluginEntry() {
         trackDurationSec = 0f
         currentTab = 1 // Switch to Now Playing Deck
 
-        activeBridge?.log("MUSIC_ACTION", "▶️ User requested play on: '${track.title}' by '${track.artist}' [ID: ${track.id}]")
-        val jsCall = "javascript:loadTrack('${track.id}');"
-        playerWebView?.post { playerWebView?.evaluateJavascript(jsCall, null) }
+        activeBridge?.log("MUSIC_ACTION", "▶️ User requested play on: '${track.title}' by '${track.artist}' [ID: ${track.id}] (playerReady=$isPlayerReady)")
+        if (!isPlayerReady) {
+            activeBridge?.log("MUSIC_ACTION", "⏳ Player still booting. Queued '${track.title}' to play upon ready.")
+            pendingTrackToPlay = track
+        } else {
+            val jsCall = "javascript:loadTrack('${track.id}');"
+            playerWebView?.post { playerWebView?.evaluateJavascript(jsCall, null) }
+        }
     }
 
     private fun play() {
@@ -705,15 +721,22 @@ class OmniMusicPlugin : PluginEntry() {
                     2 -> DataStatsTab(context, bridge)
                 }
 
-                // Off-screen anchor: when NOT visible on Now Playing screen, keep the WebView alive with 320x180 px off-screen!
-                if (!isVideoVisibleOnScreen) {
-                    PersistentPlayerComponent(
-                        context = context,
-                        modifier = Modifier
+                // Single Persistent WebView: Floats seamlessly into the 210dp slot in Video Mode, or translates off-screen
+                PersistentPlayerComponent(
+                    context = context,
+                    modifier = if (isVideoVisibleOnScreen) {
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 62.dp, start = 20.dp, end = 20.dp)
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                    } else {
+                        Modifier
                             .size(320.dp, 180.dp)
                             .offset(x = (-9999).dp)
-                    )
-                }
+                    }
+                )
             }
         }
     }
@@ -919,7 +942,7 @@ class OmniMusicPlugin : PluginEntry() {
 
             Spacer(Modifier.height(10.dp))
 
-            // Central Media Container: Persistent Video Player or Album Art
+            // Central Media Container: Album Art when in Cover mode, or placeholder slot for Video Mode
             Card(
                 shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
@@ -928,13 +951,10 @@ class OmniMusicPlugin : PluginEntry() {
                     .height(210.dp)
                     .clip(RoundedCornerShape(20.dp))
             ) {
-                if (isVideoVisible) {
-                    PersistentPlayerComponent(
-                        context = context,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
+                if (!isVideoMode) {
                     RemoteArtwork(url = track.thumbnailUrl, modifier = Modifier.fillMaxSize())
+                } else {
+                    Box(modifier = Modifier.fillMaxSize().background(Color.Black))
                 }
             }
 
