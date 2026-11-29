@@ -205,6 +205,19 @@ class OmniMusicPlugin : PluginEntry() {
                         reloadVault(context)
                     }
 
+                    val lifecycleOwner = context as? androidx.lifecycle.LifecycleOwner
+                    DisposableEffect(lifecycleOwner) {
+                        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                recorder.checkPendingReArmOnResume(context, bridge)
+                            }
+                        }
+                        lifecycleOwner?.lifecycle?.addObserver(observer)
+                        onDispose {
+                            lifecycleOwner?.lifecycle?.removeObserver(observer)
+                        }
+                    }
+
                     LaunchedEffect(sleepTimerRemainingSec) {
                         if (sleepTimerRemainingSec > 0) {
                             delay(1000L)
@@ -776,7 +789,7 @@ class OmniMusicPlugin : PluginEntry() {
         val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
         val ctx = activeContext
         val bridge = activeBridge
-        val shouldPromptNow = !isAutoAdvance &&
+        val shouldPromptNow = (!isAutoAdvance || recorder.needsReArmAfterRevoke) &&
             allowRecording &&
             !recorder.isArmed &&
             !recorder.userDeclinedThisSession &&
