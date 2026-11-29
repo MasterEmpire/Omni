@@ -112,6 +112,25 @@ object MusicDiscoveryEngine {
     val allCuratedTracks: List<TrackItem> by lazy {
         homeShelves.flatMap { it.tracks }.distinctBy { it.id }
     }
+    val videoCategories = listOf(
+        "All",
+        "Trending",
+        "Podcasts",
+        "Tech",
+        "Gaming",
+        "Science",
+        "Sports",
+        "Comedy"
+    )
+
+    val videoHomeCurated = listOf(
+        TrackItem("aqz-KE-bpKQ", "Big Buck Bunny 4K Feature", "Blender Foundation", "10:34", "https://img.youtube.com/vi/aqz-KE-bpKQ/hqdefault.jpg"),
+        TrackItem("EngW7tLk6R8", "Inside Modern Computer Hardware", "Tech Insights", "12:18", "https://img.youtube.com/vi/EngW7tLk6R8/hqdefault.jpg"),
+        TrackItem("8jPQjjsBbIc", "How to Stay Calm Under Pressure", "TED Talks", "12:20", "https://img.youtube.com/vi/8jPQjjsBbIc/hqdefault.jpg"),
+        TrackItem("arj7oStGLkU", "Inside the Mind of a Master Procrastinator", "TED", "14:04", "https://img.youtube.com/vi/arj7oStGLkU/hqdefault.jpg"),
+        TrackItem("aircAruvnKk", "But What Is a Neural Network?", "3Blue1Brown", "19:13", "https://img.youtube.com/vi/aircAruvnKk/hqdefault.jpg"),
+        TrackItem("linlz7-Pnvw", "Switzerland in 8K Ultra HD", "Scenic Relaxation", "15:42", "https://img.youtube.com/vi/linlz7-Pnvw/hqdefault.jpg")
+    )
 
     fun search(query: String, logger: (String, String) -> Unit): Pair<List<TrackItem>, String?> {
         val clean = query.trim()
