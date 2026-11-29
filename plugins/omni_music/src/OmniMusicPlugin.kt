@@ -111,11 +111,19 @@ class OmniMusicPlugin : PluginEntry() {
     private var vaultTracks by mutableStateOf(listOf<VaultTrack>())
     private var vaultSavedKeys by mutableStateOf(setOf<String>())
 
+    // App Mode & Drawer Controls
+    private var appMode by mutableStateOf(AppMode.MUSIC)
+    private var recordMusicModeOnly by mutableStateOf(true)
+    private var openDrawerAction: (() -> Unit)? = null
+
     // Discovery Hub & Search State
     private var currentTab by mutableIntStateOf(0) // 0: Explore, 1: Player, 2: Vault, 3: Stats
     private var selectedGenre by mutableStateOf("All")
     private var genreTracksCache by mutableStateOf<Map<String, List<TrackItem>>>(emptyMap())
     private var isGenreLoading by mutableStateOf(false)
+    private var selectedVideoCategory by mutableStateOf("All")
+    private var videoFeedCache by mutableStateOf<Map<String, List<TrackItem>>>(emptyMap())
+    private var isVideoFeedLoading by mutableStateOf(false)
     private var searchResults by mutableStateOf(listOf<TrackItem>())
     private var isSearching by mutableStateOf(false)
     private var searchError by mutableStateOf<String?>(null)
@@ -169,7 +177,6 @@ class OmniMusicPlugin : PluginEntry() {
                     )
                 ) {
                     LaunchedEffect(Unit) {
-                        recorder.requestAutoArm(context, bridge)
                         reloadVault(context)
                     }
 
@@ -554,15 +561,21 @@ class OmniMusicPlugin : PluginEntry() {
             mainHandler.post {
                 if (isOfflineDeckActive) return@post
 
-                activeContext?.let { ctx ->
-                    recorder.onPlaybackState(
-                        context = ctx,
-                        track = currentPlayingTrack,
-                        state = state,
-                        durationSec = duration,
-                        currentPosSec = currentTime,
-                        trackWasSeeked = trackWasSeeked
-                    )
+                val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
+                if (allowRecording) {
+                    activeContext?.let { ctx ->
+                        if (state == 1 && !recorder.isArmed && !recorder.userDeclinedThisSession) {
+                            activeBridge?.let { b -> recorder.requestAutoArm(ctx, b) }
+                        }
+                        recorder.onPlaybackState(
+                            context = ctx,
+                            track = currentPlayingTrack,
+                            state = state,
+                            durationSec = duration,
+                            currentPosSec = currentTime,
+                            trackWasSeeked = trackWasSeeked
+                        )
+                    }
                 }
 
                 when (state) {
@@ -608,7 +621,10 @@ class OmniMusicPlugin : PluginEntry() {
             mainHandler.post {
                 if (isOfflineDeckActive) return@post
                 playbackProgressSec = currentTime
-                if (duration > 0f) trackDurationSec = duration
+                if (duration > 0f) {
+                    trackDurationSec = duration
+                    recorder.updateExpectedDuration((duration * 1000L).toLong())
+                }
 
                 val usedSecBytes = 17_920L
                 val normalSecBytes = 409_600L
@@ -670,7 +686,22 @@ class OmniMusicPlugin : PluginEntry() {
         trackDurationSec = 0f
         if (switchTabToPlayer) currentTab = 1
 
-        activeBridge?.log("MUSIC_ACTION", "▶️ Requested stream: '${track.title}' by '${track.artist}' [${track.id}] (Queue ${currentQueueIndex + 1}/${playQueue.size})")
+        val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
+        val ctx = activeContext
+        val bridge = activeBridge
+        val shouldPromptNow = allowRecording && !recorder.isArmed && !recorder.userDeclinedThisSession && ctx != null && bridge != null
+
+        if (shouldPromptNow) {
+            recorder.requestAutoArm(ctx!!, bridge!!) {
+                dispatchTrackToWebView(track)
+            }
+        } else {
+            dispatchTrackToWebView(track)
+        }
+    }
+
+    private fun dispatchTrackToWebView(track: TrackItem) {
+        activeBridge?.log("MUSIC_ACTION", "▶️ Dispatching stream: '${track.title}' by '${track.artist}' [${track.id}] (Queue ${currentQueueIndex + 1}/${playQueue.size})")
         if (!isPlayerReady) {
             pendingTrackToPlay = track
         } else {
@@ -777,6 +808,29 @@ class OmniMusicPlugin : PluginEntry() {
             }
         }
     }
+    private fun selectVideoCategory(category: String) {
+        selectedVideoCategory = category
+        if (videoFeedCache.containsKey(category) && !videoFeedCache[category].isNullOrEmpty()) {
+            return
+        }
+        isVideoFeedLoading = true
+        val query = if (category == "All" || category == "Trending") {
+            "trending popular videos podcasts tech"
+        } else {
+            "$category videos full"
+        }
+        ioScope.launch {
+            val (results, _) = MusicDiscoveryEngine.search(query) { tag, msg ->
+                activeBridge?.log(tag, msg)
+            }
+            withContext(Dispatchers.Main) {
+                if (results.isNotEmpty()) {
+                    videoFeedCache = videoFeedCache + (category to results)
+                }
+                isVideoFeedLoading = false
+            }
+        }
+    }
 
     private fun loadStatsFromDisk(context: Context) {
         try {
@@ -846,110 +900,302 @@ class OmniMusicPlugin : PluginEntry() {
     fun OmniMusicScreen(context: Context, bridge: HostBridge) {
         val isVideoVisibleOnScreen = (!isOfflineDeckActive && currentTab == 1 && isVideoMode && currentPlayingTrack != null)
         val hasAnyActiveDeck = if (isOfflineDeckActive) activeVaultTrack != null else currentPlayingTrack != null
+        val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+        val drawerScope = rememberCoroutineScope()
 
-        Scaffold(
-            bottomBar = {
-                Column {
-                    if (hasAnyActiveDeck && currentTab != 1) {
-                        val title = if (isOfflineDeckActive) activeVaultTrack!!.title else currentPlayingTrack!!.title
-                        val subtitle = if (isOfflineDeckActive) "${activeVaultTrack!!.artist} • Offline Vault" else "${currentPlayingTrack!!.artist} • 144p Shield"
-                        val thumb = if (isOfflineDeckActive) "" else currentPlayingTrack!!.thumbnailUrl
-                        val playing = if (isOfflineDeckActive) isVaultPlaying else isPlaying
-                        val progress = if (isOfflineDeckActive) {
-                            if (vaultDurationMs > 0L) vaultPositionMs.toFloat() / vaultDurationMs.toFloat() else 0f
-                        } else {
-                            if (trackDurationSec > 0f) playbackProgressSec / trackDurationSec else 0f
+        openDrawerAction = { drawerScope.launch { drawerState.open() } }
+
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = (currentTab != 1),
+            drawerContent = {
+                AppSideDrawer(
+                    context = context,
+                    bridge = bridge,
+                    onCloseDrawer = { drawerScope.launch { drawerState.close() } }
+                )
+            }
+        ) {
+            Scaffold(
+                bottomBar = {
+                    Column {
+                        if (hasAnyActiveDeck && currentTab != 1) {
+                            val title = if (isOfflineDeckActive) activeVaultTrack!!.title else currentPlayingTrack!!.title
+                            val subtitle = if (isOfflineDeckActive) "${activeVaultTrack!!.artist} • Offline Vault" else "${currentPlayingTrack!!.artist} • ${appMode.label}"
+                            val thumb = if (isOfflineDeckActive) "" else currentPlayingTrack!!.thumbnailUrl
+                            val playing = if (isOfflineDeckActive) isVaultPlaying else isPlaying
+                            val progress = if (isOfflineDeckActive) {
+                                if (vaultDurationMs > 0L) vaultPositionMs.toFloat() / vaultDurationMs.toFloat() else 0f
+                            } else {
+                                if (trackDurationSec > 0f) playbackProgressSec / trackDurationSec else 0f
+                            }
+
+                            MiniPlayerBar(
+                                title = title,
+                                subtitle = subtitle,
+                                thumbUrl = thumb,
+                                coverBytes = if (isOfflineDeckActive) activeVaultTrack?.coverBytes else null,
+                                isPlaying = playing,
+                                progress = progress,
+                                onPlayPause = {
+                                    if (isOfflineDeckActive) {
+                                        if (isVaultPlaying) exoPlayer?.pause() else exoPlayer?.play()
+                                    } else {
+                                        if (isPlaying) pause() else play()
+                                    }
+                                },
+                                onNext = {
+                                    if (isOfflineDeckActive) playNextVaultTrack(context) else playNextInQueue()
+                                },
+                                onExpand = { currentTab = 1 }
+                            )
                         }
 
-                        MiniPlayerBar(
-                            title = title,
-                            subtitle = subtitle,
-                            thumbUrl = thumb,
-                            coverBytes = if (isOfflineDeckActive) activeVaultTrack?.coverBytes else null,
-                            isPlaying = playing,
-                            progress = progress,
-                            onPlayPause = {
-                                if (isOfflineDeckActive) {
-                                    if (isVaultPlaying) exoPlayer?.pause() else exoPlayer?.play()
-                                } else {
-                                    if (isPlaying) pause() else play()
-                                }
-                            },
-                            onNext = {
-                                if (isOfflineDeckActive) playNextVaultTrack(context) else playNextInQueue()
-                            },
-                            onExpand = { currentTab = 1 }
-                        )
+                        NavigationBar(
+                            containerColor = Color(0xFF161B22),
+                            contentColor = Color.White,
+                            tonalElevation = 8.dp
+                        ) {
+                            NavigationBarItem(
+                                selected = currentTab == 0,
+                                onClick = { currentTab = 0 },
+                                icon = { Icon(Icons.Default.Search, contentDescription = "Explore") },
+                                label = { Text(if (appMode == AppMode.VIDEO) "Home" else "Explore", fontSize = 10.sp) },
+                                colors = navColors()
+                            )
+                            NavigationBarItem(
+                                selected = currentTab == 1,
+                                onClick = { currentTab = 1 },
+                                icon = { Icon(Icons.Default.PlayArrow, contentDescription = "Player") },
+                                label = { Text("Player", fontSize = 10.sp) },
+                                colors = navColors()
+                            )
+                            NavigationBarItem(
+                                selected = currentTab == 2,
+                                onClick = {
+                                    currentTab = 2
+                                    reloadVault(context)
+                                },
+                                icon = { Icon(Icons.Default.Check, contentDescription = "Offline Vault") },
+                                label = { Text("Vault (${vaultTracks.size})", fontSize = 10.sp) },
+                                colors = navColors()
+                            )
+                            NavigationBarItem(
+                                selected = currentTab == 3,
+                                onClick = { currentTab = 3 },
+                                icon = { Icon(Icons.Default.Info, contentDescription = "Stats") },
+                                label = { Text("Stats", fontSize = 10.sp) },
+                                colors = navColors()
+                            )
+                        }
+                    }
+                },
+                containerColor = Color(0xFF0D1117)
+            ) { padding ->
+                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    when (currentTab) {
+                        0 -> ExploreTab(context, bridge)
+                        1 -> NowPlayingTab(context, bridge)
+                        2 -> OfflineVaultTab(context, bridge)
+                        3 -> DataStatsTab(context, bridge)
                     }
 
-                    NavigationBar(
-                        containerColor = Color(0xFF161B22),
-                        contentColor = Color.White,
-                        tonalElevation = 8.dp
-                    ) {
-                        NavigationBarItem(
-                            selected = currentTab == 0,
-                            onClick = { currentTab = 0 },
-                            icon = { Icon(Icons.Default.Search, contentDescription = "Explore") },
-                            label = { Text("Explore", fontSize = 10.sp) },
-                            colors = navColors()
-                        )
-                        NavigationBarItem(
-                            selected = currentTab == 1,
-                            onClick = { currentTab = 1 },
-                            icon = { Icon(Icons.Default.PlayArrow, contentDescription = "Player") },
-                            label = { Text("Player", fontSize = 10.sp) },
-                            colors = navColors()
-                        )
-                        NavigationBarItem(
-                            selected = currentTab == 2,
-                            onClick = {
-                                currentTab = 2
-                                reloadVault(context)
-                            },
-                            icon = { Icon(Icons.Default.Check, contentDescription = "Offline Vault") },
-                            label = { Text("Vault (${vaultTracks.size})", fontSize = 10.sp) },
-                            colors = navColors()
-                        )
-                        NavigationBarItem(
-                            selected = currentTab == 3,
-                            onClick = { currentTab = 3 },
-                            icon = { Icon(Icons.Default.Info, contentDescription = "Stats") },
-                            label = { Text("Stats", fontSize = 10.sp) },
-                            colors = navColors()
-                        )
-                    }
+                    PersistentPlayerComponent(
+                        context = context,
+                        modifier = if (isVideoVisibleOnScreen) {
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 62.dp, start = 20.dp, end = 20.dp)
+                                .fillMaxWidth()
+                                .height(210.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                        } else {
+                            Modifier
+                                .size(320.dp, 180.dp)
+                                .offset(x = (-9999).dp)
+                        }
+                    )
                 }
-            },
-            containerColor = Color(0xFF0D1117)
-        ) { padding ->
-            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                when (currentTab) {
-                    0 -> ExploreTab(context, bridge)
-                    1 -> NowPlayingTab(context, bridge)
-                    2 -> OfflineVaultTab(context, bridge)
-                    3 -> DataStatsTab(context, bridge)
-                }
-
-                PersistentPlayerComponent(
-                    context = context,
-                    modifier = if (isVideoVisibleOnScreen) {
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 62.dp, start = 20.dp, end = 20.dp)
-                            .fillMaxWidth()
-                            .height(210.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                    } else {
-                        Modifier
-                            .size(320.dp, 180.dp)
-                            .offset(x = (-9999).dp)
-                    }
-                )
             }
         }
     }
 
+    @Composable
+    private fun AppSideDrawer(context: Context, bridge: HostBridge, onCloseDrawer: () -> Unit) {
+        ModalDrawerSheet(
+            drawerContainerColor = Color(0xFF161B22),
+            modifier = Modifier.width(295.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().statusBarsPadding().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Drawer Brand Header
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0xFF1DB954)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (appMode == AppMode.MUSIC) "🎧" else "📺", fontSize = 19.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("Omni Stream", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("Mode & Deck Controls", color = Color(0xFF8B949E), fontSize = 11.sp)
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFF30363D))
+
+                // 1. Mode Switcher
+                Text("EXPERIENCE MODE", color = Color(0xFF8B949E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppMode.entries.forEach { mode ->
+                        val selected = appMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) Color(0xFF1DB954).copy(alpha = 0.16f) else Color(0xFF0D1117),
+                            border = BorderStroke(1.dp, if (selected) Color(0xFF1DB954) else Color(0xFF30363D)),
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                                appMode = mode
+                                currentTab = 0
+                                if (mode == AppMode.VIDEO) {
+                                    isVideoMode = true
+                                    if (videoFeedCache.isEmpty()) selectVideoCategory(selectedVideoCategory)
+                                }
+                                onCloseDrawer()
+                            }
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (mode == AppMode.MUSIC) "🎵" else "📺", fontSize = 18.sp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (mode == AppMode.MUSIC) "Music Mode" else "Home / Video Mode",
+                                        color = if (selected) Color(0xFF1DB954) else Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = if (mode == AppMode.MUSIC) "Spotify-style music hub" else "YouTube home feed & podcasts",
+                                        color = Color(0xFF8B949E),
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFF30363D))
+
+                // 2. Tape Recorder Controls
+                Text("TAPE RECORDER", color = Color(0xFF8B949E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF0D1117),
+                    border = BorderStroke(1.dp, recorder.recorderState.color.copy(alpha = 0.5f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(recorder.recorderState.color))
+                            Spacer(Modifier.width(8.dp))
+                            Text(recorder.recorderState.label, color = recorder.recorderState.color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = {
+                                if (recorder.isArmed) {
+                                    recorder.disarm(bridge)
+                                    bridge.showToast("Tape Deck Disarmed")
+                                } else {
+                                    recorder.requestAutoArm(context, bridge, forceManual = true)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (recorder.isArmed) Color(0xFFDA3633) else Color(0xFF1DB954)
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().height(34.dp)
+                        ) {
+                            Text(
+                                text = if (recorder.isArmed) "Disarm Tape Deck" else "Arm Tape Deck",
+                                color = if (recorder.isArmed) Color.White else Color.Black,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { recordMusicModeOnly = !recordMusicModeOnly },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Save Music Mode Only", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text("Skip auto-saving in Video Mode", color = Color(0xFF8B949E), fontSize = 9.sp)
+                            }
+                            Switch(
+                                checked = recordMusicModeOnly,
+                                onCheckedChange = { recordMusicModeOnly = it },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color(0xFF1DB954))
+                            )
+                        }
+                    }
+                }
+
+                // 3. Playback Switches
+                Text("PLAYBACK SETTINGS", color = Color(0xFF8B949E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { autoPlayNextEnabled = !autoPlayNextEnabled },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Auto-Play Next Track", color = Color.White, fontSize = 12.sp)
+                    Switch(
+                        checked = autoPlayNextEnabled,
+                        onCheckedChange = { autoPlayNextEnabled = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color(0xFF1DB954))
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { isVideoMode = !isVideoMode },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Show Video in Player", color = Color.White, fontSize = 12.sp)
+                    Switch(
+                        checked = isVideoMode,
+                        onCheckedChange = { isVideoMode = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color(0xFF1DB954))
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                // 4. Quick Vault & Bandwidth Summary
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF0D1117),
+                    border = BorderStroke(1.dp, Color(0xFF30363D)),
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        currentTab = 3
+                        onCloseDrawer()
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Data Saved: ${formatMb(allTimeDataSavedBytes)}", color = Color(0xFF1DB954), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Offline Vault: ${vaultTracks.size} Track(s)", color = Color(0xFF8B949E), fontSize = 10.sp)
+                        }
+                        Text("View →", color = Color(0xFF58A6FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
     @Composable
     private fun navColors() = NavigationBarItemDefaults.colors(
         selectedIconColor = Color(0xFF1DB954),
@@ -967,24 +1213,30 @@ class OmniMusicPlugin : PluginEntry() {
         Column(
             modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            // Top Brand & Tape Status Header
+            // Clean Uncluttered Top Bar with Hamburger Drawer Trigger
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF1DB954)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("🎧", fontSize = 18.sp)
+                    IconButton(onClick = { openDrawerAction?.invoke() }) {
+                        Icon(Icons.Default.Menu, contentDescription = "Open Drawer", tint = Color.White)
                     }
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(4.dp))
                     Column {
-                        Text("Omni Music", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
                         Text(
-                            text = if (recorder.isArmed) "144p Saver + Tape Armed" else "144p Data Shield Active",
+                            text = if (appMode == AppMode.MUSIC) "Omni Music" else "Omni Home",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = Color.White
+                        )
+                        Text(
+                            text = when {
+                                recorder.isRecording -> "🔴 Capturing Clean Audio"
+                                recorder.isArmed -> "🎙️ Tape Ready • ${appMode.label}"
+                                else -> "🛡️ ${appMode.label} Mode"
+                            },
                             fontSize = 10.sp,
                             color = if (recorder.isRecording) Color(0xFFF85149) else Color(0xFF1DB954),
                             fontWeight = FontWeight.SemiBold
@@ -992,36 +1244,20 @@ class OmniMusicPlugin : PluginEntry() {
                     }
                 }
 
+                // Quick Mode Pill (also opens drawer)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF161B22),
-                    border = BorderStroke(1.dp, recorder.recorderState.color.copy(alpha = 0.6f)),
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                        if (recorder.isArmed) {
-                            recorder.disarm(bridge)
-                            bridge.showToast("Tape Deck Disarmed (Streaming Only)")
-                        } else {
-                            recorder.requestAutoArm(context, bridge, forceManual = true)
-                        }
-                    }
+                    border = BorderStroke(1.dp, Color(0xFF30363D)),
+                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { openDrawerAction?.invoke() }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(recorder.recorderState.color))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = when {
-                                recorder.isRecording -> "REC"
-                                recorder.isArmed -> "Tape ON"
-                                else -> "Arm Tape"
-                            },
-                            color = recorder.recorderState.color,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = if (appMode == AppMode.MUSIC) "🎵 Music ▾" else "📺 Video ▾",
+                        color = Color(0xFFC9D1D9),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
             }
 
@@ -1029,7 +1265,13 @@ class OmniMusicPlugin : PluginEntry() {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search any song, artist, or YouTube link...", color = Color(0xFF8B949E), fontSize = 12.sp) },
+                placeholder = {
+                    Text(
+                        text = if (appMode == AppMode.MUSIC) "Search any song, artist, or YouTube link..." else "Search videos, podcasts, channels, or link...",
+                        color = Color(0xFF8B949E),
+                        fontSize = 12.sp
+                    )
+                },
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF8B949E)) },
                 trailingIcon = {
@@ -1063,13 +1305,12 @@ class OmniMusicPlugin : PluginEntry() {
 
             Spacer(Modifier.height(10.dp))
 
-            // Search Mode vs Discovery Hub
             if (isSearching) {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = Color(0xFF1DB954), strokeWidth = 3.dp)
                         Spacer(Modifier.height(10.dp))
-                        Text("Searching catalog...", color = Color(0xFF8B949E), fontSize = 12.sp)
+                        Text("Searching YouTube...", color = Color(0xFF8B949E), fontSize = 12.sp)
                     }
                 }
             } else if (searchError != null && searchResults.isEmpty()) {
@@ -1106,16 +1347,69 @@ class OmniMusicPlugin : PluginEntry() {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(searchResults, key = { it.id }) { track ->
-                        TrackRowItem(
-                            track = track,
-                            isCurrent = !isOfflineDeckActive && currentPlayingTrack?.id == track.id,
-                            isSaved = isTrackSavedInVault(track),
-                            onSelect = { playTrack(track, queueContext = searchResults) }
-                        )
+                        if (appMode == AppMode.VIDEO) {
+                            VideoFeedCard(
+                                track = track,
+                                isCurrent = !isOfflineDeckActive && currentPlayingTrack?.id == track.id,
+                                onSelect = { playTrack(track, queueContext = searchResults) }
+                            )
+                        } else {
+                            TrackRowItem(
+                                track = track,
+                                isCurrent = !isOfflineDeckActive && currentPlayingTrack?.id == track.id,
+                                isSaved = isTrackSavedInVault(track),
+                                onSelect = { playTrack(track, queueContext = searchResults) }
+                            )
+                        }
+                    }
+                }
+            } else if (appMode == AppMode.VIDEO) {
+                // YouTube-Style Generic Video / Home Feed
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                ) {
+                    items(MusicDiscoveryEngine.videoCategories) { cat ->
+                        val isSelected = selectedVideoCategory == cat
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (isSelected) Color.White else Color(0xFF161B22),
+                            border = BorderStroke(1.dp, if (isSelected) Color.White else Color(0xFF30363D)),
+                            modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { selectVideoCategory(cat) }
+                        ) {
+                            Text(
+                                text = cat,
+                                color = if (isSelected) Color.Black else Color(0xFFC9D1D9),
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                val feedTracks = videoFeedCache[selectedVideoCategory] ?: if (selectedVideoCategory == "All") MusicDiscoveryEngine.videoHomeCurated else emptyList()
+                if (isVideoFeedLoading && feedTracks.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        items(feedTracks, key = { it.id }) { vid ->
+                            VideoFeedCard(
+                                track = vid,
+                                isCurrent = !isOfflineDeckActive && currentPlayingTrack?.id == vid.id,
+                                onSelect = { playTrack(vid, queueContext = feedTracks) }
+                            )
+                        }
                     }
                 }
             } else {
-                // Genre / Mood Filter Pills
+                // Music Mode: Spotify-Style Discovery Hub
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
@@ -1172,13 +1466,11 @@ class OmniMusicPlugin : PluginEntry() {
                         }
                     }
                 } else {
-                    // Full Spotify-Style Home Discovery Hub
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
-                        // 2-Column Quick-Tap Mood Grid
                         item {
                             Text("Jump Back In", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Spacer(Modifier.height(8.dp))
@@ -1196,12 +1488,10 @@ class OmniMusicPlugin : PluginEntry() {
                             }
                         }
 
-                        // Curated Discovery Shelves
                         items(MusicDiscoveryEngine.homeShelves) { shelf ->
                             ShelfSection(shelf = shelf)
                         }
 
-                        // Recent Stream History
                         if (historyList.isNotEmpty()) {
                             item {
                                 Row(
@@ -1229,6 +1519,49 @@ class OmniMusicPlugin : PluginEntry() {
         }
     }
 
+    @Composable
+    private fun VideoFeedCard(track: TrackItem, isCurrent: Boolean, onSelect: () -> Unit) {
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22)),
+            border = BorderStroke(1.dp, if (isCurrent) Color(0xFF1DB954) else Color.White.copy(alpha = 0.08f)),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onSelect() }
+        ) {
+            Column {
+                Box(modifier = Modifier.fillMaxWidth().height(190.dp)) {
+                    RemoteArtwork(url = track.thumbnailUrl, modifier = Modifier.fillMaxSize())
+                    if (track.durationText.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Black.copy(alpha = 0.82f),
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        ) {
+                            Text(
+                                text = track.durationText,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = track.title,
+                        color = if (isCurrent) Color(0xFF1DB954) else Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(track.artist, color = Color(0xFF8B949E), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
     @Composable
     private fun MoodTileCard(tile: MoodTile, modifier: Modifier = Modifier, onClick: () -> Unit) {
         Surface(
