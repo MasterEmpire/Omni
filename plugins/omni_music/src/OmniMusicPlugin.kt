@@ -645,9 +645,6 @@ class OmniMusicPlugin : PluginEntry() {
                 val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
                 if (allowRecording) {
                     activeContext?.let { ctx ->
-                        if (state == 1 && !recorder.isArmed && !recorder.userDeclinedThisSession) {
-                            activeBridge?.let { b -> recorder.requestAutoArm(ctx, b) }
-                        }
                         recorder.onPlaybackState(
                             context = ctx,
                             track = currentPlayingTrack,
@@ -746,7 +743,12 @@ class OmniMusicPlugin : PluginEntry() {
         }
     }
 
-    private fun playTrack(track: TrackItem, queueContext: List<TrackItem>? = null, switchTabToPlayer: Boolean = true) {
+    private fun playTrack(
+        track: TrackItem,
+        queueContext: List<TrackItem>? = null,
+        switchTabToPlayer: Boolean = true,
+        isAutoAdvance: Boolean = false
+    ) {
         exoPlayer?.pause()
         isOfflineDeckActive = false
 
@@ -774,7 +776,13 @@ class OmniMusicPlugin : PluginEntry() {
         val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
         val ctx = activeContext
         val bridge = activeBridge
-        val shouldPromptNow = allowRecording && !recorder.isArmed && !recorder.userDeclinedThisSession && ctx != null && bridge != null
+        val shouldPromptNow = !isAutoAdvance &&
+            allowRecording &&
+            !recorder.isArmed &&
+            !recorder.userDeclinedThisSession &&
+            !recorder.hasPromptedThisSession &&
+            ctx != null &&
+            bridge != null
 
         if (shouldPromptNow) {
             recorder.requestAutoArm(ctx!!, bridge!!) {
@@ -849,14 +857,14 @@ class OmniMusicPlugin : PluginEntry() {
             if (currentQueueIndex + 1 < playQueue.size) currentQueueIndex + 1 else 0
         }
         currentQueueIndex = nextIdx
-        playTrack(playQueue[nextIdx], queueContext = null, switchTabToPlayer = false)
+        playTrack(playQueue[nextIdx], queueContext = null, switchTabToPlayer = false, isAutoAdvance = true)
     }
 
     private fun playPrevInQueue() {
         if (playQueue.isEmpty()) return
         val prevIdx = if (currentQueueIndex > 0) currentQueueIndex - 1 else playQueue.lastIndex
         currentQueueIndex = prevIdx
-        playTrack(playQueue[prevIdx], queueContext = null, switchTabToPlayer = false)
+        playTrack(playQueue[prevIdx], queueContext = null, switchTabToPlayer = false, isAutoAdvance = true)
     }
 
     private fun play() {
