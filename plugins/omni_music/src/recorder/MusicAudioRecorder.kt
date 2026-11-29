@@ -54,16 +54,16 @@ class MusicAudioRecorder {
     private var audioRecord: AudioRecord? = null
     private var recordThread: Thread? = null
 
-    @Volatile var isArmed by mutableStateOf(false)
-    @Volatile var isRecording by mutableStateOf(false)
-    @Volatile var userDeclinedThisSession by mutableStateOf(false)
-    @Volatile var recorderState by mutableStateOf(RecorderState.IDLE)
+    var isArmed by mutableStateOf(false)
+    var isRecording by mutableStateOf(false)
+    var userDeclinedThisSession by mutableStateOf(false)
+    var recorderState by mutableStateOf(RecorderState.IDLE)
 
-    @Volatile var activeSavingInfo by mutableStateOf<SavingInfo?>(null)
-    @Volatile var lastDiscardInfo by mutableStateOf<DiscardInfo?>(null)
-    @Volatile var savedCount by mutableIntStateOf(0)
-    @Volatile var discardedCount by mutableIntStateOf(0)
-    @Volatile var vaultRefreshSignal by mutableIntStateOf(0)
+    var activeSavingInfo by mutableStateOf<SavingInfo?>(null)
+    var lastDiscardInfo by mutableStateOf<DiscardInfo?>(null)
+    var savedCount by mutableIntStateOf(0)
+    var discardedCount by mutableIntStateOf(0)
+    var vaultRefreshSignal by mutableIntStateOf(0)
 
     @Volatile private var activeTake: ActiveRecordingTake? = null
     @Volatile private var recordedBytesCount = 0L
