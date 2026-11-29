@@ -3,11 +3,12 @@
   "name": "Omni Music",
   "version": "1.0.0",
   "entryClass": "com.omni.plugin.music.OmniMusicPlugin",
-  "description": "Ultra Data-Saver Spotify Deck powered by YouTube with Live Bandwidth Telemetry",
+  "description": "Data-Saver YouTube Streamer, Auto-Capture Tape Deck & Offline Vault",
   "autoStart": false,
   "icon": "🎵",
   "permissions": [
     "android.permission.INTERNET",
+    "android.permission.RECORD_AUDIO",
     "android.permission.WAKE_LOCK",
     "android.permission.POST_NOTIFICATIONS"
   ]
