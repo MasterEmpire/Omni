@@ -235,40 +235,58 @@ class OmniMusicPlugin : PluginEntry() {
                     </style>
                 </head>
                 <body>
-                    <iframe id="player"
-                            src="https://www.youtube.com/embed/${'$'}initialVideoId?enablejsapi=1&origin=${'$'}appOrigin&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3"
-                            allow="autoplay; encrypted-media; picture-in-picture"
-                            referrerpolicy="strict-origin-when-cross-origin">
-                    </iframe>
                     <script>
                         window.onerror = function(msg, url, line) {
                             if (window.OmniBridge) window.OmniBridge.onNativeLog("DOM_ERR", msg + " (" + url + ":" + line + ")");
                         };
 
+                        var player = null;
+                        var tickInterval = null;
+                        var apiReady = false;
+                        var iframeLoaded = false;
+
+                        function tryBindPlayer() {
+                            if (apiReady && iframeLoaded && !player) {
+                                if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "Both API & iframe ready. Binding YT.Player...");
+                                try {
+                                    player = new YT.Player('player', {
+                                        events: {
+                                            'onReady': onPlayerReady,
+                                            'onStateChange': onPlayerStateChange,
+                                            'onPlaybackQualityChange': onPlayerQualityChange,
+                                            'onError': onPlayerError
+                                        }
+                                    });
+                                } catch(e) {
+                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("INIT_EXC", e.message);
+                                }
+                            }
+                        }
+
+                        function onIframeLoad() {
+                            iframeLoaded = true;
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Iframe finished navigating to YouTube.");
+                            tryBindPlayer();
+                        }
+
+                        function onYouTubeIframeAPIReady() {
+                            apiReady = true;
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YouTube IFrame API script loaded.");
+                            tryBindPlayer();
+                        }
+                    </script>
+                    <iframe id="player"
+                            src="https://www.youtube.com/embed/$initialVideoId?enablejsapi=1&origin=$appOrigin&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3"
+                            allow="autoplay; encrypted-media; picture-in-picture"
+                            referrerpolicy="strict-origin-when-cross-origin"
+                            onload="onIframeLoad()">
+                    </iframe>
+                    <script>
                         if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Injecting YouTube IFrame API script...");
                         var tag = document.createElement('script');
                         tag.src = "https://www.youtube.com/iframe_api";
                         var firstScriptTag = document.getElementsByTagName('script')[0];
                         firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-
-                        var player;
-                        var tickInterval = null;
-
-                        function onYouTubeIframeAPIReady() {
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "API script ready. Binding YT.Player to pre-rendered iframe...");
-                            try {
-                                player = new YT.Player('player', {
-                                    events: {
-                                        'onReady': onPlayerReady,
-                                        'onStateChange': onPlayerStateChange,
-                                        'onPlaybackQualityChange': onPlayerQualityChange,
-                                        'onError': onPlayerError
-                                    }
-                                });
-                            } catch(e) {
-                                if (window.OmniBridge) window.OmniBridge.onNativeLog("INIT_EXC", e.message);
-                            }
-                        }
 
                         function onPlayerReady(event) {
                             if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YT.Player onReady fired! Setting suggested quality to small (144p)...");
