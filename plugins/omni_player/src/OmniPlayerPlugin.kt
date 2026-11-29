@@ -1526,7 +1526,6 @@ class OmniPlayerPlugin : PluginEntry() {
         }
         var showMoreMenu by remember { mutableStateOf(false) }
         var showDeleteConfirmDialog by remember { mutableStateOf(false) }
-        var showDeleteConfirmDialog by remember { mutableStateOf(false) }
         var showSpeedMenu by remember { mutableStateOf(false) }
 
         // Subtitle Suite State
@@ -2462,25 +2461,6 @@ DisposableEffect(hostActivity) {
                                                     showDeleteConfirmDialog = true
                                                 }
                                             )
-                                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 4.dp))
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text("🗑️", fontSize = 13.sp)
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text(
-                                                            text = "Delete Video",
-                                                            color = Color(0xFFF85149),
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                    }
-                                                },
-                                                onClick = {
-                                                    showMoreMenu = false
-                                                    showDeleteConfirmDialog = true
-                                                }
-                                            )
                                         }
                                     }
                                 }
@@ -2918,108 +2898,6 @@ DisposableEffect(hostActivity) {
                         onClose = { isDelayWidgetVisible = false }
                     )
                 }
-            }
-
-            fun nukeCurrentVideo(targetVideo: VideoItem) {
-                player.pause()
-                player.stop()
-                player.clearMediaItems()
-                scope.launch(Dispatchers.IO) {
-                    try {
-                        if (targetVideo.path.isNotEmpty()) {
-                            val f = File(targetVideo.path)
-                            if (f.exists()) f.delete()
-                        }
-                    } catch (_: Exception) {}
-
-                    try {
-                        context.contentResolver.delete(targetVideo.uri, null, null)
-                    } catch (e: Exception) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hostActivity != null) {
-                            try {
-                                val deleteRequest = MediaStore.createDeleteRequest(context.contentResolver, listOf(targetVideo.uri))
-                                hostActivity.startIntentSenderForResult(
-                                    deleteRequest.intentSender,
-                                    9912,
-                                    null, 0, 0, 0
-                                )
-                            } catch (_: Exception) {}
-                        }
-                    }
-
-                    try {
-                        MediaScannerConnection.scanFile(context, arrayOf(targetVideo.path), null, null)
-                    } catch (_: Exception) {}
-
-                    withContext(Dispatchers.Main) {
-                        bridge.vibrate(80L)
-                        bridge.showToast("🗑️ Nuked ${targetVideo.name}")
-                        onClosePlayer()
-                    }
-                }
-            }
-
-            if (showDeleteConfirmDialog) {
-                AlertDialog(
-                    onDismissRequest = { showDeleteConfirmDialog = false },
-                    containerColor = Color(0xFF161B22),
-                    shape = RoundedCornerShape(16.dp),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🗑️", fontSize = 20.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Nuke Video?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        }
-                    },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Are you sure you want to permanently delete this video from device storage?",
-                                color = Color(0xFFC9D1D9),
-                                fontSize = 13.sp
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFF0D1117),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = video.name,
-                                    color = Color(0xFFF85149),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                            Text(
-                                text = "This action is irreversible and frees up ${VideoRepository.formatFileSize(video.sizeBytes)}.",
-                                color = Color(0xFF8B949E),
-                                fontSize = 11.sp
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                showDeleteConfirmDialog = false
-                                nukeCurrentVideo(video)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDA3633)),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Nuke Video", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showDeleteConfirmDialog = false }) {
-                            Text("Cancel", color = Color(0xFF8B949E))
-                        }
-                    }
-                )
             }
             fun nukeCurrentVideo(targetVideo: VideoItem) {
                 player.pause()
