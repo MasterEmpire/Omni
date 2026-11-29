@@ -620,11 +620,21 @@ object AudioSnippetExtractor {
 }
 
 object SubtitleMatcher {
+    private val FILLER_WORDS = setOf(
+        "yeah", "yes", "no", "okay", "ok", "hey", "hello", "hi", "what",
+        "oh", "uh", "um", "ah", "right", "sure", "well", "look", "man",
+        "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for"
+    )
+
     private fun normalize(str: String): String {
         return str.lowercase(java.util.Locale.US)
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    private fun getSignificantWords(text: String): List<String> {
+        return normalize(text).split(" ").filter { it.length > 2 && !FILLER_WORDS.contains(it) }
     }
 
     fun findBestSyncOffset(
@@ -634,33 +644,70 @@ object SubtitleMatcher {
     ): Float? {
         if (cues.isEmpty()) return null
 
+        // 1. Anti-Garbage Gate: Must contain at least 3 significant words
+        val totalSignificantWords = getSignificantWords(whisperResult.fullText)
+        if (totalSignificantWords.size < 3) {
+            return null
+        }
+
+        // 2. Proximity Tiering:
+        // Pass 1: Local window (±4 minutes from current playback timestamp)
+        // Pass 2: Extended window (±10 minutes)
+        // Pass 3: Global movie search (strictly requires multi-sentence agreement)
+        val localWindowMs = 4 * 60 * 1000L
+        val extendedWindowMs = 10 * 60 * 1000L
+
+        val pass1Cues = cues.filter { kotlin.math.abs(it.startMs - audioStartMs) <= localWindowMs }
+        val pass2Cues = cues.filter { kotlin.math.abs(it.startMs - audioStartMs) <= extendedWindowMs }
+
+        // Tier 1: Local
+        val pass1Offset = matchCuesWithThreshold(pass1Cues, whisperResult, audioStartMs, minConfidence = 0.5)
+        if (pass1Offset != null) return pass1Offset
+
+        // Tier 2: Extended
+        val pass2Offset = matchCuesWithThreshold(pass2Cues, whisperResult, audioStartMs, minConfidence = 0.65)
+        if (pass2Offset != null) return pass2Offset
+
+        // Tier 3: Global (Requires 2+ distinct sentences agreeing on the exact same offset)
+        return matchCuesWithThreshold(cues, whisperResult, audioStartMs, minConfidence = 0.85, requireMultiMatch = true)
+    }
+
+    private fun matchCuesWithThreshold(
+        candidateCues: List<SubtitleCue>,
+        whisperResult: WhisperTranscriptionResult,
+        audioStartMs: Long,
+        minConfidence: Double,
+        requireMultiMatch: Boolean = false
+    ): Float? {
+        if (candidateCues.isEmpty()) return null
+
         val candidateOffsets = mutableListOf<Float>()
 
         for (seg in whisperResult.segments) {
             val normSeg = normalize(seg.text)
-            val words = normSeg.split(" ").filter { it.length > 2 }
-            if (words.size < 2) continue
+            val segWords = getSignificantWords(seg.text)
+            if (segWords.size < 2 && normSeg.length < 8) continue
 
             val audioSpokenTimeMs = audioStartMs + (seg.startSec * 1000.0).toLong()
 
             var bestCue: SubtitleCue? = null
             var bestScore = 0.0
 
-            for (cue in cues) {
+            for (cue in candidateCues) {
                 val normCue = normalize(cue.text)
                 if (normCue.isEmpty()) continue
 
                 val score = when {
                     normCue == normSeg -> 1.0
-                    normCue.contains(normSeg) || normSeg.contains(normCue) -> 0.85
+                    normCue.contains(normSeg) || normSeg.contains(normCue) -> 0.88
                     else -> {
-                        val cueWords = normCue.split(" ").filter { it.length > 2 }.toSet()
-                        val common = words.count { cueWords.contains(it) }
-                        if (common >= 2) common.toDouble() / maxOf(words.size, cueWords.size) else 0.0
+                        val cueWords = getSignificantWords(cue.text).toSet()
+                        val common = segWords.count { cueWords.contains(it) }
+                        if (common >= 2) common.toDouble() / maxOf(segWords.size, cueWords.size) else 0.0
                     }
                 }
 
-                if (score > bestScore && score >= 0.5) {
+                if (score > bestScore && score >= minConfidence) {
                     bestScore = score
                     bestCue = cue
                 }
@@ -672,13 +719,14 @@ object SubtitleMatcher {
             }
         }
 
-        if (candidateOffsets.isEmpty() && whisperResult.fullText.isNotBlank()) {
+        // Fallback: If segments didn't match, check full transcript text
+        if (candidateOffsets.isEmpty() && !requireMultiMatch && whisperResult.fullText.isNotBlank()) {
             val normFull = normalize(whisperResult.fullText)
-            val fullWords = normFull.split(" ").filter { it.length > 2 }
-            if (fullWords.size >= 3) {
-                for (cue in cues) {
+            val fullWords = getSignificantWords(whisperResult.fullText)
+            if (fullWords.size >= 4) {
+                for (cue in candidateCues) {
                     val normCue = normalize(cue.text)
-                    if (normCue.length > 8 && normFull.contains(normCue)) {
+                    if (normCue.length > 12 && normFull.contains(normCue)) {
                         val approxAudioTimeMs = audioStartMs + 10_000L
                         return (cue.startMs - approxAudioTimeMs) / 1000f
                     }
@@ -688,9 +736,10 @@ object SubtitleMatcher {
 
         if (candidateOffsets.isEmpty()) return null
 
+        // Group offsets within 1.2s tolerance
         val clusters = mutableListOf<MutableList<Float>>()
         for (off in candidateOffsets) {
-            val cluster = clusters.firstOrNull { c -> kotlin.math.abs(c.average().toFloat() - off) <= 1.5f }
+            val cluster = clusters.firstOrNull { c -> kotlin.math.abs(c.average().toFloat() - off) <= 1.2f }
             if (cluster != null) {
                 cluster.add(off)
             } else {
@@ -698,7 +747,13 @@ object SubtitleMatcher {
             }
         }
 
-        val bestCluster = clusters.maxByOrNull { it.size } ?: return candidateOffsets.first()
+        val bestCluster = clusters.maxByOrNull { it.size } ?: return null
+
+        // Enforce multi-sentence fingerprint agreement for wide searches
+        if (requireMultiMatch && bestCluster.size < 2) {
+            return null
+        }
+
         return (bestCluster.average().toFloat() * 10f).toInt() / 10f
     }
 }
