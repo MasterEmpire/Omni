@@ -2989,8 +2989,8 @@ DisposableEffect(hostActivity) {
                             hudInfoText = "✅ Auto-Synced! (${sign}s)"
                             bridge.showToast("✅ Auto-Synced! Offset: ${sign}s")
                         } else {
-                            hudInfoText = "⚠️ No matching lines in subtitle"
-                            bridge.showToast("Could not find dialogue match in subtitle file.")
+                            hudInfoText = "⚠️ Ambiguous dialogue. Tap during longer line."
+                            bridge.showToast("Dialogue too short or ambiguous. Tap again during a longer sentence.")
                         }
                     } catch (e: Exception) {
                         hudInfoText = "❌ Sync error: ${e.message}"
