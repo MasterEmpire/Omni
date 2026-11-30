@@ -869,6 +869,8 @@ class OmniBrowser : PluginEntry() {
 
         DisposableEffect(Unit) {
             onDispose {
+                state.exitBackgroundExecutionMode()
+                bridge.dismissOverlay("omni_bg_webview_anchor")
                 bridge.setImmersiveMode(false)
                 bridge.setScreenOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
             }
