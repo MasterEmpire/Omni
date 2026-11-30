@@ -845,6 +845,16 @@ class OmniBrowser : PluginEntry() {
                 state.automationElapsedSec++
             }
         }
+        val isBoostPinnedToBar = remember(state.topBarItems, state.topLeftItems, state.bottomBarItems) {
+            "boost" in state.topBarItems || "boost" in state.topLeftItems || "boost" in state.bottomBarItems
+        }
+        LaunchedEffect(state.showMenu, isBoostPinnedToBar, state.tabs.size, state.activeTabId) {
+            state.refreshMemoryLoad()
+            while (state.showMenu || isBoostPinnedToBar) {
+                delay(3000)
+                state.refreshMemoryLoad()
+            }
+        }
 
         DisposableEffect(
             state.isTabSwitcherOpen, state.showSettingsDialog, state.showDownloadsDialog,
@@ -891,6 +901,7 @@ class OmniBrowser : PluginEntry() {
                 "tabs" -> state.openTabSwitcher(focusManager)
                 "menu" -> {
                     state.refreshSiteCacheSize()
+                    state.refreshMemoryLoad()
                     state.showMenu = !state.showMenu
                 }
                 "home" -> {
@@ -912,6 +923,7 @@ class OmniBrowser : PluginEntry() {
                 }
                 "force_dark" -> state.toggleForceDark()
                 "desktop_mode" -> state.toggleDesktopMode()
+                "boost" -> state.boostApp()
                 "immersive_mode" -> state.toggleBrowserImmersiveMode()
                 "data_saver" -> state.toggleDataSaver()
                 "site_cache" -> state.toggleCurrentSiteCache()
@@ -1033,6 +1045,8 @@ class OmniBrowser : PluginEntry() {
                         isDataSaverActive = state.isEffectiveDataSaver(),
                         forceDarkWebPages = state.forceDarkWebPages,
                         isDesktopMode = state.isDesktopMode,
+                        memoryLoadPercent = state.memoryLoadPercent,
+                        isBoostFlashActive = state.isBoostFlashActive,
                         isBrowserImmersiveActive = state.isBrowserImmersiveMode,
                         dataSaverMode = state.dataSaverMode,
                         isCurrentTabFavorite = activeTab?.isFavorite == true,
@@ -1224,6 +1238,8 @@ class OmniBrowser : PluginEntry() {
                         isAutoPilotActive = state.isLiveAutoPilotEnabled,
                         forceDarkWebPages = state.forceDarkWebPages,
                         isDesktopMode = state.isDesktopMode,
+                        memoryLoadPercent = state.memoryLoadPercent,
+                        isBoostFlashActive = state.isBoostFlashActive,
                         isBrowserImmersiveActive = state.isBrowserImmersiveMode,
                         dataSaverMode = state.dataSaverMode,
                         isCurrentTabFavorite = activeTab?.isFavorite == true,
@@ -1257,6 +1273,9 @@ class OmniBrowser : PluginEntry() {
                     onToggleForceDark = { state.toggleForceDark() },
                     isDesktopMode = state.isDesktopMode,
                     onToggleDesktopMode = { state.toggleDesktopMode() },
+                    memoryLoadPercent = state.memoryLoadPercent,
+                    isBoostFlashActive = state.isBoostFlashActive,
+                    onBoostApp = { state.boostApp() },
                     isBrowserImmersiveActive = state.isBrowserImmersiveMode,
                     onToggleImmersiveMode = { state.toggleBrowserImmersiveMode() },
                     isFocusLockActive = isFocusLockActive(context),
