@@ -1786,27 +1786,37 @@ class OmniBrowser : PluginEntry() {
                         },
                         onSave = { name, rawUrl, isDef, isGlobal, editedCode ->
                             val trimmedUrl = rawUrl.trim()
+                            val isPastedVaultApp = targetItem.localSourcePath.isNullOrEmpty() && targetItem.url.contains("vault_")
                             val effectiveSource = when {
                                 isLocalFilePath(trimmedUrl) && !trimmedUrl.contains("localhost") -> trimmedUrl
                                 !targetItem.localSourcePath.isNullOrEmpty() -> targetItem.localSourcePath
-                                targetItem.url.contains("vault_") || targetItem.title.contains("IDE", true) -> targetItem.localSourcePath ?: "/storage/emulated/0/Download/F/index.html"
+                                isPastedVaultApp -> null
+                                targetItem.title.contains("IDE", true) -> "/storage/emulated/0/Download/F/index.html"
                                 else -> null
                             }
 
-                            val isLocal = effectiveSource != null || isLocalFilePath(trimmedUrl)
-                            val (finalUrl, srcPath) = if (isLocal && effectiveSource != null) {
+                            val isLocal = editedCode != null || effectiveSource != null || isLocalFilePath(trimmedUrl)
+                            val (finalUrl, srcPath) = if (isLocal) {
                                 val isolatedSubPath = "ide/vault_${targetItem.id}/index.html"
-                                val (success, err) = if (editedCode != null) {
-                                    state.vaultManager.saveLocalAppCode(editedCode, isolatedSubPath, effectiveSource)
-                                } else {
-                                    state.vaultManager.syncLocalFileToVault(effectiveSource, isolatedSubPath)
+                                if (editedCode != null) {
+                                    val (success, err) = state.vaultManager.saveLocalAppCode(editedCode, isolatedSubPath, effectiveSource)
+                                    if (success) {
+                                        bridge.showToast("✅ Saved edited app code!")
+                                    } else {
+                                        bridge.showToast("⚠️ Save warning: $err")
+                                    }
+                                } else if (effectiveSource != null) {
+                                    val (success, err) = state.vaultManager.syncLocalFileToVault(effectiveSource, isolatedSubPath)
+                                    if (success) {
+                                        bridge.showToast("✅ Synced latest file from storage!")
+                                    } else {
+                                        bridge.showToast("⚠️ Auto-sync warning: $err")
+                                    }
                                 }
-                                if (success) {
-                                    bridge.showToast(if (editedCode != null) "✅ Saved edited app code!" else "✅ Synced latest file from storage!")
-                                } else {
-                                    bridge.showToast("⚠️ Auto-sync warning: $err")
-                                }
-                                Pair("http://localhost:${state.localServerPort}/vault_${targetItem.id}/index.html", normalizeLocalFilePath(effectiveSource))
+                                Pair(
+                                    "http://localhost:${state.localServerPort}/vault_${targetItem.id}/index.html",
+                                    effectiveSource?.let { normalizeLocalFilePath(it) }
+                                )
                             } else {
                                 val webUrl = if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) "https://$trimmedUrl" else trimmedUrl
                                 Pair(webUrl, null)
@@ -1850,19 +1860,26 @@ class OmniBrowser : PluginEntry() {
                         },
                         onAdd = { name, rawUrl, isDef, isGlobal, editedCode ->
                             val trimmedUrl = rawUrl.trim()
-                            val isLocal = isLocalFilePath(trimmedUrl)
+                            val hasDiskSource = trimmedUrl.isNotEmpty() && isLocalFilePath(trimmedUrl) && !trimmedUrl.contains("localhost")
+                            val isLocal = editedCode != null || isLocalFilePath(trimmedUrl)
                             val newShortcutId = "sc_${System.currentTimeMillis()}"
                             val (finalUrl, srcPath) = if (isLocal) {
                                 val isolatedSubPath = "ide/vault_$newShortcutId/index.html"
                                 val (success, _) = if (editedCode != null) {
-                                    state.vaultManager.saveLocalAppCode(editedCode, isolatedSubPath, trimmedUrl)
+                                    state.vaultManager.saveLocalAppCode(editedCode, isolatedSubPath, if (hasDiskSource) trimmedUrl else null)
                                 } else {
                                     state.vaultManager.syncLocalFileToVault(trimmedUrl, isolatedSubPath)
                                 }
                                 if (success) {
-                                    bridge.showToast(if (editedCode != null) "✅ Vault created with edited code" else "✅ Isolated vault created for local app")
+                                    bridge.showToast(
+                                        if (editedCode != null) "✅ Created local app from HTML!"
+                                        else "✅ Isolated vault created for local app"
+                                    )
                                 }
-                                Pair("http://localhost:${state.localServerPort}/vault_$newShortcutId/index.html", normalizeLocalFilePath(trimmedUrl))
+                                Pair(
+                                    "http://localhost:${state.localServerPort}/vault_$newShortcutId/index.html",
+                                    if (hasDiskSource) normalizeLocalFilePath(trimmedUrl) else null
+                                )
                             } else {
                                 val webUrl = if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) "https://$trimmedUrl" else trimmedUrl
                                 Pair(webUrl, null)
