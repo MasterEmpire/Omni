@@ -68,6 +68,8 @@ fun OmniBrowserTopBar(
     isDataSaverActive: Boolean = false,
     forceDarkWebPages: Boolean = false,
     isDesktopMode: Boolean = false,
+    memoryLoadPercent: Int = 25,
+    isBoostFlashActive: Boolean = false,
     isBrowserImmersiveActive: Boolean = false,
     dataSaverMode: String = "MEDIUM",
     isCurrentTabFavorite: Boolean = false,
@@ -181,6 +183,8 @@ fun OmniBrowserTopBar(
                             isAutoPilotActive = isAutoPilotActive,
                             forceDarkWebPages = forceDarkWebPages,
                             isDesktopMode = isDesktopMode,
+                            memoryLoadPercent = memoryLoadPercent,
+                            isBoostFlashActive = isBoostFlashActive,
                             isBrowserImmersiveActive = isBrowserImmersiveActive,
                             dataSaverMode = dataSaverMode,
                             isCurrentTabFavorite = isCurrentTabFavorite,
@@ -371,6 +375,8 @@ fun OmniBrowserTopBar(
                             isAutoPilotActive = isAutoPilotActive,
                             forceDarkWebPages = forceDarkWebPages,
                             isDesktopMode = isDesktopMode,
+                            memoryLoadPercent = memoryLoadPercent,
+                            isBoostFlashActive = isBoostFlashActive,
                             dataSaverMode = dataSaverMode,
                             isBrowserImmersiveActive = isBrowserImmersiveActive,
                             isCurrentTabFavorite = isCurrentTabFavorite,
@@ -400,6 +406,8 @@ fun NavSlotGlyph(
     isAutoPilotActive: Boolean,
     forceDarkWebPages: Boolean,
     isDesktopMode: Boolean = false,
+    memoryLoadPercent: Int = 25,
+    isBoostFlashActive: Boolean = false,
     isBrowserImmersiveActive: Boolean = false,
     dataSaverMode: String = "MEDIUM",
     isCurrentTabFavorite: Boolean = false,
@@ -425,6 +433,10 @@ fun NavSlotGlyph(
         slotId == "autopilot" && isAutoPilotActive -> Color(0xFF00E5FF)
         slotId == "force_dark" && forceDarkWebPages -> Color(0xFFFDD663)
         slotId == "desktop_mode" && isDesktopMode -> Color(0xFF8AB4F8)
+        slotId == "boost" && isBoostFlashActive -> Color(0xFF00E5FF)
+        slotId == "boost" && memoryLoadPercent >= 75 -> Color(0xFFF85149)
+        slotId == "boost" && memoryLoadPercent >= 55 -> Color(0xFFD29922)
+        slotId == "boost" -> Color(0xFF3FB950)
         slotId == "immersive_mode" && isBrowserImmersiveActive -> Color(0xFF00E5FF)
         slotId == "favorite_tab" && isCurrentTabFavorite -> Color(0xFFFFD600)
         slotId == "focus_lock" && isFocusLockActive -> Color(0xFFF85149)
@@ -507,6 +519,31 @@ fun NavSlotGlyph(
                     }
                 }
             }
+            "boost" -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        BrowserIcons.Boost,
+                        contentDescription = "Boost",
+                        tint = tintColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = tintColor,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 6.dp, y = (-4).dp)
+                    ) {
+                        Text(
+                            text = if (isBoostFlashActive) "⚡" else "$memoryLoadPercent",
+                            color = Color(0xFF0D1117),
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.dp)
+                        )
+                    }
+                }
+            }
             else -> {
                 Icon(
                     imageVector = getBrowserIconForSlot(
@@ -536,6 +573,8 @@ fun OmniBottomBar(
     isAutoPilotActive: Boolean,
     forceDarkWebPages: Boolean,
     isDesktopMode: Boolean = false,
+    memoryLoadPercent: Int = 25,
+    isBoostFlashActive: Boolean = false,
     dataSaverMode: String = "MEDIUM",
     isBrowserImmersiveActive: Boolean = false,
     isCurrentTabFavorite: Boolean = false,
@@ -574,6 +613,8 @@ fun OmniBottomBar(
                         isAutoPilotActive = isAutoPilotActive,
                         forceDarkWebPages = forceDarkWebPages,
                         isDesktopMode = isDesktopMode,
+                        memoryLoadPercent = memoryLoadPercent,
+                        isBoostFlashActive = isBoostFlashActive,
                         dataSaverMode = dataSaverMode,
                         isCurrentTabFavorite = isCurrentTabFavorite,
                         isFocusLockActive = isFocusLockActive,
@@ -932,6 +973,9 @@ fun BrowserMenuOverlay(
     onToggleForceDark: () -> Unit = {},
     isDesktopMode: Boolean = false,
     onToggleDesktopMode: () -> Unit = {},
+    memoryLoadPercent: Int = 25,
+    isBoostFlashActive: Boolean = false,
+    onBoostApp: () -> Unit = {},
     isBrowserImmersiveActive: Boolean = false,
     onToggleImmersiveMode: () -> Unit = {},
     isFocusLockActive: Boolean = false,
@@ -998,6 +1042,12 @@ fun BrowserMenuOverlay(
     fun getGridTileColor(id: String): Color? = when (id) {
         "force_dark" -> if (forceDarkWebPages) Color(0xFFFDD663) else null
         "desktop_mode" -> if (isDesktopMode) Color(0xFF8AB4F8) else null
+        "boost" -> when {
+            isBoostFlashActive -> Color(0xFF00E5FF)
+            memoryLoadPercent >= 75 -> Color(0xFFF85149)
+            memoryLoadPercent >= 55 -> Color(0xFFD29922)
+            else -> Color(0xFF3FB950)
+        }
         "immersive_mode" -> if (isBrowserImmersiveActive) Color(0xFF00E5FF) else null
         "data_saver" -> when (dataSaverMode) {
             "EXTREME" -> Color(0xFF3FB950)
@@ -1027,6 +1077,7 @@ fun BrowserMenuOverlay(
     fun getGridTileLabel(id: String): String = when (id) {
         "force_dark" -> if (forceDarkWebPages) "Light Mode" else "Night Mode"
         "desktop_mode" -> if (isDesktopMode) "Desktop ON" else "Desktop"
+        "boost" -> if (isBoostFlashActive) "Boosted!" else "Boost ${memoryLoadPercent}%"
         "immersive_mode" -> if (isBrowserImmersiveActive) "Exit Full" else "Immersive"
         "data_saver" -> when (dataSaverMode) {
             "EXTREME" -> "Data: Ext"
@@ -1065,6 +1116,7 @@ fun BrowserMenuOverlay(
         when (id) {
             "force_dark" -> onToggleForceDark()
             "desktop_mode" -> onToggleDesktopMode()
+            "boost" -> onBoostApp()
             "immersive_mode" -> onToggleImmersiveMode()
             "data_saver" -> onToggleDataSaver()
             "site_cache" -> onToggleSiteCache()
@@ -1258,22 +1310,42 @@ fun BrowserMenuOverlay(
                                                         )
                                                         .padding(vertical = 6.dp, horizontal = 2.dp)
                                                 ) {
-                                                    Box(
-                                                        contentAlignment = Alignment.Center,
-                                                        modifier = Modifier
-                                                            .size(36.dp)
-                                                            .clip(CircleShape)
-                                                            .background(
-                                                                if (isActiveHighlight) accent!!.copy(alpha = 0.16f)
-                                                                else Color(0xFF282C34)
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier
+                                                                .size(36.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (isActiveHighlight) accent!!.copy(alpha = 0.16f)
+                                                                    else Color(0xFF282C34)
+                                                                )
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = iconVec,
+                                                                contentDescription = label,
+                                                                tint = accent ?: Color(0xFFE8EAED),
+                                                                modifier = Modifier.size(19.dp)
                                                             )
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = iconVec,
-                                                            contentDescription = label,
-                                                            tint = accent ?: Color(0xFFE8EAED),
-                                                            modifier = Modifier.size(19.dp)
-                                                        )
+                                                        }
+                                                        if (itemId == "boost") {
+                                                            val badgeColor = accent ?: Color(0xFF3FB950)
+                                                            Surface(
+                                                                shape = RoundedCornerShape(7.dp),
+                                                                color = badgeColor,
+                                                                modifier = Modifier
+                                                                    .align(Alignment.TopEnd)
+                                                                    .offset(x = 6.dp, y = (-3).dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = if (isBoostFlashActive) "⚡" else "$memoryLoadPercent",
+                                                                    color = Color(0xFF0D1117),
+                                                                    fontSize = 8.sp,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.dp)
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                     Spacer(Modifier.height(4.dp))
                                                     Text(
