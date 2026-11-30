@@ -167,7 +167,7 @@ class BrowserStateHolder(
     var activeMediaTabId by mutableStateOf<String?>(null)
 
     // Menu Layout State
-    val defaultActiveMenu = listOf("force_dark", "desktop_mode", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
+    val defaultActiveMenu = listOf("force_dark", "desktop_mode", "boost", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
     var activeMenuItems by mutableStateOf(defaultActiveMenu)
     var isDumpingSource by mutableStateOf(false)
     var sourceDumpStatus by mutableStateOf("")
@@ -240,6 +240,9 @@ class BrowserStateHolder(
         poolManager.siteCacheManager = it
     }
     var currentSiteCacheSize by mutableLongStateOf(0L)
+    var memoryLoadPercent by mutableIntStateOf(25)
+    var isBoostFlashActive by mutableStateOf(false)
+    private var boostFlashJob: Job? = null
 
     // Live On-Screen Auto-Pilot State (In-Memory Only, Defaults to Off)
     var isAutoPilotUserArmed by mutableStateOf(false)
@@ -496,7 +499,17 @@ if ("studio_lab" in remaining) {
                     remaining.remove("studio_lab")
                 }
             }
-            if ("full_source" in remaining) {
+                        if ("boost" in remaining) {
+                val deskIdx = updatedList.indexOf("desktop_mode")
+                val darkIdx = updatedList.indexOf("force_dark")
+                when {
+                    deskIdx >= 0 -> updatedList.add(deskIdx + 1, "boost")
+                    darkIdx >= 0 -> updatedList.add(darkIdx + 1, "boost")
+                    else -> updatedList.add(0, "boost")
+                }
+                remaining.remove("boost")
+            }
+if ("full_source" in remaining) {
                 val snapIdx = updatedList.indexOf("dom_snapshot")
                 if (snapIdx >= 0) {
                     updatedList.add(snapIdx + 1, "full_source")
@@ -657,6 +670,141 @@ if ("studio_lab" in remaining) {
         refreshSiteCacheSize()
         bridge.vibrate(30L)
         bridge.showToast("🗑️ Cleared offline cache for $domain")
+    }
+    fun refreshMemoryLoad() {
+        try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+
+            val systemUsedPct = if (memInfo.totalMem > 0L) {
+                ((memInfo.totalMem - memInfo.availMem).toDouble() / memInfo.totalMem.toDouble()) * 100.0
+            } else 50.0
+
+            val rt = Runtime.getRuntime()
+            val maxHeap = rt.maxMemory().coerceAtLeast(1L)
+            val usedHeap = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+            val heapPct = (usedHeap.toDouble() / maxHeap.toDouble()) * 100.0
+
+            val hotEngines = poolManager.pool.size +
+                com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.size +
+                poolManager.pendingPurge.size
+            val enginePressure = (hotEngines * 7).coerceAtMost(95).toDouble()
+
+            var blended = (systemUsedPct * 0.45 + heapPct * 0.25 + enginePressure * 0.30).toInt()
+            if (memInfo.lowMemory) {
+                blended = maxOf(blended, 85)
+            }
+            memoryLoadPercent = blended.coerceIn(5, 99)
+        } catch (_: Exception) {}
+    }
+
+    fun boostApp() {
+        bridge.vibrate(30L)
+        val rt = Runtime.getRuntime()
+        val usedHeapBefore = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+
+        // 1. Protect active tab, active playbooks, and active background media tab
+        val protectedIds = mutableSetOf(activeTabId)
+        protectedIds.addAll(activePlaybookTabIds)
+        if (isBackgroundAudioEnabled) {
+            activeMediaTabId?.let { protectedIds.add(it) }
+        }
+
+        // 2. Hibernate idle non-VIP background tabs (state saved, tabs stay open in switcher)
+        val sleptCount = poolManager.hibernateIdleNonVipTabs(
+            protectedTabIds = protectedIds,
+            tabs = tabs,
+            onTabStateSaved = { id, bundle ->
+                tabs = tabs.map { if (it.id == id) it.copy(stateBundle = bundle) else it }
+            },
+            containerLayout = containerLayout
+        )
+
+        // 3. Purge zombie headless engines & pending dead WebViews
+        val ghostsBusted = com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(
+            bridge = bridge,
+            reason = "manual_boost"
+        )
+        syncHeadlessWebViewAnchors()
+        if (!showUndoBanner) {
+            poolManager.purgePending(containerLayout)
+        }
+
+        // 4. Clear WebView RAM caches (keeps cookies & logins) + apply AI Studio Visual Diet
+        val aiDietScript = """
+            (function() {
+                try {
+                    if (!document.getElementById('omni-boost-diet')) {
+                        var st = document.createElement('style');
+                        st.id = 'omni-boost-diet';
+                        st.textContent = [
+                            'ms-chat-turn { content-visibility: auto; contain-intrinsic-size: auto 220px; }',
+                            '*, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }',
+                            'ms-thought-chunk * { backdrop-filter: none !important; box-shadow: none !important; }'
+                        ].join('\n');
+                        (document.head || document.documentElement).appendChild(st);
+                    }
+                    document.querySelectorAll('ms-thought-chunk mat-expansion-panel-header[aria-expanded="true"], ms-thought-chunk button[aria-expanded="true"]').forEach(function(hdr) {
+                        try { hdr.click(); } catch(_) {}
+                    });
+                } catch(_) {}
+            })();
+        """.trimIndent()
+
+        var optimizedAiTabs = 0
+        tabs.forEach { tab ->
+            val wv = poolManager.pool[tab.id] ?: return@forEach
+            try {
+                wv.clearCache(false)
+            } catch (_: Exception) {}
+            if (tab.url.contains("aistudio.google.com")) {
+                optimizedAiTabs++
+                wv.evaluateJavascript(aiDietScript, null)
+            }
+        }
+
+        // 5. Release off-screen bitmaps & closed Smart Notes cache
+        tabs = tabs.map {
+            if (it.id != activeTabId && it.thumbnail != null) it.copy(thumbnail = null) else it
+        }
+        faviconCache.clear()
+        if (!showSmartNotesDialog) {
+            smartNotes = emptyList()
+            smartNoteFolders = emptyList()
+            unifiedNotesStore.releaseCache()
+        }
+
+        // 6. Reclaim JVM heap & measure freed delta
+        coroutineScope.launch {
+            withContext(Dispatchers.Default) {
+                try {
+                    System.runFinalization()
+                    System.gc()
+                } catch (_: Exception) {}
+                delay(140)
+            }
+            val usedHeapAfter = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+            val freedMb = ((usedHeapBefore - usedHeapAfter).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
+            refreshMemoryLoad()
+
+            isBoostFlashActive = true
+            boostFlashJob?.cancel()
+            boostFlashJob = coroutineScope.launch {
+                delay(4000)
+                isBoostFlashActive = false
+            }
+
+            val parts = mutableListOf<String>()
+            if (sleptCount > 0) parts.add("$sleptCount idle tab${if (sleptCount == 1) "" else "s"} slept")
+            if (ghostsBusted > 0) parts.add("$ghostsBusted ghost${if (ghostsBusted == 1) "" else "s"} purged")
+            if (optimizedAiTabs > 0) parts.add("AI Studio trimmed")
+            if (freedMb > 0) parts.add("~${freedMb} MB freed")
+
+            val summary = if (parts.isNotEmpty()) parts.joinToString(" • ") else "Caches flushed (${memoryLoadPercent}% load)"
+            bridge.showToast("⚡ Boosted! $summary")
+            bridge.log("APP_BOOST", "⚡ Boost complete: $summary | newLoad=${memoryLoadPercent}%")
+        }
     }
     fun changeSelectedProfile(newProfileId: String) {
         selectedProfileId = newProfileId
