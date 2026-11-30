@@ -44,6 +44,7 @@ fun SettingsScreen(
     geminiVoiceName: String,
     readAloudEnabled: Boolean,
     showReadAloudPill: Boolean,
+    groqApiKey: String = "",
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onSolveNow: () -> Unit,
@@ -63,7 +64,8 @@ fun SettingsScreen(
         autoReadAloud: Boolean,
         geminiVoiceName: String,
         readAloudEnabled: Boolean,
-        showReadAloudPill: Boolean
+        showReadAloudPill: Boolean,
+        groqApiKey: String
     ) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -85,8 +87,10 @@ fun SettingsScreen(
     var tempGeminiVoiceName by remember { mutableStateOf(geminiVoiceName) }
     var tempReadAloudEnabled by remember { mutableStateOf(readAloudEnabled) }
     var tempShowReadAloudPill by remember { mutableStateOf(showReadAloudPill) }
+    var tempGroqApiKey by remember { mutableStateOf(groqApiKey) }
 
     var showGeminiKey by remember { mutableStateOf(false) }
+    var showGroqKey by remember { mutableStateOf(false) }
     var showSolverKey by remember { mutableStateOf(false) }
     var confirmClearCache by remember { mutableStateOf(false) }
 
@@ -106,7 +110,8 @@ fun SettingsScreen(
             tempAutoReadAloud,
             tempGeminiVoiceName,
             tempReadAloudEnabled,
-            tempShowReadAloudPill
+            tempShowReadAloudPill,
+            tempGroqApiKey.trim()
         )
     }
 
@@ -124,7 +129,7 @@ fun SettingsScreen(
     }
 
     val showAppearance = matches("appearance", "layout", "menu", "bottom", "top", "bar", "grid", "dark", "theme")
-    val showAiVoice = matches("ai studio", "read aloud", "voice", "gemini", "live", "pill", "auto-read", "persona", "aoede", "puck", "kore", "fenrir", "back guard", "api key")
+    val showAiVoice = matches("ai studio", "read aloud", "voice", "gemini", "live", "pill", "auto-read", "persona", "aoede", "puck", "kore", "fenrir", "back guard", "api key", "groq", "vocab", "expressions", "flashcards")
     val showNetwork = matches("data", "saver", "extreme", "medium", "audio", "background", "media", "upload", "file", "picker", "nexus", "system")
     val showDev = matches("developer", "eruda", "devtools", "console", "port", "localhost", "captcha", "nocaptcha", "solver", "api key")
     val showBackup = matches("backup", "export", "restore", "zip", "vault", "privacy", "cookies", "cache", "clear")
@@ -403,6 +408,61 @@ fun SettingsScreen(
                             }
 
                             if (matches("persona", "voice", "aoede", "puck", "kore", "fenrir", "read aloud")) {
+                            if (matches("groq", "vocab", "expressions", "flashcards", "api", "key")) {
+                                Text("Groq API Key (Vocab Spark)", color = Color(0xFFE8EAED), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Powers instant English expressions & quiz batches without touching AI Studio quota", color = Color(0xFF8B949E), fontSize = 10.sp)
+                                Spacer(Modifier.height(4.dp))
+                                OutlinedTextField(
+                                    value = tempGroqApiKey,
+                                    onValueChange = { tempGroqApiKey = it },
+                                    placeholder = { Text("gsk_...", color = Color(0xFF5F6368), fontSize = 12.sp) },
+                                    singleLine = true,
+                                    visualTransformation = if (showGroqKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(
+                                                onClick = { showGroqKey = !showGroqKey },
+                                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                                modifier = Modifier.height(28.dp)
+                                            ) {
+                                                Text(if (showGroqKey) "Hide" else "Show", color = Color(0xFF8B949E), fontSize = 10.sp)
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    val clip = bridge.getClipboardText()?.trim() ?: ""
+                                                    if (clip.isNotEmpty()) {
+                                                        tempGroqApiKey = clip
+                                                        commitNow()
+                                                        Toast.makeText(context, "Pasted & saved Groq key", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                                modifier = Modifier.height(28.dp)
+                                            ) {
+                                                Text("Paste", color = Color(0xFFBC8CFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    commitNow()
+                                                    Toast.makeText(context, "Groq API Key saved", Toast.LENGTH_SHORT).show()
+                                                },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(Icons.Default.Check, contentDescription = "Apply", tint = Color(0xFF3FB950), modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color(0xFFE8EAED),
+                                        unfocusedTextColor = Color(0xFFE8EAED),
+                                        focusedBorderColor = Color(0xFFBC8CFF),
+                                        unfocusedBorderColor = Color(0xFF3C4043)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                HorizontalDivider(color = Color(0xFF2B303A))
+                            }
                                 Text("Voice Persona", color = Color(0xFF9AA0A6), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(6.dp))
                                 Row(
