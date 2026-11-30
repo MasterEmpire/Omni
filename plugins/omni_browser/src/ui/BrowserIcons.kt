@@ -285,6 +285,12 @@ object BrowserIcons {
             "M4 16H20V5H4V16ZM13 18V20H17V22H7V20H11V18H2.9918C2.44405 18 2 17.5511 2 16.9925V4.00748C2 3.45107 2.45531 3 2.9918 3H21.0082C21.556 3 22 3.44892 22 4.00748V16.9925C22 17.5489 21.5447 18 21.0082 18H13Z"
         )
     }
+    val Boost: ImageVector by lazy {
+        vectorIcon(
+            "Boost",
+            "M12 2C17.5228 2 22 6.47715 22 12C22 15.3679 20.3358 18.3468 17.7859 20.1592L16.4337 18.6656C18.5877 17.2248 20 14.7782 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 14.7782 5.41231 17.2248 7.56628 18.6656L6.21413 20.1592C3.66418 18.3468 2 15.3679 2 12C2 6.47715 6.47715 2 12 2ZM12 12L16.2426 7.75736L17.6569 9.17157L13.4142 13.4142C13.7858 14.1322 13.6654 15.0398 13.0607 15.6445C12.4749 16.2303 11.5251 16.2303 10.9393 15.6445C10.3536 15.0588 10.3536 14.109 10.9393 13.5232C11.2367 13.2259 11.6227 13.0794 12 13.084V12Z"
+        )
+    }
     private fun vectorIcon(name: String, pathData: String): ImageVector {
         return ImageVector.Builder(
             name = name,
@@ -317,6 +323,7 @@ fun getBrowserIconForSlot(
     "downloads" -> BrowserIcons.Download
     "force_dark" -> if (forceDark) BrowserIcons.Sun else BrowserIcons.Moon
     "desktop_mode" -> BrowserIcons.Desktop
+    "boost" -> BrowserIcons.Boost
     "immersive_mode" -> BrowserIcons.Fullscreen
     "data_saver" -> if (dataSaverMode == "EXTREME") BrowserIcons.Flame else BrowserIcons.Shield
     "site_cache" -> BrowserIcons.ArchiveBox
@@ -350,6 +357,7 @@ val ALL_BROWSER_SLOT_LABELS: List<Pair<String, String>> = listOf(
     "new_tab" to "New Tab",
     "force_dark" to "Night / Light Mode",
     "desktop_mode" to "Desktop Site",
+    "boost" to "Boost & RAM",
     "immersive_mode" to "Immersive Mode",
     "data_saver" to "Data-saver Mode",
     "site_cache" to "Cache This Site",
