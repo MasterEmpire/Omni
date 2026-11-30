@@ -742,18 +742,23 @@ class HostBridgeImpl(
                 view.setViewTreeViewModelStoreOwner(lifecycleOwner)
                 view.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
 
-                var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
 
                 if (!focusable) {
                     flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 }
                 if (!touchable) {
                     flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    if (width in 1..2 && height in 1..2) {
+                        flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    }
                 } else {
-                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                    flags = flags or
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                 }
 
                 val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -773,6 +778,9 @@ class HostBridgeImpl(
                     this.gravity = gravity
                     this.x = x
                     this.y = y
+                    if (!touchable && view.alpha < 0.8f) {
+                        this.alpha = view.alpha.coerceAtLeast(0.0f)
+                    }
                 }
 
                 wm.addView(view, params)
