@@ -294,7 +294,44 @@ class WebViewPoolManager(
         CookieManager.getInstance().flush()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+        fun hibernateIdleNonVipTabs(
+        protectedTabIds: Set<String>,
+        tabs: List<BrowserTab>,
+        onTabStateSaved: (String, Bundle) -> Unit,
+        containerLayout: FrameLayout?
+    ): Int {
+        var hibernated = 0
+        val candidates = tabs.filter { tab ->
+            tab.id in pool.keys &&
+            tab.id !in protectedTabIds &&
+            !tab.url.contains("aistudio.google.com") &&
+            !tab.url.contains("chatgpt.com") &&
+            !tab.url.contains("gemini.google.com") &&
+            !tab.url.contains("localhost:$localPort") &&
+            !tab.url.contains("127.0.0.1:$localPort") &&
+            !tab.url.contains("/playbooks/")
+        }
+
+        for (tab in candidates) {
+            val wv = pool.remove(tab.id) ?: continue
+            cleanupTabResources(tab.id, "boost_hibernated")
+            try {
+                if (tab.url.isNotBlank() && tab.url != "about:blank") {
+                    val bundle = Bundle()
+                    wv.saveState(bundle)
+                    onTabStateSaved(tab.id, bundle)
+                }
+                wv.stopLoading()
+                wv.onPause()
+                containerLayout?.removeView(wv)
+                wv.destroy()
+                hibernated++
+                bridge.log("BOOST_SLEEP", "Hibernated idle tab: ${tab.id} (${tab.title})")
+            } catch (_: Exception) {}
+        }
+        return hibernated
+    }
+@SuppressLint("SetJavaScriptEnabled")
     fun createConfiguredWebView(
         tabId: String,
         initialUrl: String,
