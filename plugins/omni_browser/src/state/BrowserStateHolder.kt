@@ -167,7 +167,7 @@ class BrowserStateHolder(
     var activeMediaTabId by mutableStateOf<String?>(null)
 
     // Menu Layout State
-    val defaultActiveMenu = listOf("force_dark", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
+    val defaultActiveMenu = listOf("force_dark", "desktop_mode", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
     var activeMenuItems by mutableStateOf(defaultActiveMenu)
     var isDumpingSource by mutableStateOf(false)
     var sourceDumpStatus by mutableStateOf("")
@@ -247,7 +247,9 @@ class BrowserStateHolder(
     var isAutoPilotConfirmEnabled by mutableStateOf(false)
     var pendingAutoPilotPayload by mutableStateOf<String?>(null)
     var pendingAutoPilotActionType by mutableStateOf<String?>(null) // "CXP", "PYTHON", "PULL"
+    var pendingAutoPilotSourceTabId by mutableStateOf<String?>(null)
     var showAutoPilotConfirmDialog by mutableStateOf(false)
+    private val pendingPullSourceTabIds = ArrayDeque<String>()
     var liveAutoPilotStatus by mutableStateOf("Watching")
     var automationStatus by mutableStateOf("Idle")
 
@@ -478,7 +480,16 @@ class BrowserStateHolder(
         if (missing.isNotEmpty()) {
             val updatedList = activeMenuItems.toMutableList()
             val remaining = missing.toMutableList()
-            if ("studio_lab" in remaining) {
+                        if ("desktop_mode" in remaining) {
+                val darkIdx = updatedList.indexOf("force_dark")
+                if (darkIdx >= 0) {
+                    updatedList.add(darkIdx + 1, "desktop_mode")
+                } else {
+                    updatedList.add(0, "desktop_mode")
+                }
+                remaining.remove("desktop_mode")
+            }
+if ("studio_lab" in remaining) {
                 val autoIdx = updatedList.indexOf("ai_automator")
                 if (autoIdx >= 0) {
                     updatedList.add(autoIdx, "studio_lab")
@@ -1580,15 +1591,17 @@ poolManager.pool.remove(targetId)?.let { wv ->
     fun approveAutoPilotAction() {
         val payload = pendingAutoPilotPayload ?: return
         val type = pendingAutoPilotActionType ?: "CXP"
-        bridge.log("AUTOPILOT_DEBUG", "👍 [ACTION APPROVED] User approved '$type' payload (${payload.length} chars). Routing to executor...")
+        val sourceTabId = pendingAutoPilotSourceTabId
+        bridge.log("AUTOPILOT_DEBUG", "👍 [ACTION APPROVED] User approved '$type' payload (${payload.length} chars, sourceTab=$sourceTabId). Routing to executor...")
         showAutoPilotConfirmDialog = false
         pendingAutoPilotPayload = null
         pendingAutoPilotActionType = null
+        pendingAutoPilotSourceTabId = null
 
         when (type) {
             "CXP" -> commitCxpToIde(payload)
-            "PYTHON" -> executeLivePythonDirectly(payload)
-            "PULL" -> executeFilePullDirectly(payload)
+            "PYTHON" -> executeLivePythonDirectly(payload, sourceTabId)
+            "PULL" -> executeFilePullDirectly(payload, sourceTabId)
         }
     }
 
@@ -1597,28 +1610,33 @@ poolManager.pool.remove(targetId)?.let { wv ->
         showAutoPilotConfirmDialog = false
         pendingAutoPilotPayload = null
         pendingAutoPilotActionType = null
+        pendingAutoPilotSourceTabId = null
         bridge.showToast("🛑 $type discarded by user")
         bridge.log("AUTOPILOT_PIPELINE", "🛑 [DISCARDED] User rejected $type in confirmation dialog.")
     }
 
-    override fun onLivePythonRequested(code: String) {
+    override fun onLivePythonRequested(tabId: String, code: String) {
         if (!isAutoPilotUserArmed) return
         if (isAutoPilotConfirmEnabled) {
-            bridge.log("AUTOPILOT_PIPELINE", "🛡️ [CONFIRM GUARD] Python execution requires confirmation.")
+            bridge.log("AUTOPILOT_PIPELINE", "🛡️ [CONFIRM GUARD] Python execution requires confirmation (tab=$tabId).")
             pendingAutoPilotPayload = code
             pendingAutoPilotActionType = "PYTHON"
+            pendingAutoPilotSourceTabId = tabId
             showAutoPilotConfirmDialog = true
             bridge.vibrate(40L)
             return
         }
-        executeLivePythonDirectly(code)
+        executeLivePythonDirectly(code, tabId)
     }
 
-    fun executeLivePythonDirectly(code: String) {
+    fun executeLivePythonDirectly(code: String, sourceTabId: String? = null) {
+        val targetWebView = sourceTabId?.let { poolManager.pool[it] } ?: currentWebView
+        targetWebView?.onResume()
+        targetWebView?.resumeTimers()
         coroutineScope.launch {
             com.omni.plugin.browser.engine.LiveAutoPilotEngine.executeLivePython(
                 code = code,
-                webView = currentWebView,
+                webView = targetWebView,
                 bridge = bridge,
                 coroutineScope = this@BrowserStateHolder.coroutineScope,
                 onStatusChanged = { liveAutoPilotStatus = it }
@@ -1799,22 +1817,27 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     var activeAiStudioTabId by mutableStateOf<String?>(null)
 
-    override fun onFilePullRequested(xml: String) {
+    override fun onFilePullRequested(tabId: String, xml: String) {
         if (!isAutoPilotUserArmed) return
-        activeAiStudioTabId = activeTabId
+        activeAiStudioTabId = tabId
         if (isAutoPilotConfirmEnabled) {
-            bridge.log("AUTOPILOT_PULL", "🛡️ [CONFIRM GUARD] File pull requires confirmation.")
+            bridge.log("AUTOPILOT_PULL", "🛡️ [CONFIRM GUARD] File pull requires confirmation (tab=$tabId).")
             pendingAutoPilotPayload = xml
             pendingAutoPilotActionType = "PULL"
+            pendingAutoPilotSourceTabId = tabId
             showAutoPilotConfirmDialog = true
             bridge.vibrate(40L)
             return
         }
-        executeFilePullDirectly(xml)
+        executeFilePullDirectly(xml, tabId)
     }
 
-    fun executeFilePullDirectly(xml: String) {
-        bridge.log("AUTOPILOT_PULL", "🔍 [STAGE 1: REQUEST] Routing file pull request to Conduit IDE...")
+    fun executeFilePullDirectly(xml: String, sourceTabId: String? = null, trackSourceQueue: Boolean = true) {
+        val resolvedSourceTabId = sourceTabId ?: activeAiStudioTabId ?: activeTabId
+        if (trackSourceQueue) {
+            activeAiStudioTabId = resolvedSourceTabId
+        }
+        bridge.log("AUTOPILOT_PULL", "🔍 [STAGE 1: REQUEST] Routing file pull request from tab [$resolvedSourceTabId] to Conduit IDE...")
         bridge.showToast("📂 AI requesting project files from Conduit...")
 
         var ideTab = getMostRecentIdeTab()
@@ -1864,6 +1887,9 @@ poolManager.pool.remove(targetId)?.let { wv ->
         """.trimIndent()
 
         if (ideWv != null) {
+            if (trackSourceQueue) {
+                pendingPullSourceTabIds.addLast(resolvedSourceTabId)
+            }
             ideWv.onResume()
             containerLayout?.let { container ->
                 if (ideWv.parent !== container) {
@@ -1924,7 +1950,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
     override fun onPlaybookFilePullRequested(project: String, files: List<String>, onResult: (String, Int) -> Unit) {
         pendingPlaybookPullCallback = onResult
         val xml = "<pull_files project=\"${project}\" files=\"${files.joinToString(",")}\" />"
-        executeFilePullDirectly(xml)
+        executeFilePullDirectly(xml, sourceTabId = null, trackSourceQueue = false)
     }
 
     override fun onPlaybookCxpCommitRequested(xml: String, onResult: (String, String) -> Unit) {
@@ -1941,9 +1967,14 @@ poolManager.pool.remove(targetId)?.let { wv ->
             return
         }
         if (!isLiveAutoPilotEnabled) return
-        val studioTabId = activeAiStudioTabId ?: tabs.find { it.url.contains("aistudio.google.com") }?.id ?: return
+        val studioTabId = pendingPullSourceTabIds.removeFirstOrNull()
+            ?: activeAiStudioTabId
+            ?: tabs.find { it.url.contains("aistudio.google.com") }?.id
+            ?: return
         val studioWv = poolManager.pool[studioTabId] ?: return
-        bridge.log("AUTOPILOT_PULL", "📦 [STAGE 3: DELIVER] Pulled $fileCount file(s) from IDE (${dumpText.length} chars). Enforcing 30KB gate...")
+        studioWv.onResume()
+        studioWv.resumeTimers()
+        bridge.log("AUTOPILOT_PULL", "📦 [STAGE 3: DELIVER] Pulled $fileCount file(s) from IDE (${dumpText.length} chars) -> delivering to originating tab [$studioTabId].")
 
         val bytes = dumpText.toByteArray(Charsets.UTF_8)
         val threshold = 30 * 1024 // 30KB
