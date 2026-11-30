@@ -437,6 +437,7 @@ fun NavSlotGlyph(
         slotId == "boost" && memoryLoadPercent >= 75 -> Color(0xFFF85149)
         slotId == "boost" && memoryLoadPercent >= 55 -> Color(0xFFD29922)
         slotId == "boost" -> Color(0xFF3FB950)
+        slotId == "vocab" -> Color(0xFFBC8CFF)
         slotId == "immersive_mode" && isBrowserImmersiveActive -> Color(0xFF00E5FF)
         slotId == "favorite_tab" && isCurrentTabFavorite -> Color(0xFFFFD600)
         slotId == "focus_lock" && isFocusLockActive -> Color(0xFFF85149)
@@ -976,6 +977,8 @@ fun BrowserMenuOverlay(
     memoryLoadPercent: Int = 25,
     isBoostFlashActive: Boolean = false,
     onBoostApp: () -> Unit = {},
+    isAiReadyNotice: Boolean = false,
+    onOpenVocab: () -> Unit = {},
     isBrowserImmersiveActive: Boolean = false,
     onToggleImmersiveMode: () -> Unit = {},
     isFocusLockActive: Boolean = false,
@@ -1048,6 +1051,7 @@ fun BrowserMenuOverlay(
             memoryLoadPercent >= 55 -> Color(0xFFD29922)
             else -> Color(0xFF3FB950)
         }
+        "vocab" -> if (isAiReadyNotice) Color(0xFF3FB950) else Color(0xFFBC8CFF)
         "immersive_mode" -> if (isBrowserImmersiveActive) Color(0xFF00E5FF) else null
         "data_saver" -> when (dataSaverMode) {
             "EXTREME" -> Color(0xFF3FB950)
@@ -1078,6 +1082,7 @@ fun BrowserMenuOverlay(
         "force_dark" -> if (forceDarkWebPages) "Light Mode" else "Night Mode"
         "desktop_mode" -> if (isDesktopMode) "Desktop ON" else "Desktop"
         "boost" -> if (isBoostFlashActive) "Boosted!" else "Boost ${memoryLoadPercent}%"
+        "vocab" -> if (isAiReadyNotice) "AI Ready!" else "Vocab"
         "immersive_mode" -> if (isBrowserImmersiveActive) "Exit Full" else "Immersive"
         "data_saver" -> when (dataSaverMode) {
             "EXTREME" -> "Data: Ext"
@@ -1117,6 +1122,7 @@ fun BrowserMenuOverlay(
             "force_dark" -> onToggleForceDark()
             "desktop_mode" -> onToggleDesktopMode()
             "boost" -> onBoostApp()
+            "vocab" -> onOpenVocab()
             "immersive_mode" -> onToggleImmersiveMode()
             "data_saver" -> onToggleDataSaver()
             "site_cache" -> onToggleSiteCache()
