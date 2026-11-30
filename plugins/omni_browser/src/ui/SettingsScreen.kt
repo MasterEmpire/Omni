@@ -35,7 +35,6 @@ fun SettingsScreen(
     forceDark: Boolean,
     localPort: Int,
     isErudaEnabled: Boolean,
-    isDesktopMode: Boolean,
     isBackgroundAudioEnabled: Boolean,
     dataSaverMode: String,
     filePickerProvider: String,
@@ -56,7 +55,6 @@ fun SettingsScreen(
         forceDark: Boolean,
         localPort: Int,
         eruda: Boolean,
-        desktop: Boolean,
         backgroundAudio: Boolean,
         dataSaverMode: String,
         filePickerProvider: String,
@@ -78,7 +76,6 @@ fun SettingsScreen(
     var tempForceDark by remember { mutableStateOf(forceDark) }
     var tempPortText by remember { mutableStateOf(localPort.toString()) }
     var tempEruda by remember { mutableStateOf(isErudaEnabled) }
-    var tempDesktop by remember { mutableStateOf(isDesktopMode) }
     var tempAudio by remember { mutableStateOf(isBackgroundAudioEnabled) }
     var tempDataSaverMode by remember { mutableStateOf(dataSaverMode) }
     var tempPickerProvider by remember { mutableStateOf(filePickerProvider) }
@@ -101,7 +98,6 @@ fun SettingsScreen(
             tempForceDark,
             portNum,
             tempEruda,
-            tempDesktop,
             tempAudio,
             tempDataSaverMode,
             tempPickerProvider,
@@ -127,7 +123,7 @@ fun SettingsScreen(
         return keywords.any { it.lowercase().contains(q) }
     }
 
-    val showAppearance = matches("appearance", "layout", "menu", "bottom", "top", "bar", "grid", "dark", "theme", "desktop", "viewport")
+    val showAppearance = matches("appearance", "layout", "menu", "bottom", "top", "bar", "grid", "dark", "theme")
     val showAiVoice = matches("ai studio", "read aloud", "voice", "gemini", "live", "pill", "auto-read", "persona", "aoede", "puck", "kore", "fenrir", "back guard", "api key")
     val showNetwork = matches("data", "saver", "extreme", "medium", "audio", "background", "media", "upload", "file", "picker", "nexus", "system")
     val showDev = matches("developer", "eruda", "devtools", "console", "port", "localhost", "captcha", "nocaptcha", "solver", "api key")
@@ -291,20 +287,6 @@ fun SettingsScreen(
                                     accent = Color(0xFF8AB4F8),
                                     onCheckedChange = {
                                         tempForceDark = it
-                                        commitNow()
-                                    }
-                                )
-                            }
-
-                            if (matches("desktop", "viewport", "appearance")) {
-                                if (matches("dark", "theme", "appearance")) HorizontalDivider(color = Color(0xFF2B303A))
-                                SettingsSwitchRow(
-                                    title = "Desktop Site (1280px Viewport)",
-                                    subtitle = "Spoofs desktop user agent and wide layout width",
-                                    checked = tempDesktop,
-                                    accent = Color(0xFF8AB4F8),
-                                    onCheckedChange = {
-                                        tempDesktop = it
                                         commitNow()
                                     }
                                 )
