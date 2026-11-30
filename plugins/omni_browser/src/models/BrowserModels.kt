@@ -362,6 +362,19 @@ data class StudioPlaybook(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
+data class VocabCard(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val phrase: String,
+    val meaning: String,
+    val tone: String = "Conversational",
+    val example1: String = "",
+    val example2: String = "",
+    val topic: String = "Everyday Idioms",
+    val distractors: List<String> = emptyList(),
+    val status: String = "NEW", // "NEW", "LEARNING", "MASTERED"
+    val isFavorite: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
 class OmniOrientationBridge(
     private val onLockOrientation: (orientation: String) -> Unit,
     private val onUnlockOrientation: () -> Unit,
