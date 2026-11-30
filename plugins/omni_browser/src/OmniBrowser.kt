@@ -911,6 +911,7 @@ class OmniBrowser : PluginEntry() {
                     state.showDownloadsDialog = true
                 }
                 "force_dark" -> state.toggleForceDark()
+                "desktop_mode" -> state.toggleDesktopMode()
                 "immersive_mode" -> state.toggleBrowserImmersiveMode()
                 "data_saver" -> state.toggleDataSaver()
                 "site_cache" -> state.toggleCurrentSiteCache()
@@ -1031,6 +1032,7 @@ class OmniBrowser : PluginEntry() {
                         isAutoPilotActive = state.isLiveAutoPilotEnabled,
                         isDataSaverActive = state.isEffectiveDataSaver(),
                         forceDarkWebPages = state.forceDarkWebPages,
+                        isDesktopMode = state.isDesktopMode,
                         isBrowserImmersiveActive = state.isBrowserImmersiveMode,
                         dataSaverMode = state.dataSaverMode,
                         isCurrentTabFavorite = activeTab?.isFavorite == true,
@@ -1221,6 +1223,7 @@ class OmniBrowser : PluginEntry() {
                         isHomeOverlayOpen = state.isHomeOverlayOpen,
                         isAutoPilotActive = state.isLiveAutoPilotEnabled,
                         forceDarkWebPages = state.forceDarkWebPages,
+                        isDesktopMode = state.isDesktopMode,
                         isBrowserImmersiveActive = state.isBrowserImmersiveMode,
                         dataSaverMode = state.dataSaverMode,
                         isCurrentTabFavorite = activeTab?.isFavorite == true,
@@ -1252,6 +1255,8 @@ class OmniBrowser : PluginEntry() {
                     onToggleFavoriteTab = { state.toggleTabFavorite(state.activeTabId) },
                     forceDarkWebPages = state.forceDarkWebPages,
                     onToggleForceDark = { state.toggleForceDark() },
+                    isDesktopMode = state.isDesktopMode,
+                    onToggleDesktopMode = { state.toggleDesktopMode() },
                     isBrowserImmersiveActive = state.isBrowserImmersiveMode,
                     onToggleImmersiveMode = { state.toggleBrowserImmersiveMode() },
                     isFocusLockActive = isFocusLockActive(context),
@@ -1397,7 +1402,6 @@ class OmniBrowser : PluginEntry() {
                     forceDark = state.forceDarkWebPages,
                     localPort = state.localServerPort,
                     isErudaEnabled = state.isErudaEnabled,
-                    isDesktopMode = state.isDesktopMode,
                     isBackgroundAudioEnabled = state.isBackgroundAudioEnabled,
                     dataSaverMode = state.dataSaverMode,
                     filePickerProvider = state.filePickerProvider,
@@ -1422,7 +1426,7 @@ class OmniBrowser : PluginEntry() {
                         state.showSettingsDialog = false
                         state.showMenuCustomizerDialog = true
                     },
-                    onApplyAll = { key, auto, dark, port, eruda, desktop, audio, mode, picker, blockBack, gemKey, autoRead, gemVoice, readEnabled, showPill ->
+                    onApplyAll = { key, auto, dark, port, eruda, audio, mode, picker, blockBack, gemKey, autoRead, gemVoice, readEnabled, showPill ->
                         val darkChanged = dark != state.forceDarkWebPages
                         val erudaTurnedOn = eruda && !state.isErudaEnabled
                         val audioTurnedOff = !audio && state.isBackgroundAudioEnabled
@@ -1432,7 +1436,6 @@ class OmniBrowser : PluginEntry() {
                         state.forceDarkWebPages = dark
                         state.localServerPort = port
                         state.isErudaEnabled = eruda
-                        state.isDesktopMode = desktop
                         state.isBackgroundAudioEnabled = audio
                         state.dataSaverMode = mode
                         state.filePickerProvider = picker
@@ -1456,14 +1459,11 @@ class OmniBrowser : PluginEntry() {
                         }
                         state.syncDataSaver()
                         state.syncVoiceStateToActiveWebView()
-                        if (desktop != state.tabs.find { it.id == state.activeTabId }?.isDesktop) {
-                            state.toggleDesktopMode()
-                        }
                         if (erudaTurnedOn) {
                             state.injectEruda()
                         }
                         state.vaultManager.saveSolverConfig(
-                            key, auto, dark, port, eruda, desktop, audio, mode, picker, blockBack,
+                            key, auto, dark, port, eruda, state.isDesktopMode, audio, mode, picker, blockBack,
                             state.activeMenuItems, state.hiddenMenuItems, gemKey, autoRead, gemVoice,
                             readEnabled, showPill
                         )
