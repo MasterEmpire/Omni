@@ -1055,6 +1055,10 @@ class FocusShieldPlugin : PluginEntry() {
 
                         val isEnforcing = isPanicActive || isNightSchedule
 
+                        if (isOverlayMounted && (!isEnforcing || !AccessibilityDispatcher.isServiceActive(context))) {
+                            dismissPopupOverlay(bridge)
+                        }
+
                         if (isEnforcing) {
                             checkAndDeflectForeground(context, bridge, isPanicActive, isNightSchedule)
                         }
