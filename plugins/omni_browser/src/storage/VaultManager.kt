@@ -38,6 +38,7 @@ data class BrowserConfig(
     val geminiVoiceName: String = "Default",
     val readAloudEnabled: Boolean = true,
     val showReadAloudPill: Boolean = true,
+    val groqApiKey: String = "",
     val activeMenuItems: List<String> = emptyList(),
     val hiddenMenuItems: List<String> = emptyList()
 )
@@ -492,6 +493,7 @@ class VaultManager(
                 mirrorFile("config/menu_layout.json", "menu_layout.json")
                 mirrorFile("config/system_presets.json", "system_presets.json")
                 mirrorFile("config/smart_notes.json", "smart_notes.json")
+                mirrorFile("config/vocab_deck.json", "vocab_deck.json")
                 mirrorFile("config/tab_groups.json", "tab_groups.json")
                 mirrorFile("config/history.json", "history.json")
                 mirrorFile("config/ai_studio_analytics.json", "ai_studio_analytics.json")
@@ -527,6 +529,7 @@ class VaultManager(
                 restoreIfMissing("config/menu_layout.json", "menu_layout.json")
                 restoreIfMissing("config/system_presets.json", "system_presets.json")
                 restoreIfMissing("config/smart_notes.json", "smart_notes.json")
+                restoreIfMissing("config/vocab_deck.json", "vocab_deck.json")
                 restoreIfMissing("config/tab_groups.json", "tab_groups.json")
                 restoreIfMissing("config/history.json", "history.json")
                 restoreIfMissing("config/ai_studio_analytics.json", "ai_studio_analytics.json")
@@ -705,7 +708,8 @@ class VaultManager(
         autoReadAloud: Boolean = false,
         geminiVoiceName: String = "Default",
         readAloudEnabled: Boolean = true,
-        showReadAloudPill: Boolean = true
+        showReadAloudPill: Boolean = true,
+        groqApiKey: String = ""
     ) {
         try {
             val cfg = JSONObject().apply {
@@ -725,6 +729,7 @@ class VaultManager(
                 put("geminiVoiceName", geminiVoiceName)
                 put("readAloudEnabled", readAloudEnabled)
                 put("showReadAloudPill", showReadAloudPill)
+                put("groqApiKey", groqApiKey)
                 put("activeMenuItems", JSONArray(activeMenuItems))
                 put("hiddenMenuItems", JSONArray(hiddenMenuItems))
             }
@@ -766,6 +771,7 @@ class VaultManager(
                 geminiVoiceName = json.optString("geminiVoiceName", "Default"),
                 readAloudEnabled = json.optBoolean("readAloudEnabled", true),
                 showReadAloudPill = json.optBoolean("showReadAloudPill", true),
+                groqApiKey = json.optString("groqApiKey", ""),
                 activeMenuItems = aMenu,
                 hiddenMenuItems = hMenu
             )
@@ -1160,6 +1166,89 @@ class VaultManager(
         }
     }
 
+    fun saveVocabDeck(
+        cards: List<com.omni.plugin.browser.models.VocabCard>,
+        seenPhrases: Set<String>,
+        selectedTopic: String
+    ) {
+        try {
+            val keptCards = (
+                cards.filter { it.isFavorite } +
+                cards.filter { !it.isFavorite && it.status != "MASTERED" } +
+                cards.filter { !it.isFavorite && it.status == "MASTERED" }.take(60)
+            ).distinctBy { it.id }.take(240)
+
+            val cardsArr = JSONArray()
+            keptCards.forEach { c ->
+                cardsArr.put(JSONObject().apply {
+                    put("id", c.id)
+                    put("phrase", c.phrase)
+                    put("meaning", c.meaning)
+                    put("tone", c.tone)
+                    put("example1", c.example1)
+                    put("example2", c.example2)
+                    put("topic", c.topic)
+                    put("distractors", JSONArray(c.distractors))
+                    put("status", c.status)
+                    put("isFavorite", c.isFavorite)
+                    put("createdAt", c.createdAt)
+                })
+            }
+
+            val root = JSONObject().apply {
+                put("selectedTopic", selectedTopic)
+                put("seenPhrases", JSONArray(seenPhrases.toList().takeLast(400)))
+                put("cards", cardsArr)
+            }
+            bridge.saveFile("config/vocab_deck.json", root.toString().toByteArray(Charsets.UTF_8))
+            autoMirrorVaultToDocuments()
+        } catch (_: Exception) {}
+    }
+
+    fun loadVocabDeck(): Triple<List<com.omni.plugin.browser.models.VocabCard>, Set<String>, String>? {
+        return try {
+            val bytes = bridge.readFile("config/vocab_deck.json") ?: return null
+            val root = JSONObject(String(bytes, Charsets.UTF_8))
+            val topic = root.optString("selectedTopic", "Everyday Idioms").ifBlank { "Everyday Idioms" }
+            val seenSet = mutableSetOf<String>()
+            root.optJSONArray("seenPhrases")?.let { sArr ->
+                for (i in 0 until sArr.length()) {
+                    val s = sArr.optString(i, "").trim()
+                    if (s.isNotEmpty()) seenSet.add(s)
+                }
+            }
+            val cards = mutableListOf<com.omni.plugin.browser.models.VocabCard>()
+            root.optJSONArray("cards")?.let { cArr ->
+                for (i in 0 until cArr.length()) {
+                    val obj = cArr.optJSONObject(i) ?: continue
+                    val dist = mutableListOf<String>()
+                    obj.optJSONArray("distractors")?.let { dArr ->
+                        for (j in 0 until dArr.length()) {
+                            dArr.optString(j, "").trim().takeIf { it.isNotEmpty() }?.let { dist.add(it) }
+                        }
+                    }
+                    cards.add(
+                        com.omni.plugin.browser.models.VocabCard(
+                            id = obj.optString("id", UUID.randomUUID().toString()),
+                            phrase = obj.optString("phrase", ""),
+                            meaning = obj.optString("meaning", ""),
+                            tone = obj.optString("tone", "Conversational"),
+                            example1 = obj.optString("example1", ""),
+                            example2 = obj.optString("example2", ""),
+                            topic = obj.optString("topic", topic),
+                            distractors = dist,
+                            status = obj.optString("status", "NEW"),
+                            isFavorite = obj.optBoolean("isFavorite", false),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+            Triple(cards.filter { it.phrase.isNotEmpty() && it.meaning.isNotEmpty() }, seenSet, topic)
+        } catch (_: Exception) {
+            null
+        }
+    }
     fun savePlaybooks(list: List<com.omni.plugin.browser.models.StudioPlaybook>) {
         try {
             val arr = JSONArray()
@@ -1265,6 +1354,7 @@ class VaultManager(
             addFileToZip("config/menu_layout.json", "menu_layout.json")
             addFileToZip("config/system_presets.json", "system_presets.json")
             addFileToZip("config/smart_notes.json", "smart_notes.json")
+            addFileToZip("config/vocab_deck.json", "vocab_deck.json")
             addFileToZip("config/tab_groups.json", "tab_groups.json")
             addFileToZip("config/history.json", "history.json")
             addFileToZip("config/domain_upload_paths.json", "domain_upload_paths.json")
@@ -1446,6 +1536,9 @@ class VaultManager(
                         }
                                                 "ai_studio_analytics.json" -> {
                             bridge.saveFile("config/ai_studio_analytics.json", bytes)
+                        }
+                        "vocab_deck.json" -> {
+                            bridge.saveFile("config/vocab_deck.json", bytes)
                         }
 "ide_index.html" -> {
                             bridge.saveFile("ide/index.html", bytes)
