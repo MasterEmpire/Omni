@@ -67,6 +67,7 @@ fun OmniBrowserTopBar(
     isAutoPilotActive: Boolean = false,
     isDataSaverActive: Boolean = false,
     forceDarkWebPages: Boolean = false,
+    isDesktopMode: Boolean = false,
     isBrowserImmersiveActive: Boolean = false,
     dataSaverMode: String = "MEDIUM",
     isCurrentTabFavorite: Boolean = false,
@@ -179,6 +180,7 @@ fun OmniBrowserTopBar(
                             isHomeOverlayOpen = isHomeOverlayOpen,
                             isAutoPilotActive = isAutoPilotActive,
                             forceDarkWebPages = forceDarkWebPages,
+                            isDesktopMode = isDesktopMode,
                             isBrowserImmersiveActive = isBrowserImmersiveActive,
                             dataSaverMode = dataSaverMode,
                             isCurrentTabFavorite = isCurrentTabFavorite,
@@ -368,8 +370,9 @@ fun OmniBrowserTopBar(
                             isHomeOverlayOpen = isHomeOverlayOpen,
                             isAutoPilotActive = isAutoPilotActive,
                             forceDarkWebPages = forceDarkWebPages,
+                            isDesktopMode = isDesktopMode,
                             dataSaverMode = dataSaverMode,
-                        isBrowserImmersiveActive = isBrowserImmersiveActive,
+                            isBrowserImmersiveActive = isBrowserImmersiveActive,
                             isCurrentTabFavorite = isCurrentTabFavorite,
                             isFocusLockActive = isFocusLockActive,
                             activeDownloadsCount = activeDownloadsCount,
@@ -396,6 +399,7 @@ fun NavSlotGlyph(
     isHomeOverlayOpen: Boolean,
     isAutoPilotActive: Boolean,
     forceDarkWebPages: Boolean,
+    isDesktopMode: Boolean = false,
     isBrowserImmersiveActive: Boolean = false,
     dataSaverMode: String = "MEDIUM",
     isCurrentTabFavorite: Boolean = false,
@@ -420,6 +424,7 @@ fun NavSlotGlyph(
         slotId == "menu" && showMenuActiveTint -> profColor
         slotId == "autopilot" && isAutoPilotActive -> Color(0xFF00E5FF)
         slotId == "force_dark" && forceDarkWebPages -> Color(0xFFFDD663)
+        slotId == "desktop_mode" && isDesktopMode -> Color(0xFF8AB4F8)
         slotId == "immersive_mode" && isBrowserImmersiveActive -> Color(0xFF00E5FF)
         slotId == "favorite_tab" && isCurrentTabFavorite -> Color(0xFFFFD600)
         slotId == "focus_lock" && isFocusLockActive -> Color(0xFFF85149)
@@ -530,6 +535,7 @@ fun OmniBottomBar(
     isHomeOverlayOpen: Boolean,
     isAutoPilotActive: Boolean,
     forceDarkWebPages: Boolean,
+    isDesktopMode: Boolean = false,
     dataSaverMode: String = "MEDIUM",
     isBrowserImmersiveActive: Boolean = false,
     isCurrentTabFavorite: Boolean = false,
@@ -567,6 +573,7 @@ fun OmniBottomBar(
                         isHomeOverlayOpen = isHomeOverlayOpen,
                         isAutoPilotActive = isAutoPilotActive,
                         forceDarkWebPages = forceDarkWebPages,
+                        isDesktopMode = isDesktopMode,
                         dataSaverMode = dataSaverMode,
                         isCurrentTabFavorite = isCurrentTabFavorite,
                         isFocusLockActive = isFocusLockActive,
@@ -923,6 +930,8 @@ fun BrowserMenuOverlay(
     onToggleFavoriteTab: () -> Unit = {},
     forceDarkWebPages: Boolean = false,
     onToggleForceDark: () -> Unit = {},
+    isDesktopMode: Boolean = false,
+    onToggleDesktopMode: () -> Unit = {},
     isBrowserImmersiveActive: Boolean = false,
     onToggleImmersiveMode: () -> Unit = {},
     isFocusLockActive: Boolean = false,
@@ -988,6 +997,7 @@ fun BrowserMenuOverlay(
 
     fun getGridTileColor(id: String): Color? = when (id) {
         "force_dark" -> if (forceDarkWebPages) Color(0xFFFDD663) else null
+        "desktop_mode" -> if (isDesktopMode) Color(0xFF8AB4F8) else null
         "immersive_mode" -> if (isBrowserImmersiveActive) Color(0xFF00E5FF) else null
         "data_saver" -> when (dataSaverMode) {
             "EXTREME" -> Color(0xFF3FB950)
@@ -1016,6 +1026,7 @@ fun BrowserMenuOverlay(
 
     fun getGridTileLabel(id: String): String = when (id) {
         "force_dark" -> if (forceDarkWebPages) "Light Mode" else "Night Mode"
+        "desktop_mode" -> if (isDesktopMode) "Desktop ON" else "Desktop"
         "immersive_mode" -> if (isBrowserImmersiveActive) "Exit Full" else "Immersive"
         "data_saver" -> when (dataSaverMode) {
             "EXTREME" -> "Data: Ext"
@@ -1053,6 +1064,7 @@ fun BrowserMenuOverlay(
         onDismiss()
         when (id) {
             "force_dark" -> onToggleForceDark()
+            "desktop_mode" -> onToggleDesktopMode()
             "immersive_mode" -> onToggleImmersiveMode()
             "data_saver" -> onToggleDataSaver()
             "site_cache" -> onToggleSiteCache()
