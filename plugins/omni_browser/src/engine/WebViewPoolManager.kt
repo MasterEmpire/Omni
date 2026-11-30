@@ -36,10 +36,10 @@ interface WebViewEventListener {
     fun onOpenFileChooser(filePathCallback: ValueCallback<Array<Uri>>?, fileChooserParams: WebChromeClient.FileChooserParams?)
     fun onRenderProcessKilled(tabId: String)
     fun onMediaStateChanged(tabId: String, title: String, artist: String, isPlaying: Boolean)
-    fun onLivePythonRequested(code: String)
+    fun onLivePythonRequested(tabId: String, code: String)
     fun onCxpDispatched(xml: String)
     fun onPatchReported(status: String, details: String)
-    fun onFilePullRequested(xml: String)
+    fun onFilePullRequested(tabId: String, xml: String)
     fun onFilesPulled(dumpText: String, fileCount: Int)
     fun onSyncFavoriteIde(content: String): Boolean
     fun onAiPromptSent(profileId: String)
@@ -393,7 +393,7 @@ class WebViewPoolManager(
             addJavascriptInterface(clipboardBridge, "OmniClipboardBridge")
 
             val pythonBridge = com.omni.plugin.browser.models.OmniPythonBridge(bridge) { code ->
-                listener.onLivePythonRequested(code)
+                listener.onLivePythonRequested(tabId, code)
             }
             addJavascriptInterface(pythonBridge, "OmniPythonBridge")
 
@@ -466,7 +466,7 @@ class WebViewPoolManager(
                 },
                 onFilePullRequested = { xml ->
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        listener.onFilePullRequested(xml)
+                        listener.onFilePullRequested(tabId, xml)
                     }
                 },
                 onFilesPulled = { dumpText, fileCount ->
