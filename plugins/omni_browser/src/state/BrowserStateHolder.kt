@@ -167,7 +167,7 @@ class BrowserStateHolder(
     var activeMediaTabId by mutableStateOf<String?>(null)
 
     // Menu Layout State
-    val defaultActiveMenu = listOf("force_dark", "desktop_mode", "boost", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
+    val defaultActiveMenu = listOf("force_dark", "desktop_mode", "boost", "vocab", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
     var activeMenuItems by mutableStateOf(defaultActiveMenu)
     var isDumpingSource by mutableStateOf(false)
     var sourceDumpStatus by mutableStateOf("")
@@ -243,6 +243,18 @@ class BrowserStateHolder(
     var memoryLoadPercent by mutableIntStateOf(25)
     var isBoostFlashActive by mutableStateOf(false)
     private var boostFlashJob: Job? = null
+    // Groq Vocab Spark & Live AI Ready Watcher
+    val groqVocabService = com.omni.plugin.browser.services.GroqVocabService(bridge)
+    var groqApiKey by mutableStateOf("")
+    var showVocabDialog by mutableStateOf(false)
+    var vocabCards by mutableStateOf<List<VocabCard>>(emptyList())
+    var vocabSeenPhrases by mutableStateOf<Set<String>>(emptySet())
+    var vocabTopic by mutableStateOf("Everyday Idioms")
+    var isVocabFetching by mutableStateOf(false)
+    var vocabError by mutableStateOf<String?>(null)
+    var isAnyAiTabGenerating by mutableStateOf(false)
+    var isAiReadyNoticeVisible by mutableStateOf(false)
+    var lastGeneratingAiTabId by mutableStateOf<String?>(null)
 
     // Live On-Screen Auto-Pilot State (In-Memory Only, Defaults to Off)
     var isAutoPilotUserArmed by mutableStateOf(false)
@@ -444,6 +456,7 @@ class BrowserStateHolder(
             geminiVoiceName = config.geminiVoiceName
             readAloudEnabled = config.readAloudEnabled
             showReadAloudPill = config.showReadAloudPill
+            groqApiKey = config.groqApiKey
             poolManager.updateForceDark(config.forceDark)
             syncDataSaver()
             
@@ -508,6 +521,11 @@ if ("studio_lab" in remaining) {
                     else -> updatedList.add(0, "boost")
                 }
                 remaining.remove("boost")
+            }
+            if ("vocab" in remaining) {
+                val boostIdx = updatedList.indexOf("boost")
+                if (boostIdx >= 0) updatedList.add(boostIdx + 1, "vocab") else updatedList.add(0, "vocab")
+                remaining.remove("vocab")
             }
 if ("full_source" in remaining) {
                 val snapIdx = updatedList.indexOf("dom_snapshot")
@@ -1470,7 +1488,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
             autoReadAloud = autoReadAloud,
             geminiVoiceName = geminiVoiceName,
             readAloudEnabled = readAloudEnabled,
-            showReadAloudPill = showReadAloudPill
+            showReadAloudPill = showReadAloudPill,
+            groqApiKey = groqApiKey
         )
         val statusMsg = if (forceDarkWebPages) "🌙 Dark Mode Enabled" else "☀️ Light Mode Enabled"
         bridge.showToast(statusMsg)
@@ -1593,7 +1612,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
             autoReadAloud = autoReadAloud,
             geminiVoiceName = geminiVoiceName,
             readAloudEnabled = readAloudEnabled,
-            showReadAloudPill = showReadAloudPill
+            showReadAloudPill = showReadAloudPill,
+            groqApiKey = groqApiKey
         )
         syncDataSaver()
         val effective = getEffectiveDataSaverMode()
@@ -2803,6 +2823,130 @@ poolManager.pool.remove(targetId)?.let { wv ->
             refreshSmartNotes(force = false)
         }
     }
+    fun openVocabDeck() {
+        if (vocabCards.isEmpty()) {
+            val loaded = vaultManager.loadVocabDeck()
+            if (loaded != null) {
+                vocabCards = loaded.first
+                vocabSeenPhrases = loaded.second
+                vocabTopic = loaded.third
+            } else {
+                vocabCards = groqVocabService.starterCards(vocabTopic)
+                vocabSeenPhrases = vocabCards.map { it.phrase }.toSet()
+            }
+        }
+        isAiReadyNoticeVisible = false
+        vocabError = null
+        showVocabDialog = true
+
+        val pendingCount = vocabCards.count { it.status != "MASTERED" }
+        val hasOnlyStarters = vocabCards.all { it.id.startsWith("starter_") }
+        if ((pendingCount < 5 || hasOnlyStarters) && (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank())) {
+            fetchVocabBatch(vocabTopic, force = false)
+        }
+    }
+
+    fun selectVocabTopic(topic: String) {
+        vocabTopic = topic
+        vaultManager.saveVocabDeck(vocabCards, vocabSeenPhrases, topic)
+        if (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank()) {
+            fetchVocabBatch(topic, force = true)
+        }
+    }
+
+    fun fetchVocabBatch(topic: String = vocabTopic, force: Boolean = true) {
+        if (isVocabFetching) return
+        if (!force && vocabCards.count { it.status != "MASTERED" && !it.id.startsWith("starter_") } >= 5) return
+        isVocabFetching = true
+        vocabError = null
+
+        val exclude = vocabSeenPhrases + vocabCards.map { it.phrase }
+        coroutineScope.launch {
+            val result = groqVocabService.generateBatch(
+                topic = topic,
+                excludePhrases = exclude,
+                groqApiKey = groqApiKey,
+                geminiApiKey = geminiApiKey
+            )
+            isVocabFetching = false
+            result.onSuccess { newCards ->
+                val withoutStarters = vocabCards.filter { !it.id.startsWith("starter_") }
+                val existingLower = withoutStarters.map { it.phrase.lowercase(Locale.US) }.toSet()
+                val uniqueNew = newCards.filter { it.phrase.lowercase(Locale.US) !in existingLower }
+                val merged = if (force) uniqueNew + withoutStarters else withoutStarters + uniqueNew
+                vocabCards = merged
+                vocabSeenPhrases = vocabSeenPhrases + uniqueNew.map { it.phrase }
+                vaultManager.saveVocabDeck(merged, vocabSeenPhrases, topic)
+                if (force) {
+                    bridge.showToast("✨ Loaded ${uniqueNew.size} fresh cards ($topic)")
+                }
+            }.onFailure { err ->
+                vocabError = err.message ?: "Failed generating cards"
+            }
+        }
+    }
+
+    fun markVocabCard(cardId: String, nextStatus: String) {
+        val target = vocabCards.find { it.id == cardId } ?: return
+        val updatedCard = target.copy(status = nextStatus)
+        val remaining = vocabCards.filter { it.id != cardId }
+        val updatedList = if (nextStatus == "MASTERED") {
+            remaining + updatedCard
+        } else {
+            val pending = remaining.filter { it.status != "MASTERED" }
+            val mastered = remaining.filter { it.status == "MASTERED" }
+            pending + updatedCard + mastered
+        }
+        vocabCards = updatedList
+        vocabSeenPhrases = vocabSeenPhrases + target.phrase
+        vaultManager.saveVocabDeck(updatedList, vocabSeenPhrases, vocabTopic)
+
+        val pendingCount = updatedList.count { it.status != "MASTERED" && !it.id.startsWith("starter_") }
+        if (pendingCount < 5 && (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank())) {
+            fetchVocabBatch(vocabTopic, force = false)
+        }
+    }
+
+    fun toggleVocabFavorite(cardId: String) {
+        val updated = vocabCards.map { if (it.id == cardId) it.copy(isFavorite = !it.isFavorite) else it }
+        vocabCards = updated
+        vaultManager.saveVocabDeck(updated, vocabSeenPhrases, vocabTopic)
+    }
+
+    fun saveVocabCardToNotes(card: VocabCard) {
+        val body = buildString {
+            appendLine(card.meaning)
+            if (card.example1.isNotEmpty()) appendLine("\n• \"${card.example1}\"")
+            if (card.example2.isNotEmpty()) appendLine("• \"${card.example2}\"")
+            appendLine("\n[Tone: ${card.tone} • Topic: ${card.topic}]")
+        }.trim()
+
+        coroutineScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                unifiedNotesStore.upsertNote(
+                    title = card.phrase,
+                    content = body,
+                    existingId = null,
+                    colorId = "purple",
+                    folderId = null,
+                    isPinned = false
+                )
+            }
+            smartNotes = updated
+            bridge.showToast("📝 Saved '${card.phrase}' to Omni Notes!")
+        }
+    }
+
+    fun returnFromVocabToAi() {
+        showVocabDialog = false
+        isAiReadyNoticeVisible = false
+        val targetTab = lastGeneratingAiTabId
+            ?: tabs.find { it.id == activeTabId && it.url.contains("aistudio.google.com") }?.id
+            ?: tabs.find { it.url.contains("aistudio.google.com") }?.id
+        if (targetTab != null && targetTab != activeTabId) {
+            switchToTab(targetTab)
+        }
+    }
     fun verifySmartNotePin(note: SmartNote, pin: String): Boolean {
         val ok = unifiedNotesStore.verifyPin(pin, note)
         if (ok && !unlockedSmartNoteIds.contains(note.id)) {
@@ -3418,6 +3562,15 @@ poolManager.pool.remove(targetId)?.let { wv ->
     private var isBackgroundGeneratingActive by mutableStateOf(false)
 
     override fun onAiGenerationStateChanged(tabId: String, isGenerating: Boolean) {
+        val wasGenerating = isAnyAiTabGenerating
+        isAnyAiTabGenerating = isGenerating
+        if (isGenerating) {
+            lastGeneratingAiTabId = tabId
+            isAiReadyNoticeVisible = false
+        } else if (wasGenerating && showVocabDialog) {
+            isAiReadyNoticeVisible = true
+            bridge.vibrate(45L)
+        }
         if (isBackgroundGeneratingActive != isGenerating) {
             isBackgroundGeneratingActive = isGenerating
             if (isGenerating) {
