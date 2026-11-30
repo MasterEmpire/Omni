@@ -279,6 +279,12 @@ object BrowserIcons {
             "M18 7H22V9H16V3H18V7ZM8 9H2V7H6V3H8V9ZM18 17V21H16V15H22V17H18ZM8 15V21H6V17H2V15H8Z"
         )
     }
+    val Desktop: ImageVector by lazy {
+        vectorIcon(
+            "Desktop",
+            "M4 16H20V5H4V16ZM13 18V20H17V22H7V20H11V18H2.9918C2.44405 18 2 17.5511 2 16.9925V4.00748C2 3.45107 2.45531 3 2.9918 3H21.0082C21.556 3 22 3.44892 22 4.00748V16.9925C22 17.5489 21.5447 18 21.0082 18H13Z"
+        )
+    }
     private fun vectorIcon(name: String, pathData: String): ImageVector {
         return ImageVector.Builder(
             name = name,
@@ -310,6 +316,7 @@ fun getBrowserIconForSlot(
     "smart_notes" -> BrowserIcons.Notes
     "downloads" -> BrowserIcons.Download
     "force_dark" -> if (forceDark) BrowserIcons.Sun else BrowserIcons.Moon
+    "desktop_mode" -> BrowserIcons.Desktop
     "immersive_mode" -> BrowserIcons.Fullscreen
     "data_saver" -> if (dataSaverMode == "EXTREME") BrowserIcons.Flame else BrowserIcons.Shield
     "site_cache" -> BrowserIcons.ArchiveBox
@@ -342,6 +349,7 @@ val ALL_BROWSER_SLOT_LABELS: List<Pair<String, String>> = listOf(
     "reload" to "Reload",
     "new_tab" to "New Tab",
     "force_dark" to "Night / Light Mode",
+    "desktop_mode" to "Desktop Site",
     "immersive_mode" to "Immersive Mode",
     "data_saver" to "Data-saver Mode",
     "site_cache" to "Cache This Site",
