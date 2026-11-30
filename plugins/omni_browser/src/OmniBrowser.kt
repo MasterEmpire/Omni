@@ -924,6 +924,7 @@ class OmniBrowser : PluginEntry() {
                 "force_dark" -> state.toggleForceDark()
                 "desktop_mode" -> state.toggleDesktopMode()
                 "boost" -> state.boostApp()
+                "vocab" -> state.openVocabDeck()
                 "immersive_mode" -> state.toggleBrowserImmersiveMode()
                 "data_saver" -> state.toggleDataSaver()
                 "site_cache" -> state.toggleCurrentSiteCache()
@@ -1276,6 +1277,8 @@ class OmniBrowser : PluginEntry() {
                     memoryLoadPercent = state.memoryLoadPercent,
                     isBoostFlashActive = state.isBoostFlashActive,
                     onBoostApp = { state.boostApp() },
+                    isAiReadyNotice = state.isAiReadyNoticeVisible,
+                    onOpenVocab = { state.openVocabDeck() },
                     isBrowserImmersiveActive = state.isBrowserImmersiveMode,
                     onToggleImmersiveMode = { state.toggleBrowserImmersiveMode() },
                     isFocusLockActive = isFocusLockActive(context),
@@ -1430,6 +1433,7 @@ class OmniBrowser : PluginEntry() {
                     geminiVoiceName = state.geminiVoiceName,
                     readAloudEnabled = state.readAloudEnabled,
                     showReadAloudPill = state.showReadAloudPill,
+                    groqApiKey = state.groqApiKey,
                     onExportBackup = { state.exportBackup() },
                     onRestoreBackup = {
                         restoreCallback = { uri -> state.restoreBackup(uri) }
@@ -1445,7 +1449,7 @@ class OmniBrowser : PluginEntry() {
                         state.showSettingsDialog = false
                         state.showMenuCustomizerDialog = true
                     },
-                    onApplyAll = { key, auto, dark, port, eruda, audio, mode, picker, blockBack, gemKey, autoRead, gemVoice, readEnabled, showPill ->
+                    onApplyAll = { key, auto, dark, port, eruda, audio, mode, picker, blockBack, gemKey, autoRead, gemVoice, readEnabled, showPill, groqKey ->
                         val darkChanged = dark != state.forceDarkWebPages
                         val erudaTurnedOn = eruda && !state.isErudaEnabled
                         val audioTurnedOff = !audio && state.isBackgroundAudioEnabled
@@ -1464,6 +1468,7 @@ class OmniBrowser : PluginEntry() {
                         state.geminiVoiceName = gemVoice
                         state.readAloudEnabled = readEnabled
                         state.showReadAloudPill = showPill
+                        state.groqApiKey = groqKey
 
                         if (!readEnabled) {
                             state.stopVoiceReadAloud()
@@ -1484,7 +1489,7 @@ class OmniBrowser : PluginEntry() {
                         state.vaultManager.saveSolverConfig(
                             key, auto, dark, port, eruda, state.isDesktopMode, audio, mode, picker, blockBack,
                             state.activeMenuItems, state.hiddenMenuItems, gemKey, autoRead, gemVoice,
-                            readEnabled, showPill
+                            readEnabled, showPill, groqKey
                         )
                     },
                     onClose = { state.showSettingsDialog = false },
@@ -1597,6 +1602,26 @@ class OmniBrowser : PluginEntry() {
                     onDeletePlaybook = { id -> state.deletePlaybook(id) },
                     onLaunchPlaybook = { pb -> state.launchPlaybook(pb) },
                     onDismiss = { state.showStudioLabDialog = false }
+                )
+            }
+            if (state.showVocabDialog) {
+                com.omni.plugin.browser.ui.dialogs.VocabDeckDialog(
+                    bridge = bridge,
+                    cards = state.vocabCards,
+                    selectedTopic = state.vocabTopic,
+                    isFetching = state.isVocabFetching,
+                    errorText = state.vocabError,
+                    hasApiKey = state.groqApiKey.isNotBlank() || state.geminiApiKey.isNotBlank(),
+                    isAiGenerating = state.isAnyAiTabGenerating,
+                    isAiReadyNotice = state.isAiReadyNoticeVisible,
+                    onSelectTopic = { state.selectVocabTopic(it) },
+                    onFetchFresh = { state.fetchVocabBatch(it, force = true) },
+                    onMarkCard = { id, status -> state.markVocabCard(id, status) },
+                    onToggleFavorite = { id -> state.toggleVocabFavorite(id) },
+                    onSaveToNotes = { card -> state.saveVocabCardToNotes(card) },
+                    onOpenSettings = { state.showSettingsDialog = true },
+                    onReturnToAi = { state.returnFromVocabToAi() },
+                    onDismiss = { state.showVocabDialog = false }
                 )
             }
 
