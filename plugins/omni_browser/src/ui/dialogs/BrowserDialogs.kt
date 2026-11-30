@@ -1131,8 +1131,10 @@ fun AddShortcutDialog(
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    var shortcutMode by remember { mutableStateOf("WEB") } // "WEB" or "LOCAL"
     var newName by remember { mutableStateOf("") }
     var newUrl by remember { mutableStateOf("https://") }
+    var localPath by remember { mutableStateOf("") }
     var isDefault by remember { mutableStateOf(false) }
     var isGlobalProfile by remember { mutableStateOf(true) }
     var draftEditedCode by remember { mutableStateOf<String?>(null) }
@@ -1140,12 +1142,19 @@ fun AddShortcutDialog(
     var isLoadingCode by remember { mutableStateOf(false) }
     val previewDomain = remember(newUrl) { extractDomain(newUrl) }
 
-    LaunchedEffect(previewDomain) {
-        if (previewDomain.isNotEmpty() && previewDomain != "https://") {
+    LaunchedEffect(previewDomain, shortcutMode) {
+        if (shortcutMode == "WEB" && previewDomain.isNotEmpty() && previewDomain != "https://") {
             onFetchFavicon(previewDomain)
         }
     }
-    val previewBmp = faviconCache[previewDomain]
+    val previewBmp = if (shortcutMode == "WEB") faviconCache[previewDomain] else null
+
+    val canSubmit = if (shortcutMode == "LOCAL") {
+        !draftEditedCode.isNullOrBlank() || com.omni.plugin.browser.utils.isLocalFilePath(localPath)
+    } else {
+        val clean = newUrl.trim()
+        clean.length >= 3 && clean != "https://" && clean != "http://"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1166,88 +1175,186 @@ fun AddShortcutDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                // Mode Toggle: Web URL vs Local App / HTML
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1F2227))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("WEB" to "🌐 Web URL", "LOCAL" to "💻 Local App / HTML").forEach { (modeKey, modeLabel) ->
+                        val isSel = shortcutMode == modeKey
+                        val accent = if (modeKey == "LOCAL") Color(0xFF00E5FF) else Color(0xFF8AB4F8)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSel) accent.copy(alpha = 0.2f) else Color.Transparent,
+                            border = if (isSel) BorderStroke(1.dp, accent) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { shortcutMode = modeKey }
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = modeLabel,
+                                    color = if (isSel) accent else Color(0xFF9AA0A6),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("Name (e.g. GitHub or Local IDE)") },
+                    label = { Text(if (shortcutMode == "LOCAL") "App Name (e.g. My Tool)" else "Name (e.g. GitHub)") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color(0xFFE8EAED),
                         unfocusedTextColor = Color(0xFFE8EAED),
-                        focusedBorderColor = Color(0xFF8AB4F8),
+                        focusedBorderColor = if (shortcutMode == "LOCAL") Color(0xFF00E5FF) else Color(0xFF8AB4F8),
                         unfocusedBorderColor = Color(0xFF5F6368)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
-                    value = newUrl,
-                    onValueChange = {
-                        newUrl = it
-                        draftEditedCode = null
-                    },
-                    label = { Text("URL or File Path") },
-                    singleLine = true,
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            onPickFile { directPath ->
-                                newUrl = directPath
-                                draftEditedCode = null
-                                if (newName.isEmpty()) {
-                                    newName = directPath.substringAfterLast("/").substringBeforeLast(".")
-                                }
-                            }
-                        }) {
-                            Icon(Icons.Default.Add, contentDescription = "Browse File", tint = Color(0xFF8AB4F8))
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFFE8EAED),
-                        unfocusedTextColor = Color(0xFFE8EAED),
-                        focusedBorderColor = Color(0xFF8AB4F8),
-                        unfocusedBorderColor = Color(0xFF5F6368)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (com.omni.plugin.browser.utils.isLocalFilePath(newUrl)) {
-                    OutlinedButton(
-                        onClick = {
-                            if (draftEditedCode != null) {
-                                editorInitialCode = draftEditedCode
-                            } else {
-                                isLoadingCode = true
-                                scope.launch {
-                                    val res = withContext(Dispatchers.IO) { onReadLocalCode(newUrl) }
-                                    isLoadingCode = false
-                                    res.onSuccess { txt ->
-                                        editorInitialCode = txt
-                                    }.onFailure { err ->
-                                        bridge.showToast("⚠️ ${err.message ?: "Could not load code"}")
-                                        editorInitialCode = ""
-                                    }
-                                }
+                if (shortcutMode == "WEB") {
+                    OutlinedTextField(
+                        value = newUrl,
+                        onValueChange = {
+                            newUrl = it
+                            if (com.omni.plugin.browser.utils.isLocalFilePath(it)) {
+                                localPath = it
+                                shortcutMode = "LOCAL"
                             }
                         },
-                        enabled = !isLoadingCode,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00E5FF)),
-                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.65f)),
-                        shape = RoundedCornerShape(10.dp),
+                        label = { Text("Website URL") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color(0xFFE8EAED),
+                            unfocusedTextColor = Color(0xFFE8EAED),
+                            focusedBorderColor = Color(0xFF8AB4F8),
+                            unfocusedBorderColor = Color(0xFF5F6368)
+                        ),
                         modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    // Direct Paste / Write HTML Controls
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isLoadingCode) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color(0xFF00E5FF))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Loading Source...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        } else {
+                        Button(
+                            onClick = {
+                                val clip = bridge.getClipboardText()
+                                if (!clip.isNullOrBlank()) {
+                                    draftEditedCode = clip
+                                    bridge.showToast("📋 Pasted ${clip.length} chars of HTML!")
+                                } else {
+                                    bridge.showToast("Clipboard is empty")
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("📋 Paste HTML", color = Color(0xFF121418), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (draftEditedCode != null) {
+                                    editorInitialCode = draftEditedCode
+                                } else if (localPath.isNotBlank()) {
+                                    isLoadingCode = true
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) { onReadLocalCode(localPath) }
+                                        isLoadingCode = false
+                                        editorInitialCode = res.getOrElse { "" }
+                                    }
+                                } else {
+                                    editorInitialCode = ""
+                                }
+                            },
+                            enabled = !isLoadingCode,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF8AB4F8)),
+                            border = BorderStroke(1.dp, Color(0xFF8AB4F8).copy(alpha = 0.65f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(
-                                if (draftEditedCode != null) "💻 Edit App Code (Modified)" else "💻 View / Edit App Code",
-                                fontSize = 12.sp,
+                                if (draftEditedCode != null) "💻 Edit HTML" else "💻 Write HTML",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
+
+                    if (!draftEditedCode.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF16241B),
+                            border = BorderStroke(1.dp, Color(0xFF3FB950).copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "✅ HTML Code Ready (${draftEditedCode!!.length} chars)",
+                                    color = Color(0xFF3FB950),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                TextButton(
+                                    onClick = { draftEditedCode = null },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(24.dp)
+                                ) {
+                                    Text("Clear", color = Color(0xFFF28B82), fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = localPath,
+                        onValueChange = { localPath = it },
+                        label = { Text("Or File Path (Optional if HTML pasted)") },
+                        placeholder = { Text("/storage/emulated/0/.../index.html", color = Color(0xFF5F6368), fontSize = 11.sp) },
+                        singleLine = true,
+                        trailingIcon = {
+                            IconButton(onClick = {
+                                onPickFile { directPath ->
+                                    localPath = directPath
+                                    if (newName.isEmpty()) {
+                                        newName = directPath.substringAfterLast("/").substringBeforeLast(".")
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Default.Add, contentDescription = "Browse File", tint = Color(0xFF00E5FF))
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color(0xFFE8EAED),
+                            unfocusedTextColor = Color(0xFFE8EAED),
+                            focusedBorderColor = Color(0xFF00E5FF),
+                            unfocusedBorderColor = Color(0xFF5F6368)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1285,8 +1392,11 @@ fun AddShortcutDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onAdd(newName, newUrl, isDefault, isGlobalProfile, draftEditedCode) },
-                enabled = newUrl.length >= 3,
+                onClick = {
+                    val targetRaw = if (shortcutMode == "LOCAL") localPath else newUrl
+                    onAdd(newName, targetRaw, isDefault, isGlobalProfile, draftEditedCode)
+                },
+                enabled = canSubmit,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8AB4F8))
             ) {
                 Text("Add", color = Color(0xFF1F2227), fontWeight = FontWeight.Bold)
@@ -1298,7 +1408,6 @@ fun AddShortcutDialog(
             }
         }
     )
-
     if (editorInitialCode != null) {
         LocalShortcutCodeEditorDialog(
             bridge = bridge,
