@@ -4199,8 +4199,13 @@ poolManager.pool.remove(targetId)?.let { wv ->
         if (!bridge.canDrawOverlays() || isBackgroundOverlayHosting) return
 
         try {
-            val hostBox = FrameLayout(context.applicationContext).apply {
-                alpha = 0.004f
+            val hostBox = object : FrameLayout(context.applicationContext) {
+                override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean = false
+                override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = true
+            }.apply {
+                alpha = 0.0f
+                isClickable = false
+                isFocusable = false
                 descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
 
