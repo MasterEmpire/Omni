@@ -833,8 +833,13 @@ fun buildAiStudioPuppetScript(): String {
                     }
 
                     updateStatus((stepLabel + ': Submitting prompt.').trim());
+                    const getModelTurnNodes = () => {
+                        const raw = Array.from(document.querySelectorAll('.chat-turn-container.model, ms-chat-turn .chat-turn-container.model, [data-turn-role="Model"]'));
+                        return raw.filter((el, idx) => raw.indexOf(el) === idx && !raw.some(other => other !== el && other.contains(el)));
+                    };
+                    const baselineModelTurnCount = getModelTurnNodes().length;
                     const wireTurnToken = (window.__omniWire && window.__omniWire.beginTurn) ? window.__omniWire.beginTurn() : 0;
-                    hostLog('WIRE_TURN', 'beginTurn -> token=' + wireTurnToken + ', wireHooked=' + !!(window.__omniWire && window.__omniWire.hasHooked));
+                    hostLog('WIRE_TURN', 'beginTurn -> token=' + wireTurnToken + ', wireHooked=' + !!(window.__omniWire && window.__omniWire.hasHooked) + ', baselineModelTurns=' + baselineModelTurnCount);
 
                     if (!this.isConfigured) {
                         await dismissInterstitials();
@@ -987,7 +992,8 @@ fun buildAiStudioPuppetScript(): String {
                             if (!wire && !loggedWireMiss && totalTurnTicks === 12) {
                                 loggedWireMiss = true;
                                 const latestSnap = (window.__omniWire && window.__omniWire.getLatest) ? window.__omniWire.getLatest() : null;
-                                hostLog('WIRE_MISS', 'No stream matched token=' + activeWireToken + ' after 3s. latest=' + (latestSnap ? (latestSnap.url + ' (done=' + latestSnap.done + ', out=' + latestSnap.output.length + ')') : 'null'));
+                                const unmatched = (window.__omniWire && window.__omniWire.getUnmatched) ? window.__omniWire.getUnmatched(activeWireToken) : [];
+                                hostLog('WIRE_MISS', 'No stream matched token=' + activeWireToken + ' after 3s. baselineTurns=' + baselineModelTurnCount + ', curTurns=' + getModelTurnNodes().length + ', unmatched=' + JSON.stringify(unmatched) + ', latest=' + (latestSnap ? (latestSnap.url + ' (done=' + latestSnap.done + ', out=' + latestSnap.output.length + ')') : 'null'));
                             }
 
                             if (wire) {
@@ -1114,16 +1120,19 @@ fun buildAiStudioPuppetScript(): String {
                                         }
                                         break;
                                     } else {
-                                        hostLog('WIRE_FALLBACK', 'Wire stream closed with 0 parsed chars; falling back to DOM scrape.');
+                                        hostLog('WIRE_FALLBACK', 'Wire stream closed with 0 parsed chars; falling back to DOM scrape (baseline=' + baselineModelTurnCount + ').');
                                         let fbTicks = 0;
                                         while (fbTicks < 10 && checkUiGenerating()) {
                                             await delay(150);
                                             fbTicks++;
                                         }
-                                        const fbContainers = Array.from(document.querySelectorAll('.chat-turn-container.model, ms-chat-turn .chat-turn-container.model, [data-turn-role="Model"]'));
-                                        if (fbContainers.length > 0) {
-                                            const fbTxt = getScreenText(fbContainers[fbContainers.length - 1]);
+                                        const fbAllContainers = getModelTurnNodes();
+                                        const fbNewContainers = fbAllContainers.slice(baselineModelTurnCount);
+                                        if (fbNewContainers.length > 0) {
+                                            const fbTxt = getScreenText(fbNewContainers[fbNewContainers.length - 1]);
                                             if (fbTxt.length > currentTurnOutput.length) currentTurnOutput = fbTxt;
+                                        } else {
+                                            hostLog('WIRE_FALLBACK_WAIT', 'No new model DOM turn mounted yet (total=' + fbAllContainers.length + ', baseline=' + baselineModelTurnCount + ').');
                                         }
                                         emitTurnUpdate();
                                         if (currentTurnOutput.trim().length > 0) break;
@@ -1216,21 +1225,26 @@ fun buildAiStudioPuppetScript(): String {
                                 }
                             }
 
-                            // Fallback DOM scraping only when wire hasn't captured this turn yet
+                            // Fallback DOM scraping strictly scoped to new turns (>= baselineModelTurnCount)
                             if (!wire || (!wire.active && !wire.done)) {
-                                const thoughtBlocks = Array.from(document.querySelectorAll('ms-thought-chunk'));
-                                if (thoughtBlocks.length > 0) {
-                                    latestTurnThoughts = thoughtBlocks
+                                const allModelContainers = getModelTurnNodes();
+                                const newModelContainers = allModelContainers.slice(baselineModelTurnCount);
+
+                                const newThoughtBlocks = [];
+                                for (const nt of newModelContainers) {
+                                    newThoughtBlocks.push(...Array.from(nt.querySelectorAll('ms-thought-chunk')));
+                                }
+                                if (newThoughtBlocks.length > 0) {
+                                    latestTurnThoughts = newThoughtBlocks
                                         .map(b => (b.innerText || b.textContent || '').trim())
                                         .filter(Boolean)
                                         .join('\n\n')
                                         .trim();
                                 }
 
-                                const allModelContainers = Array.from(document.querySelectorAll('.chat-turn-container.model, ms-chat-turn .chat-turn-container.model, [data-turn-role="Model"]'));
                                 let activeModelTurn = null;
-                                for (let i = allModelContainers.length - 1; i >= 0; i--) {
-                                    const t = allModelContainers[i];
+                                for (let i = newModelContainers.length - 1; i >= 0; i--) {
+                                    const t = newModelContainers[i];
                                     const hasRealAnswer = Array.from(t.querySelectorAll('ms-text-chunk, ms-code-block, ms-cmark-node, pre code, .rendered-markdown'))
                                         .some(el => !el.closest('ms-thought-chunk'));
                                     if (hasRealAnswer) {
@@ -1238,15 +1252,26 @@ fun buildAiStudioPuppetScript(): String {
                                         break;
                                     }
                                 }
-                                if (!activeModelTurn && allModelContainers.length > 0) {
-                                    activeModelTurn = allModelContainers[allModelContainers.length - 1];
+                                if (!activeModelTurn && newModelContainers.length > 0) {
+                                    activeModelTurn = newModelContainers[newModelContainers.length - 1];
                                 }
 
                                 if (activeModelTurn) {
                                     const screenText = getScreenText(activeModelTurn);
+                                    if (!screenText && !activeModelTurn.__omniLoggedEmptyDom) {
+                                        const rawDomText = (activeModelTurn.innerText || activeModelTurn.textContent || '').trim();
+                                        if (rawDomText.length > 0) {
+                                            activeModelTurn.__omniLoggedEmptyDom = true;
+                                            hostLog('DOM_SCRAPE_EMPTY_DIAG', 'New turn has rawText=' + rawDomText.length + 'c but getScreenText=0c | htmlHead=' + activeModelTurn.innerHTML.slice(0, 260));
+                                        }
+                                    }
                                     if (screenText.length >= currentTurnOutput.length) {
                                         currentTurnOutput = screenText;
                                     }
+                                }
+
+                                if (totalTurnTicks % 40 === 0) {
+                                    hostLog('DOM_FALLBACK_PULSE', stepLabel + ' ticks=' + totalTurnTicks + ' uiGen=' + checkUiGenerating() + ' totalTurns=' + allModelContainers.length + ' baseline=' + baselineModelTurnCount + ' newTurns=' + newModelContainers.length + ' out=' + currentTurnOutput.length + 'c thoughts=' + latestTurnThoughts.length + 'c');
                                 }
                             }
 
