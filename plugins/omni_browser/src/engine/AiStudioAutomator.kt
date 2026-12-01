@@ -659,6 +659,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             put("deltaMode", onDelta != null)
         }
 
+        bridge.log("AI_STUDIO_TURN_DISPATCH", "[$sessionId] prof=${session.profileId} model=${session.model} label='$label' promptLen=${prompt.length} attach=${attachments.size} url=${getSessionUrl(sessionId)}")
         val script = "if (window.__omniPuppet) { window.__omniPuppet.executeTurn(${turnObj}); }"
         session.webView.evaluateJavascript(script, null)
     }
