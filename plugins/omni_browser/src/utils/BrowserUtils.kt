@@ -585,6 +585,7 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
     var activeTurnToken = 0;
     var streamsById = {};
     var streamsByTurn = {};
+    var unmatchedByTurn = {};
     var latestStreamId = 0;
     var pendingBootRpcs = 0;
     var hasAccessToken = false;
@@ -687,8 +688,21 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
     function isGenerationStreamUrl(url) {
         if (!url || typeof url !== 'string') return false;
         return url.indexOf('MakerSuiteService/GenerateContent') !== -1 ||
+               url.indexOf('MakerSuiteService/StreamGenerateContent') !== -1 ||
                url.indexOf('MakerSuiteService/CreateInteractionStream') !== -1 ||
+               url.indexOf('MakerSuiteService/ContinueInteractionStream') !== -1 ||
+               url.indexOf('MakerSuiteService/AppendInteractionStream') !== -1 ||
                url.indexOf('MakerSuiteService/ProxyStreamedCall') !== -1;
+    }
+
+    function recordUnmatchedRpc(transport, url) {
+        if (activeTurnToken <= 0 || isBootRpcUrl(url) || !isInterestingTraffic(url)) return;
+        var list = unmatchedByTurn[activeTurnToken] || (unmatchedByTurn[activeTurnToken] = []);
+        var entry = transport + ':' + String(url).slice(0, 140);
+        if (list.length < 15 && list.indexOf(entry) === -1) {
+            list.push(entry);
+            wireLog('WIRE_UNMATCHED_RPC', 'turn=' + activeTurnToken + ' ' + entry);
+        }
     }
 
     // Mirrors Closure JSPB _.cc(a, b) exact indexing + sparse overflow object lookup
@@ -897,6 +911,10 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
                     if (phase === 0) {
                         if (isWs(ch)) { scanIdx++; continue; }
                         if (ch === '[') { phase = 1; scanIdx++; continue; }
+                        if (!rec.__omniBailed) {
+                            rec.__omniBailed = true;
+                            wireLog('WIRE_PHASE_BAIL', 'Stream #' + rec.id + ' non-array envelope at char=' + JSON.stringify(ch) + ' | head=' + acc.slice(scanIdx, scanIdx + 200));
+                        }
                         phase = 6; break;
                     }
 
@@ -1050,6 +1068,7 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
                 });
             }
 if (!isGenerationStreamUrl(url)) {
+                recordUnmatchedRpc('fetch', url);
                 return origFetch.apply(this, arguments);
             }
 
@@ -1148,6 +1167,9 @@ if (!isGenerationStreamUrl(url)) {
                 bootXhr.addEventListener('loadend', function() { markBootDone(bootXhr.status); });
                 bootXhr.addEventListener('error', function() { markBootDone(bootXhr.status || -1); });
             }
+            if (!isGenerationStreamUrl(url)) {
+                recordUnmatchedRpc('xhr', url);
+            }
             if (isGenerationStreamUrl(url)) {
                 var xhr = this;
                 var rec = createStreamRecord(url, 'xhr');
@@ -1241,10 +1263,14 @@ if (!isGenerationStreamUrl(url)) {
             lastUserPromptAt = Date.now();
             activeTurnToken = ++turnCounter;
             streamsByTurn[activeTurnToken] = null;
+            unmatchedByTurn[activeTurnToken] = [];
             return activeTurnToken;
         },
         getTurn: function(token) {
             return token ? (streamsByTurn[token] || null) : null;
+        },
+        getUnmatched: function(token) {
+            return token ? (unmatchedByTurn[token] || []) : [];
         },
         getLatest: function() {
             return latestStreamId > 0 ? (streamsById[latestStreamId] || null) : null;
