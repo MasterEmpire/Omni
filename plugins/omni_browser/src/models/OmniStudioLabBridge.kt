@@ -468,6 +468,7 @@ class OmniStudioLabBridge(
                 val prompt = json.optString("prompt", "")
                 val label = json.optString("label", "Turn")
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
+                bridge.log("LAB_TURN_START", "callId=$callId session=$sessionId label='$label' promptLen=${prompt.length} attach=${attachments.size}")
 
                 automator.executeSessionTurn(
                     sessionId = sessionId,
@@ -513,6 +514,7 @@ class OmniStudioLabBridge(
                     onCompleteTelemetry = { thoughts, output, finishReason, truncated, telemetryJson ->
                         val chatUrl = automator.getSessionUrl(sessionId)
                         val profId = automator.sessions[sessionId]?.profileId ?: ""
+                        bridge.log("LAB_TURN_DONE", "callId=$callId session=$sessionId prof=$profId label='$label' outLen=${output.length} thoughtsLen=${thoughts.length} finish=$finishReason trunc=$truncated telemetry=$telemetryJson head=${output.take(120).replace("\n", "\\n")}")
                         val resObj = JSONObject().apply {
                             put("thoughts", thoughts)
                             put("output", output)
@@ -529,6 +531,7 @@ class OmniStudioLabBridge(
                         resolve(callId, resObj)
                     },
                     onError = { err ->
+                        bridge.log("LAB_TURN_ERR", "callId=$callId session=$sessionId label='$label' err=$err")
                         reject(callId, err)
                     }
                 )
