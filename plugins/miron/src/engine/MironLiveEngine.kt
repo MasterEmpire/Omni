@@ -301,6 +301,7 @@ class MironLiveEngine(
 
                     if (!setupDone && msg.has("setupComplete")) {
                         setupDone = true
+                        MironLogBuffer.log(bridge, "WS_READY", "setupComplete received for ${config.modelId}")
                         updateState(MironSessionState.LISTENING, "Listening • ${config.modelId}")
                         emitFeed(FeedItemType.SYSTEM, "Miron Online", "Voice channel open. Speak anytime.")
 
@@ -555,6 +556,7 @@ class MironLiveEngine(
         val txt = sb.toString().trim()
         if (txt.isNotEmpty()) {
             sb.setLength(0)
+            MironLogBuffer.log(bridge, type.name, txt)
             emitFeed(type, title, txt)
         }
     }
