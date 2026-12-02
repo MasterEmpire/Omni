@@ -40,6 +40,8 @@ object AppDrawerManager {
         DrawerAliasSpec("spotify_recorder", "com.omni.hub.launcher.SpotifyRecorderAlias", "Spotify Recorder"),
         DrawerAliasSpec("tele_alert", "com.omni.hub.launcher.TeleAlertAlias", "TeleAlert Sentinel"),
         DrawerAliasSpec("sample_utility", "com.omni.hub.launcher.SampleUtilityAlias", "Sample Utility")
+,
+        DrawerAliasSpec("miron", "com.omni.hub.launcher.MironAlias", "Miron")
     )
 
     private val ALIAS_BY_PLUGIN = ALIAS_SPECS.associateBy { it.pluginId }
