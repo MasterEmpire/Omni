@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.Manifest
 import com.omni.hub.api.NotificationDispatcher
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.omni.hub.api.AccessibilityDispatcher
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -602,6 +605,8 @@ fun MironSettingsScreen(
                             var tgPendingSession by remember { mutableStateOf("") }
                             var tgOtpInput by remember { mutableStateOf("") }
                             var tgPasswordInput by remember { mutableStateOf("") }
+                            var tgShowPassword by remember { mutableStateOf(false) }
+                            var tgPasswordHint by remember { mutableStateOf("") }
                             var tgBusy by remember { mutableStateOf(false) }
                             var tgStatusMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
@@ -735,6 +740,7 @@ fun MironSettingsScreen(
                                                                 val status = res.optString("status", "")
                                                                 if (status == "need_password") {
                                                                     tgPendingSession = res.optString("pendingSession", tgPendingSession)
+                                                                    tgPasswordHint = res.optString("passwordHint", "")
                                                                     tgNeedsPassword = true
                                                                     tgStatusMsg = true to "2FA enabled—enter your Telegram cloud password."
                                                                 } else {
@@ -766,15 +772,31 @@ fun MironSettingsScreen(
                                             }
                                         }
                                     } else {
-                                        OutlinedTextField(
-                                            value = tgPasswordInput,
-                                            onValueChange = { tgPasswordInput = it },
-                                            label = { Text("Telegram 2FA Cloud Password") },
-                                            singleLine = true,
-                                            visualTransformation = PasswordVisualTransformation(),
-                                            colors = mironFieldColors(),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = tgPasswordInput,
+                                                onValueChange = { tgPasswordInput = it },
+                                                label = { Text("Telegram 2FA Cloud Password") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Password,
+                                                    autoCorrect = false
+                                                ),
+                                                visualTransformation = if (tgShowPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                                colors = mironFieldColors(),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(onClick = { tgShowPassword = !tgShowPassword }) {
+                                                Text(if (tgShowPassword) "🙈" else "👁️", fontSize = 18.sp)
+                                            }
+                                        }
+                                        if (tgPasswordHint.isNotBlank()) {
+                                            Text("Password Hint: $tgPasswordHint", color = Color(0xFF38BDF8), fontSize = 11.sp)
+                                        }
                                         Button(
                                             onClick = {
                                                 if (!tgBusy && tgPasswordInput.isNotEmpty()) {
@@ -945,6 +967,12 @@ item {
                                     checked = draft.appsManagerEnabled,
                                     onCheckedChange = { saveDraft(draft.copy(appsManagerEnabled = it)) }
                                 )
+                                SwitchSettingRow(
+                                    title = "🤖 Android Agent (Vision + Gestures)",
+                                    subtitle = "Screen vision, UI map & tap/swipe/drag/draw automation",
+                                    checked = draft.agentVisionEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(agentVisionEnabled = it)) }
+                                )
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -990,6 +1018,19 @@ item {
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = { AccessibilityDispatcher.openAccessibilitySettings(context) },
+                                    border = BorderStroke(1.dp, Color(0xFF34D399)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        if (AccessibilityDispatcher.isServiceActive(context)) "♿ Accessibility Agent Active ✅" else "♿ Enable Accessibility Service (For Taps & Swipes)",
+                                        color = Color(0xFF34D399),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
