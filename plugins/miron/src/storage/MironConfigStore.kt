@@ -45,6 +45,7 @@ object MironConfigStore {
                 modelId = obj.optString("modelId", "gemini-3.8-live-extended-thinking"),
                 thinkingLevel = obj.optString("thinkingLevel", "MEDIUM"),
                 voiceName = obj.optString("voiceName", "Fenrir"),
+                useLoudspeaker = obj.optBoolean("useLoudspeaker", true),
                 backgroundKeepAlive = obj.optBoolean("backgroundKeepAlive", true),
                 activePresetName = obj.optString("activePresetName", "Miron Classic"),
                 systemInstruction = obj.optString("systemInstruction", MironConfig.DEFAULT_MIRON_INSTRUCTION),
@@ -78,6 +79,7 @@ object MironConfigStore {
                 put("modelId", config.modelId)
                 put("thinkingLevel", config.thinkingLevel)
                 put("voiceName", config.voiceName)
+                put("useLoudspeaker", config.useLoudspeaker)
                 put("backgroundKeepAlive", config.backgroundKeepAlive)
                 put("activePresetName", config.activePresetName)
                 put("systemInstruction", config.systemInstruction)
