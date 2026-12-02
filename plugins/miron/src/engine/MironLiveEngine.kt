@@ -20,6 +20,7 @@ import com.omni.plugin.miron.model.MironConfig
 import com.omni.plugin.miron.model.MironSessionState
 import com.omni.plugin.miron.services.MironLogBuffer
 import com.omni.plugin.miron.services.OmniToolRouter
+import com.omni.plugin.miron.services.MironMemoryManager
 import com.omni.plugin.miron.services.ScreenCaptureEngine
 import com.omni.plugin.miron.services.SupabaseKeyVault
 import kotlinx.coroutines.*
@@ -45,6 +46,7 @@ class MironLiveEngine(
     private val bridge: HostBridge,
     private val scope: CoroutineScope,
     private val toolRouter: OmniToolRouter,
+    private val memoryManager: MironMemoryManager? = null,
     private val onStateChanged: (MironSessionState, String) -> Unit,
     private val onAmplitudeChanged: (micLevel: Float, speakerLevel: Float) -> Unit,
     private val onFeedEvent: (LiveFeedItem) -> Unit
@@ -68,6 +70,7 @@ class MironLiveEngine(
     @Volatile private var activePcmChannel: Channel<ByteArray>? = null
     @Volatile private var lastSpeakerAudioMs: Long = 0L
     private val activeToolCount = AtomicInteger(0)
+    @Volatile private var lastLeasedGeminiKey: String? = null
 
     @Volatile var isMuted: Boolean = false
     @Volatile var isScreenStreaming: Boolean = false
@@ -161,18 +164,31 @@ class MironLiveEngine(
                     bridge.log("MIRON", "Synced ${synced.size} MCP tool(s) prior to session start")
                 }
 
-                // 2. Lease API Key from Supabase RPC
+                // 2. Lease API Key from Supabase RPC & Load Cognitive Boot Context
                 val lease = SupabaseKeyVault.leaseGeminiKey(config)
                 if (!lease.success || lease.apiKey.isBlank()) {
                     emitFeed(FeedItemType.ERROR, "Key Lease Failed", lease.message)
                     updateState(MironSessionState.ERROR, lease.message)
                     return@launch
                 }
+                lastLeasedGeminiKey = lease.apiKey
                 emitFeed(
                     FeedItemType.SYSTEM,
                     "Vault Unlocked",
                     "${lease.source}${if (lease.keyId != null) " (Key #${lease.keyId})" else ""}"
                 )
+
+                val bootMemoryBlock = if (config.memoryEnabled && memoryManager != null) {
+                    memoryManager.beginSession(config)
+                    val bootCtx = memoryManager.loadBootContext(config)
+                    val formatted = memoryManager.formatBootContextForPrompt(bootCtx)
+                    MironLogBuffer.log(
+                        bridge,
+                        "MEMORY",
+                        "Boot loaded: work=${bootCtx.working.size}, sem=${bootCtx.semantic.size}, procCat=${bootCtx.proceduralCatalog.size}, epCat=${bootCtx.episodicCatalog.size}, sess=${bootCtx.recentSessions.size}"
+                    )
+                    formatted
+                } else ""
 
                 // 3. Connect WebSocket to Gemini Live
                 updateState(MironSessionState.CONNECTING, "Connecting to ${config.modelId}...")
@@ -182,7 +198,7 @@ class MironLiveEngine(
                 val out = BufferedOutputStream(socket.outputStream, 32768)
                 activeOutput = out
 
-                val setupJson = buildSetupPayload(config)
+                val setupJson = buildSetupPayload(config, bootMemoryBlock)
                 sendFrame(out, 0x01, setupJson.toByteArray(Charsets.UTF_8))
                 bridge.log("MIRON_WS", "Dispatched BidiGenerateContentSetup for ${config.modelId}")
                 MironLogBuffer.log(bridge, "WS_SETUP", "Sent setup (${setupJson.length} bytes, tools=${toolRouter.cachedMcpTools.size} MCP)")
@@ -462,6 +478,12 @@ class MironLiveEngine(
                 pcmChannel.close()
                 stopMicCapture()
                 restoreAudioRouting()
+                if (config.memoryEnabled && memoryManager != null) {
+                    val keyCopy = lastLeasedGeminiKey
+                    CoroutineScope(Dispatchers.IO).launch {
+                        memoryManager.finalizeSessionSummary(config, keyCopy)
+                    }
+                }
                 activePcmChannel = null
                 try { speakerJob?.cancel() } catch (_: Exception) {}
                 try {
@@ -693,11 +715,14 @@ class MironLiveEngine(
         if (txt.isNotEmpty()) {
             sb.setLength(0)
             MironLogBuffer.log(bridge, type.name, txt)
+            if (type == FeedItemType.USER || type == FeedItemType.MIRON) {
+                memoryManager?.recordTurn(type.name, txt)
+            }
             emitFeed(type, title, txt)
         }
     }
 
-    private fun buildSetupPayload(config: MironConfig): String {
+    private fun buildSetupPayload(config: MironConfig, bootMemoryBlock: String = ""): String {
         val genConfig = JSONObject().apply {
             put("responseModalities", JSONArray().put("AUDIO"))
             if (config.voiceName.isNotBlank()) {
@@ -726,9 +751,10 @@ class MironLiveEngine(
             put("outputAudioTranscription", JSONObject())
             put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
 
-            if (config.systemInstruction.isNotBlank()) {
+            val fullInstruction = (config.systemInstruction + bootMemoryBlock).trim()
+            if (fullInstruction.isNotBlank()) {
                 put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", config.systemInstruction)))
+                    put("parts", JSONArray().put(JSONObject().put("text", fullInstruction)))
                 })
             }
 
