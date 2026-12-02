@@ -1,0 +1,16 @@
+{
+  "id": "miron",
+  "name": "Miron",
+  "version": "1.0.0",
+  "entryClass": "com.omni.plugin.miron.MironPlugin",
+  "description": "Jarvis-class Live Voice & Extended Thinking Assistant with Supabase Vault & MCP Connectors",
+  "icon": "🌀",
+  "permissions": [
+    "android.permission.RECORD_AUDIO",
+    "android.permission.INTERNET",
+    "android.permission.VIBRATE",
+    "android.permission.MODIFY_AUDIO_SETTINGS",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.SYSTEM_ALERT_WINDOW"
+  ]
+}
