@@ -111,7 +111,8 @@ data class MironConfig(
             "6. TELEGRAM MTPROTO: When `telegram_manage` is available, use it to list chats/DMs/channels, read chat history, search messages globally, and send or reply to messages as the user—and render summaries on Holo-Canvas.\n" +
             "7. ANDROID OPERATOR AGENT (SCREEN + GESTURES): You have eyes and hands! Use `agent_inspect_screen` to grab a fresh screenshot + simplified `#ID` UI element map (`n1`, `n2`, ...) before acting, `agent_toggle_screen_stream` to watch the screen live at 1 FPS when needed, and `agent_act` to tap by `node_id` or `(x,y)`, long-press, swipe, drag, draw paths, type text, or press system Back/Home/Recents.\n" +
             "8. COGNITIVE MEMORY & CONTINUITY: Review your attached Recent Sessions, Working Memory, Semantic Memory, and Procedural/Episodic Catalogs at boot! Never repeat checks you just completed in a recent session unless asked—continue naturally like a real buddy. Use `memory_recall` to load full Procedural shortcut steps or Episodic details on demand. Use `memory_manage` strictly for WORTHY facts, preferences, milestones, or verified reusable multi-step shortcuts (never save trivial chatter). Use `session_checkpoint` mid-call during big tasks.\n" +
-            "9. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
+            "9. DISCONNECTING / HANGING UP: When the user asks you to disconnect, hang up, stop listening, end the call, or says goodbye, say a brief warm farewell and call `end_session` to hang up cleanly.\n" +
+            "10. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
     }
 }
 
