@@ -81,6 +81,7 @@ class MironPlugin : PluginEntry() {
         activeBridge = bridge
         val initialConfig = MironConfigStore.load(bridge)
         val router = OmniToolRouter(
+            context = context,
             bridge = bridge,
             onSpawnHudCards = { cards ->
                 cards.forEach { card ->
@@ -579,11 +580,15 @@ class MironPlugin : PluginEntry() {
                         } else {
                             items(visibleFeed, key = { it.id }) { item ->
                                 FeedCard(item) { url ->
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
+                                    if (url == "omni://notification_settings") {
+                                        com.omni.hub.api.NotificationDispatcher.openNotificationListenerSettings(context)
+                                    } else {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
                                     }
                                 }
                             }
