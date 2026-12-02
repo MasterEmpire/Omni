@@ -36,6 +36,7 @@ import java.security.SecureRandom
 import java.util.UUID
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
 class MironLiveEngine(
@@ -64,6 +65,7 @@ class MironLiveEngine(
     @Volatile private var activeNs: NoiseSuppressor? = null
     @Volatile private var activePcmChannel: Channel<ByteArray>? = null
     @Volatile private var lastSpeakerAudioMs: Long = 0L
+    private val activeToolCount = AtomicInteger(0)
 
     @Volatile var isMuted: Boolean = false
     @Volatile var currentState: MironSessionState = MironSessionState.IDLE
@@ -128,6 +130,7 @@ class MironLiveEngine(
         stopSession()
         isMuted = false
         loudspeakerEnabled = config.useLoudspeaker
+        activeToolCount.set(0)
         applyAudioRouting(config.useLoudspeaker)
         MironLogBuffer.log(bridge, "SESSION", "Starting session model=${config.modelId} composio=${config.composioEnabled}")
         bridge.acquireWakeLock("MironLive")
@@ -519,7 +522,7 @@ class MironLiveEngine(
                             currentState == MironSessionState.SPEAKING ||
                                 (System.currentTimeMillis() - lastSpeakerAudioMs < 480L)
                             )
-                        if (echoShieldActive) {
+                        if (echoShieldActive || activeToolCount.get() > 0) {
                             emitAmplitude(0f, 0f)
                             continue
                         }
@@ -586,6 +589,7 @@ class MironLiveEngine(
     fun stopSession() {
         sessionJob?.cancel()
         sessionJob = null
+        activeToolCount.set(0)
         stopMicCapture()
         restoreAudioRouting()
         activePcmChannel?.close()
