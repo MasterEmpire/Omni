@@ -500,6 +500,8 @@ class MironPlugin : PluginEntry() {
                 }
             }
         }
+
+        if (showLogsDialog) {
             var logLines by remember { mutableStateOf(MironLogBuffer.snapshot()) }
             AlertDialog(
                 onDismissRequest = { showLogsDialog = false },
@@ -550,7 +552,8 @@ class MironPlugin : PluginEntry() {
             )
         }
     }
-@Composable
+
+    @Composable
     private fun FeedCard(item: LiveFeedItem, onOpenUrl: (String) -> Unit) {
         val (bgColor, borderColor, badgeColor) = when (item.type) {
             FeedItemType.USER -> Triple(Color(0xFF0F2942), Color(0xFF38BDF8).copy(alpha = 0.4f), Color(0xFF38BDF8))
