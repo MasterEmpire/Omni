@@ -47,6 +47,8 @@ import com.omni.plugin.miron.model.MironConfig
 import com.omni.plugin.miron.model.MironSessionState
 import com.omni.plugin.miron.services.OmniToolRouter
 import com.omni.plugin.miron.services.MironLogBuffer
+import com.omni.plugin.miron.model.HudCardItem
+import com.omni.plugin.miron.ui.MironHudWorkspace
 import com.omni.plugin.miron.storage.MironConfigStore
 import com.omni.plugin.miron.ui.MironOrbCanvas
 import com.omni.plugin.miron.ui.MironSettingsScreen
@@ -67,6 +69,8 @@ class MironPlugin : PluginEntry() {
     private val speakerAmp = mutableFloatStateOf(0f)
     private val isMuted = mutableStateOf(false)
     private val feedItems = mutableStateListOf<LiveFeedItem>()
+    private val hudCards = mutableStateListOf<HudCardItem>()
+    private val isHudMode = mutableStateOf(false)
 
     companion object {
         private const val FLOATING_ORB_TAG = "miron_floating_orb"
@@ -75,7 +79,18 @@ class MironPlugin : PluginEntry() {
     override fun onCreateView(context: Context, bridge: HostBridge, baseDir: String): View {
         activeBridge = bridge
         val initialConfig = MironConfigStore.load(bridge)
-        val router = OmniToolRouter(bridge)
+        val router = OmniToolRouter(
+            bridge = bridge,
+            onSpawnHudCard = { card ->
+                val offsetStep = (hudCards.size % 5) * 28f
+                hudCards.add(card.copy(offsetX = 24f + offsetStep, offsetY = 24f + offsetStep))
+                isHudMode.value = true
+                bridge.vibrate(25L)
+            },
+            onClearHud = {
+                hudCards.clear()
+            }
+        )
 
         if (liveEngine == null) {
             liveEngine = MironLiveEngine(
@@ -141,6 +156,7 @@ class MironPlugin : PluginEntry() {
         val curMic by micAmp
         val curSpk by speakerAmp
         val muted by isMuted
+        val hudMode by isHudMode
 
         DisposableEffect(showSettings) {
             bridge.setOnBackPressedHandler {
@@ -238,6 +254,14 @@ class MironPlugin : PluginEntry() {
                         }) {
                             Text("🫧 Float", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
+                        TextButton(onClick = { isHudMode.value = !hudMode }) {
+                            Text(
+                                text = if (hudMode) "💬 Feed" else "💠 HUD(${hudCards.size})",
+                                color = if (hudMode || hudCards.isNotEmpty()) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         IconButton(onClick = { showLogsDialog = true }) {
                             Text("📋", fontSize = 16.sp)
                         }
@@ -264,183 +288,266 @@ class MironPlugin : PluginEntry() {
                         )
                     )
             ) {
-                // Hero Jarvis Orb Stage
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    MironOrbCanvas(
-                        state = curState,
-                        micAmplitude = curMic,
-                        speakerAmplitude = curSpk,
-                        isMuted = muted,
-                        size = 188.dp,
-                        onTap = { toggleLiveLink() }
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        text = curStatus,
-                        color = Color(0xFFE2E8F0),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // Action Pills
+                if (hudMode) {
+                    // Compact Live Orb Control Bar above Stark HUD Workspace
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0B111B))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = { toggleLiveLink() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isConnected) Color(0xFFDC2626) else Color(0xFF0284C7)
-                            ),
-                            shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = if (isConnected) "End Link" else "Connect Live",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
+                        MironOrbCanvas(
+                            state = curState,
+                            micAmplitude = curMic,
+                            speakerAmplitude = curSpk,
+                            isMuted = muted,
+                            size = 44.dp,
+                            onTap = { toggleLiveLink() }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(curStatus, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("Drag cards by header • Tap ⤢ to expand", color = Color(0xFF64748B), fontSize = 10.sp)
                         }
-
                         if (isConnected) {
-                            OutlinedButton(
-                                onClick = {
-                                    val nextMute = liveEngine?.toggleMute() ?: false
-                                    isMuted.value = nextMute
-                                    bridge.vibrate(20L)
-                                },
-                                border = BorderStroke(1.dp, if (muted) Color(0xFFF59E0B) else Color(0xFF334155)),
+                            TextButton(onClick = {
+                                isMuted.value = liveEngine?.toggleMute() ?: false
+                            }) {
+                                Text(if (muted) "🔇" else "🎙️", fontSize = 14.sp)
+                            }
+                        }
+                        TextButton(onClick = {
+                            val nextSpk = !config.useLoudspeaker
+                            val updated = config.copy(useLoudspeaker = nextSpk)
+                            config = updated
+                            MironConfigStore.save(bridge, updated)
+                            liveEngine?.setLoudspeaker(nextSpk)
+                        }) {
+                            Text(if (config.useLoudspeaker) "🔊" else "📞", fontSize = 14.sp)
+                        }
+                    }
+
+                    MironHudWorkspace(
+                        bridge = bridge,
+                        cards = hudCards,
+                        onMoveCard = { id, dx, dy, maxW, maxH ->
+                            val idx = hudCards.indexOfFirst { it.id == id }
+                            if (idx >= 0) {
+                                val c = hudCards[idx]
+                                hudCards[idx] = c.copy(
+                                    offsetX = (c.offsetX + dx).coerceIn(0f, (maxW - 220f).coerceAtLeast(0f)),
+                                    offsetY = (c.offsetY + dy).coerceIn(0f, (maxH - 140f).coerceAtLeast(0f))
+                                )
+                            }
+                        },
+                        onBringToFront = { id ->
+                            val idx = hudCards.indexOfFirst { it.id == id }
+                            if (idx >= 0) {
+                                hudCards[idx] = hudCards[idx].copy(zOrder = System.currentTimeMillis())
+                            }
+                        },
+                        onToggleExpand = { id ->
+                            val idx = hudCards.indexOfFirst { it.id == id }
+                            if (idx >= 0) {
+                                hudCards[idx] = hudCards[idx].copy(
+                                    isExpanded = !hudCards[idx].isExpanded,
+                                    zOrder = System.currentTimeMillis()
+                                )
+                            }
+                        },
+                        onDismissCard = { id -> hudCards.removeAll { it.id == id } },
+                        onClearAll = { hudCards.clear() },
+                        onInteract = { evt ->
+                            MironLogBuffer.log(bridge, "HUD_EVT", "${evt.cardTitle} -> ${evt.actionId}: ${evt.payloadJson}")
+                            if (isConnected) {
+                                liveEngine?.sendTextMessage("[HUD Interaction on '${evt.cardTitle}'] action=${evt.actionId} data=${evt.payloadJson}")
+                            } else {
+                                bridge.showToast("${evt.actionId} triggered")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                } else {
+                    // Hero Jarvis Orb Stage
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        MironOrbCanvas(
+                            state = curState,
+                            micAmplitude = curMic,
+                            speakerAmplitude = curSpk,
+                            isMuted = muted,
+                            size = 188.dp,
+                            onTap = { toggleLiveLink() }
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Text(
+                            text = curStatus,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        // Action Pills
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = { toggleLiveLink() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isConnected) Color(0xFFDC2626) else Color(0xFF0284C7)
+                                ),
                                 shape = RoundedCornerShape(20.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = if (muted) "🔇 Muted" else "🎙️ Mic Live",
-                                    color = if (muted) Color(0xFFF59E0B) else Color.White,
+                                    text = if (isConnected) "End Link" else "Connect Live",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            if (isConnected) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val nextMute = liveEngine?.toggleMute() ?: false
+                                        isMuted.value = nextMute
+                                        bridge.vibrate(20L)
+                                    },
+                                    border = BorderStroke(1.dp, if (muted) Color(0xFFF59E0B) else Color(0xFF334155)),
+                                    shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = if (muted) "🔇 Muted" else "🎙️ Live",
+                                        color = if (muted) Color(0xFFF59E0B) else Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val nextSpk = !config.useLoudspeaker
+                                    val updated = config.copy(useLoudspeaker = nextSpk)
+                                    config = updated
+                                    MironConfigStore.save(bridge, updated)
+                                    liveEngine?.setLoudspeaker(nextSpk)
+                                    bridge.vibrate(15L)
+                                },
+                                border = BorderStroke(1.dp, if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFF334155)),
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = if (config.useLoudspeaker) "🔊 Speaker" else "📞 Earpiece",
+                                    color = if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val nextSpk = !config.useLoudspeaker
-                                val updated = config.copy(useLoudspeaker = nextSpk)
-                                config = updated
-                                MironConfigStore.save(bridge, updated)
-                                liveEngine?.setLoudspeaker(nextSpk)
-                                bridge.vibrate(15L)
-                            },
-                            border = BorderStroke(1.dp, if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFF334155)),
-                            shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = if (config.useLoudspeaker) "🔊 Speaker" else "📞 Earpiece",
-                                color = if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
 
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = if (showThoughts) Color(0xFFA855F7).copy(alpha = 0.2f) else Color(0xFF161F2E),
-                            border = BorderStroke(1.dp, if (showThoughts) Color(0xFFA855F7) else Color(0xFF334155)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { showThoughts = !showThoughts }
-                        ) {
-                            Text(
-                                text = "🧠 Thoughts",
-                                color = if (showThoughts) Color(0xFFE9D5FF) else Color(0xFF94A3B8),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Active Connector Status Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val activeCount = listOf(
-                        config.omniNotesEnabled,
-                        config.ethiopianCalendarEnabled,
-                        config.deviceControlEnabled,
-                        config.webFetchEnabled,
-                        config.supabaseDirectEnabled,
-                        config.composioEnabled
-                    ).count { it } + config.customMcpServers.count { it.enabled }
-
-                    Text(
-                        text = "LIVE TELEMETRY & TRANSCRIPT",
-                        color = Color(0xFF64748B),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = "$activeCount Connectors Armed",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { showSettings = true }
-                    )
-                }
-
-                // Live Feed (Transcripts, Thoughts, Tool Calls)
-                LazyColumn(
-                    state = feedListState,
-                    reverseLayout = true,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    if (visibleFeed.isEmpty()) {
-                        item {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF0F1622).copy(alpha = 0.7f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
-                                modifier = Modifier.fillMaxWidth()
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (showThoughts) Color(0xFFA855F7).copy(alpha = 0.2f) else Color(0xFF161F2E),
+                                border = BorderStroke(1.dp, if (showThoughts) Color(0xFFA855F7) else Color(0xFF334155)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable { showThoughts = !showThoughts }
                             ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Text("Ready when you are.", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "Tap the orb to start a Gemini 3.8 Live Extended Thinking voice session, or open Settings (⚙️) to configure your Supabase Vault & Composio Connectors.",
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp
-                                    )
-                                }
+                                Text(
+                                    text = "🧠",
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
                             }
                         }
-                    } else {
-                        items(visibleFeed, key = { it.id }) { item ->
-                            FeedCard(item) { url ->
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
+                    }
+
+                    // Active Connector Status Strip
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val activeCount = listOf(
+                            config.omniNotesEnabled,
+                            config.ethiopianCalendarEnabled,
+                            config.deviceControlEnabled,
+                            config.webFetchEnabled,
+                            config.supabaseDirectEnabled,
+                            config.composioEnabled,
+                            config.starkHudEnabled
+                        ).count { it } + config.customMcpServers.count { it.enabled }
+
+                        Text(
+                            text = "LIVE TELEMETRY & TRANSCRIPT",
+                            color = Color(0xFF64748B),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        Text(
+                            text = "$activeCount Connectors Armed",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { showSettings = true }
+                        )
+                    }
+
+                    // Live Feed (Transcripts, Thoughts, Tool Calls)
+                    LazyColumn(
+                        state = feedListState,
+                        reverseLayout = true,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        if (visibleFeed.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFF0F1622).copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text("Ready when you are.", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            "Tap the orb to start a live voice session, or switch to 💠 HUD to explore Miron's draggable Tony Stark workspace.",
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(visibleFeed, key = { it.id }) { item ->
+                                FeedCard(item) { url ->
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
                                 }
                             }
                         }
