@@ -2,6 +2,8 @@ package com.omni.plugin.miron.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.Manifest
+import com.omni.hub.api.NotificationDispatcher
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -630,6 +632,82 @@ fun MironSettingsScreen(
                                     checked = draft.nexusPythonEnabled,
                                     onCheckedChange = { saveDraft(draft.copy(nexusPythonEnabled = it)) }
                                 )
+                                SwitchSettingRow(
+                                    title = "💬 SMS Manager",
+                                    subtitle = "Search, filter, read & send text messages",
+                                    checked = draft.smsEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(smsEnabled = it)) }
+                                )
+                                SwitchSettingRow(
+                                    title = "📞 Phone & Call Logs",
+                                    subtitle = "Inspect missed/recent calls & dial contacts",
+                                    checked = draft.phoneCallsEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(phoneCallsEnabled = it)) }
+                                )
+                                SwitchSettingRow(
+                                    title = "👤 Contacts",
+                                    subtitle = "Search & add contacts on your device",
+                                    checked = draft.contactsEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(contactsEnabled = it)) }
+                                )
+                                SwitchSettingRow(
+                                    title = "🔔 Live Notifications",
+                                    subtitle = "Read & reply to Telegram, WhatsApp & app alerts",
+                                    checked = draft.notificationsEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(notificationsEnabled = it)) }
+                                )
+                                SwitchSettingRow(
+                                    title = "📦 Installed Apps",
+                                    subtitle = "Discover & launch installed apps by real name",
+                                    checked = draft.appsManagerEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(appsManagerEnabled = it)) }
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            bridge.requestPermissions(
+                                                arrayOf(
+                                                    Manifest.permission.RECORD_AUDIO,
+                                                    Manifest.permission.READ_SMS,
+                                                    Manifest.permission.SEND_SMS,
+                                                    Manifest.permission.READ_CONTACTS,
+                                                    Manifest.permission.WRITE_CONTACTS,
+                                                    Manifest.permission.READ_CALL_LOG,
+                                                    Manifest.permission.CALL_PHONE,
+                                                    Manifest.permission.READ_PHONE_STATE
+                                                )
+                                            ) { res ->
+                                                val granted = res.values.count { it }
+                                                bridge.showToast("Granted $granted/${res.size} permissions")
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("🛡️ Grant Phone Perms", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            NotificationDispatcher.openNotificationListenerSettings(context)
+                                        },
+                                        border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            if (NotificationDispatcher.isServiceActive(context)) "🔔 Notif Active ✅" else "🔔 Enable Notifs",
+                                            color = Color(0xFF38BDF8),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
 
