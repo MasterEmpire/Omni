@@ -23,22 +23,26 @@ async function resolveTargetPeer(tg: TelegramClient, chatId: string | number) {
   const lower = raw.toLowerCase();
 
   for await (const dialog of tg.iterDialogs({ limit: 100 })) {
-    if (numeric !== null && dialog.chat.id === numeric) {
-      return dialog.chat.inputPeer;
+    const peer = (dialog as any).peer ?? (dialog as any).chat;
+    if (!peer) continue;
+    if (numeric !== null && peer.id === numeric) {
+      return peer.inputPeer;
     }
-    const name = (dialog.chat.displayName ?? "").toLowerCase();
-    const uname = (dialog.chat.username ?? "").toLowerCase();
+    const name = String(peer.displayName ?? peer.title ?? peer.firstName ?? "").toLowerCase();
+    const uname = String(peer.username ?? "").toLowerCase();
     if (name === lower || (uname && uname === lower.replace(/^@/, ""))) {
-      return dialog.chat.inputPeer;
+      return peer.inputPeer;
     }
   }
 
   if (numeric !== null) return numeric;
 
   for await (const dialog of tg.iterDialogs({ limit: 150 })) {
-    const name = (dialog.chat.displayName ?? "").toLowerCase();
+    const peer = (dialog as any).peer ?? (dialog as any).chat;
+    if (!peer) continue;
+    const name = String(peer.displayName ?? peer.title ?? peer.firstName ?? "").toLowerCase();
     if (name.includes(lower)) {
-      return dialog.chat.inputPeer;
+      return peer.inputPeer;
     }
   }
 
@@ -182,17 +186,18 @@ Deno.serve(async (req: Request) => {
 
       const chats = [];
       for await (const d of tg.iterDialogs({ limit: query || unreadOnly ? 100 : limit })) {
-        if (unreadOnly && d.unreadCount <= 0) continue;
-        const title = d.chat.displayName ?? "";
-        const username = d.chat.username ?? "";
+        if (unreadOnly && (d.unreadCount ?? 0) <= 0) continue;
+        const peer = (d as any).peer ?? (d as any).chat;
+        const title = peer?.displayName ?? peer?.title ?? peer?.firstName ?? (peer?.id ? String(peer.id) : "Chat");
+        const username = peer?.username ?? "";
         if (query && !title.toLowerCase().includes(query) && !username.toLowerCase().includes(query)) continue;
 
         chats.push({
-          id: d.chat.id,
+          id: peer?.id ?? (d as any).raw?.peer?.userId ?? (d as any).raw?.peer?.channelId ?? (d as any).raw?.peer?.chatId ?? 0,
           title,
           username,
-          type: d.chat.chatType,
-          unreadCount: d.unreadCount,
+          type: peer?.chatType ?? (peer?.isUser ? "user" : "chat") ?? "chat",
+          unreadCount: d.unreadCount ?? 0,
           lastMessage: d.lastMessage?.text?.slice(0, 220) ?? "",
           lastDate: d.lastMessage?.date?.toISOString() ?? "",
         });
@@ -234,11 +239,12 @@ Deno.serve(async (req: Request) => {
       const results = [];
       const found = await tg.searchGlobal({ query, limit });
       for (const m of found) {
+        const peer = (m as any).chat ?? (m as any).peer;
         results.push({
           id: m.id,
-          chatId: m.chat?.id ?? null,
-          chatTitle: m.chat?.displayName ?? "",
-          sender: m.sender?.displayName ?? "",
+          chatId: peer?.id ?? null,
+          chatTitle: peer?.displayName ?? peer?.title ?? peer?.firstName ?? "",
+          sender: m.sender?.displayName ?? m.sender?.firstName ?? "",
           date: m.date?.toISOString() ?? "",
           text: (m.text ?? "").slice(0, 800),
         });
