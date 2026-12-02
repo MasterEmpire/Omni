@@ -18,6 +18,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import com.omni.hub.api.AccessibilityDispatcher
 import com.omni.plugin.miron.services.ScreenCaptureEngine
+import com.omni.plugin.miron.services.MironMemoryManager
+import com.omni.plugin.miron.ui.MironBrainScreen
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,6 +82,7 @@ class MironPlugin : PluginEntry() {
     private val isFreeDragMode = mutableStateOf(false)
     private val isScreenStreaming = mutableStateOf(false)
     private var screenCaptureEngine: ScreenCaptureEngine? = null
+    private var memoryManager: MironMemoryManager? = null
 
     companion object {
         private const val FLOATING_ORB_TAG = "miron_floating_orb"
@@ -88,12 +91,16 @@ class MironPlugin : PluginEntry() {
     override fun onCreateView(context: Context, bridge: HostBridge, baseDir: String): View {
         activeBridge = bridge
         val initialConfig = MironConfigStore.load(bridge)
+        val memMgr = memoryManager ?: MironMemoryManager(bridge).also {
+            memoryManager = it
+        }
         val captureEngine = screenCaptureEngine ?: ScreenCaptureEngine(context.applicationContext, bridge).also {
             screenCaptureEngine = it
         }
         val router = OmniToolRouter(
             context = context,
             bridge = bridge,
+            memoryManager = memMgr,
             screenCaptureEngine = captureEngine,
             onToggleScreenStream = { enable ->
                 if (enable) {
@@ -126,6 +133,7 @@ class MironPlugin : PluginEntry() {
                 bridge = bridge,
                 scope = pluginScope,
                 toolRouter = router,
+                memoryManager = memMgr,
                 onStateChanged = { st, msg ->
                     sessionState.value = st
                     statusSubtitle.value = msg
@@ -153,7 +161,7 @@ class MironPlugin : PluginEntry() {
                         primary = Color(0xFF38BDF8)
                     )
                 ) {
-                    MironApp(context, bridge, initialConfig, router)
+                    MironApp(context, bridge, initialConfig, router, memMgr)
                 }
             }
         }
@@ -171,10 +179,12 @@ class MironPlugin : PluginEntry() {
         context: Context,
         bridge: HostBridge,
         initialConfig: MironConfig,
-        router: OmniToolRouter
+        router: OmniToolRouter,
+        memMgr: MironMemoryManager
     ) {
         var config by remember { mutableStateOf(initialConfig) }
         var showSettings by remember { mutableStateOf(false) }
+        var showBrainVault by remember { mutableStateOf(false) }
         var showLogsDialog by remember { mutableStateOf(false) }
         var showThoughts by remember { mutableStateOf(true) }
         var textInput by remember { mutableStateOf("") }
@@ -189,13 +199,12 @@ class MironPlugin : PluginEntry() {
         val freeDrag by isFreeDragMode
         val screenStreaming by isScreenStreaming
 
-        DisposableEffect(showSettings) {
+        DisposableEffect(showSettings, showBrainVault) {
             bridge.setOnBackPressedHandler {
-                if (showSettings) {
-                    showSettings = false
-                    true
-                } else {
-                    false
+                when {
+                    showSettings -> { showSettings = false; true }
+                    showBrainVault -> { showBrainVault = false; true }
+                    else -> false
                 }
             }
             onDispose {
@@ -236,6 +245,14 @@ class MironPlugin : PluginEntry() {
                 toolRouter = router,
                 onConfigUpdated = { config = it },
                 onBack = { showSettings = false }
+            )
+            return
+        }
+        if (showBrainVault) {
+            MironBrainScreen(
+                config = config,
+                memoryManager = memMgr,
+                onBack = { showBrainVault = false }
             )
             return
         }
@@ -295,6 +312,9 @@ class MironPlugin : PluginEntry() {
                         }
                         IconButton(onClick = { showLogsDialog = true }) {
                             Text("📋", fontSize = 16.sp)
+                        }
+                        IconButton(onClick = { showBrainVault = true }) {
+                            Text("🧠", fontSize = 16.sp)
                         }
 
                         IconButton(onClick = { showSettings = true }) {
