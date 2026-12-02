@@ -11,6 +11,14 @@
     "android.permission.VIBRATE",
     "android.permission.MODIFY_AUDIO_SETTINGS",
     "android.permission.POST_NOTIFICATIONS",
-    "android.permission.SYSTEM_ALERT_WINDOW"
+    "android.permission.SYSTEM_ALERT_WINDOW",
+    "android.permission.READ_SMS",
+    "android.permission.SEND_SMS",
+    "android.permission.READ_CONTACTS",
+    "android.permission.WRITE_CONTACTS",
+    "android.permission.READ_CALL_LOG",
+    "android.permission.CALL_PHONE",
+    "android.permission.READ_PHONE_STATE",
+    "android.permission.QUERY_ALL_PACKAGES"
   ]
 }
