@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import com.omni.hub.api.HostBridge
 import com.omni.plugin.miron.model.HudCardItem
-import com.omni.plugin.miron.model.HudCardKind
 import com.omni.plugin.miron.model.McpToolSchema
 import com.omni.plugin.miron.model.MironConfig
 import kotlinx.coroutines.CompletableDeferred
@@ -27,7 +26,7 @@ data class ToolExecutionOutcome(
 
 class OmniToolRouter(
     private val bridge: HostBridge,
-    private val onSpawnHudCard: ((HudCardItem) -> Unit)? = null,
+    private val onSpawnHudCards: ((List<HudCardItem>) -> Unit)? = null,
     private val onClearHud: (() -> Unit)? = null
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -87,31 +86,22 @@ class OmniToolRouter(
     fun buildGeminiToolsArray(config: MironConfig): JSONArray {
         val declarations = JSONArray()
 
-        // 0. Stark HUD Visuals (Native A2UI + Freeform Holo-Canvas)
+        // 0. Stark Holo-Canvas Visual Engine (Single Fullscreen or Multi-Panel Connected)
         if (config.starkHudEnabled) {
             declarations.put(fnDecl(
-                "render_native_hud",
-                "Spawn an interactive draggable native HUD card on the user's Stark Workspace. blocks_json must be a JSON array string of blocks: {\"type\":\"metric\",\"label\":\"...\",\"value\":\"...\",\"delta\":\"...\"}, {\"type\":\"progress\",\"label\":\"...\",\"value\":75}, {\"type\":\"bars\",\"title\":\"...\",\"items\":[{\"label\":\"...\",\"value\":10,\"display\":\"10\"}]}, {\"type\":\"checklist\",\"items\":[{\"text\":\"...\",\"checked\":false}]}, {\"type\":\"button_row\",\"buttons\":[{\"label\":\"...\",\"action_id\":\"...\"}]}, {\"type\":\"kv\",\"key\":\"...\",\"value\":\"...\"}, {\"type\":\"code\",\"text\":\"...\"}, {\"type\":\"text\",\"text\":\"...\"}, {\"type\":\"divider\"}.",
+                "render_holo_canvas",
+                "Render one or multiple connected bespoke dark-mode Tony Stark HTML/CSS/SVG/JS Holo-Canvas panels. For 1 visual pass title+html (renders fullscreen). For multiple connected visuals pass panels_json as a JSON array of objects: [{\"id\":\"p1\",\"title\":\"...\",\"subtitle\":\"...\",\"accent_color\":\"cyan\",\"html\":\"...\",\"connects_to\":[\"p2\"],\"connection_label\":\"feeds into\"}]. Inside JS call window.MironHUD.sendEvent('action_id', JSON.stringify(data)) when user taps buttons.",
                 props = JSONObject()
-                    .put("title", strProp("Card title"))
+                    .put("title", strProp("Visual title (required for single panel)"))
                     .put("subtitle", strProp("Short status subtitle"))
                     .put("accent_color", strProp("cyan, emerald, violet, amber, or red"))
-                    .put("blocks_json", strProp("JSON array string of UI blocks")),
-                required = listOf("title", "blocks_json")
-            ))
-            declarations.put(fnDecl(
-                "render_holo_canvas",
-                "Spawn a freeform draggable interactive HTML/CSS/SVG/JS Holo-Canvas card on the Stark Workspace for bespoke dashboards, custom charts, diagrams, or mini-apps. Inside JS, you can call window.MironHUD.sendEvent('action_id', JSON.stringify(data)) to notify Miron when the user taps something.",
-                props = JSONObject()
-                    .put("title", strProp("Holo-Canvas title"))
-                    .put("subtitle", strProp("Short subtitle"))
-                    .put("accent_color", strProp("cyan, emerald, violet, amber, or red"))
-                    .put("html", strProp("Self-contained HTML/CSS/SVG/JS snippet with dark #060B12 Stark aesthetic")),
-                required = listOf("title", "html")
+                    .put("html", strProp("Self-contained HTML/CSS/SVG/JS for single panel (#060B12 Stark theme)"))
+                    .put("panels_json", strProp("Optional JSON array string of multiple connected Holo-Canvas panels"))
+                    .put("replace_existing", strProp("true to replace current HUD panels, false to append (default true)"))
             ))
             declarations.put(fnDecl(
                 "clear_hud",
-                "Clear all spawned cards from the Stark HUD workspace.",
+                "Clear all spawned Holo-Canvas panels from the workspace.",
                 props = JSONObject()
             ))
         }
@@ -272,7 +262,6 @@ class OmniToolRouter(
         config: MironConfig
     ): ToolExecutionOutcome {
         return when (name) {
-            "render_native_hud" -> execNativeHud(args)
             "render_holo_canvas" -> execHoloCanvas(args)
             "clear_hud" -> {
                 mainHandler.post { onClearHud?.invoke() }
@@ -353,43 +342,57 @@ class OmniToolRouter(
         }
     }
 
-    private fun execNativeHud(args: JSONObject): ToolExecutionOutcome {
-        val title = args.optString("title", "Stark HUD")
-        val subtitle = args.optString("subtitle", "")
-        val accent = args.optString("accent_color", "cyan")
-        val rawBlocks = when (val b = args.opt("blocks_json")) {
-            is JSONArray -> b.toString()
-            else -> args.optString("blocks_json", "[]")
-        }
-        val card = HudCardItem(
-            id = "hud_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
-            title = title,
-            subtitle = subtitle,
-            kind = HudCardKind.NATIVE_A2UI,
-            accentColor = accent,
-            blocksJson = rawBlocks
-        )
-        MironLogBuffer.log(bridge, "HUD_NATIVE", "Spawned '$title'")
-        mainHandler.post { onSpawnHudCard?.invoke(card) }
-        return wrapOutcome("render_native_hud", """{"status":"displayed","card_id":"${card.id}","title":"$title"}""")
-    }
-
     private fun execHoloCanvas(args: JSONObject): ToolExecutionOutcome {
-        val title = args.optString("title", "Holo-Canvas")
-        val subtitle = args.optString("subtitle", "")
-        val accent = args.optString("accent_color", "cyan")
-        val html = args.optString("html", "")
-        val card = HudCardItem(
-            id = "holo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
-            title = title,
-            subtitle = subtitle,
-            kind = HudCardKind.HOLO_WEB,
-            accentColor = accent,
-            htmlContent = html
-        )
-        MironLogBuffer.log(bridge, "HUD_HOLO", "Spawned '$title' (${html.length} chars)")
-        mainHandler.post { onSpawnHudCard?.invoke(card) }
-        return wrapOutcome("render_holo_canvas", """{"status":"displayed","card_id":"${card.id}","title":"$title"}""")
+        val replaceExisting = args.optString("replace_existing", "true") != "false" && args.optBoolean("replace_existing", true)
+        val spawned = mutableListOf<HudCardItem>()
+
+        val rawPanels = args.opt("panels_json")
+        val panelsArr = when (rawPanels) {
+            is JSONArray -> rawPanels
+            is String -> runCatching { if (rawPanels.trim().startsWith("[")) JSONArray(rawPanels) else null }.getOrNull()
+            else -> null
+        }
+
+        if (panelsArr != null && panelsArr.length() > 0) {
+            for (i in 0 until panelsArr.length()) {
+                val p = panelsArr.optJSONObject(i) ?: continue
+                val connArr = p.optJSONArray("connects_to")
+                val connList = if (connArr != null) {
+                    (0 until connArr.length()).mapNotNull { connArr.optString(it).takeIf { s -> s.isNotBlank() } }
+                } else emptyList()
+
+                spawned.add(
+                    HudCardItem(
+                        id = p.optString("id", "holo_${System.currentTimeMillis()}_$i").ifBlank { "holo_${System.currentTimeMillis()}_$i" },
+                        title = p.optString("title", "Holo Panel ${i + 1}"),
+                        subtitle = p.optString("subtitle", ""),
+                        accentColor = p.optString("accent_color", "cyan"),
+                        htmlContent = p.optString("html", ""),
+                        connectsTo = connList,
+                        connectionLabel = p.optString("connection_label", "")
+                    )
+                )
+            }
+        } else {
+            val title = args.optString("title", "Holo-Canvas")
+            val html = args.optString("html", "")
+            spawned.add(
+                HudCardItem(
+                    id = "holo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
+                    title = title,
+                    subtitle = args.optString("subtitle", ""),
+                    accentColor = args.optString("accent_color", "cyan"),
+                    htmlContent = html
+                )
+            )
+        }
+
+        MironLogBuffer.log(bridge, "HUD_HOLO", "Rendered ${spawned.size} panel(s) replace=$replaceExisting")
+        mainHandler.post {
+            if (replaceExisting) onClearHud?.invoke()
+            onSpawnHudCards?.invoke(spawned)
+        }
+        return wrapOutcome("render_holo_canvas", """{"status":"displayed","panel_count":${spawned.size}}""")
     }
     private fun wrapOutcome(name: String, raw: String): ToolExecutionOutcome {
         return ToolExecutionOutcome(
