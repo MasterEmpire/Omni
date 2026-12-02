@@ -973,6 +973,12 @@ item {
                                     checked = draft.agentVisionEnabled,
                                     onCheckedChange = { saveDraft(draft.copy(agentVisionEnabled = it)) }
                                 )
+                                SwitchSettingRow(
+                                    title = "🧠 Cognitive Memory & Sessions",
+                                    subtitle = "Working/Semantic boot recall, Shortcuts catalog & rolling summaries",
+                                    checked = draft.memoryEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(memoryEnabled = it)) }
+                                )
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
