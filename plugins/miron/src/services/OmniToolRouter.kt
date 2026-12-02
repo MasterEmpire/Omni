@@ -33,6 +33,7 @@ data class ToolExecutionOutcome(
 class OmniToolRouter(
     private val context: Context,
     private val bridge: HostBridge,
+    private val memoryManager: MironMemoryManager? = null,
     private val screenCaptureEngine: ScreenCaptureEngine? = null,
     private val onToggleScreenStream: ((Boolean) -> Unit)? = null,
     private val onPushVideoFrame: ((ByteArray) -> Unit)? = null,
@@ -344,6 +345,43 @@ class OmniToolRouter(
                 required = listOf("action")
             ))
         }
+        // 5E. Cognitive Memory & Session Continuity Tools
+        if (config.memoryEnabled && memoryManager != null) {
+            declarations.put(fnDecl(
+                "memory_recall",
+                "Retrieve full details from Miron's memory: pass `id` from the Procedural or Episodic catalog to get full playbook steps/story, or search by `query` and `type` ('all', 'semantic', 'episodic', 'procedural', 'working', 'sessions').",
+                props = JSONObject()
+                    .put("id", strProp("Exact memory ID from boot catalog e.g. 'p_1234'"))
+                    .put("query", strProp("Keyword search query"))
+                    .put("type", strProp("all, semantic, episodic, procedural, working, or sessions"))
+                    .put("limit", intProp("Max results (default 10)"))
+            ))
+            declarations.put(fnDecl(
+                "memory_manage",
+                "Save, update, pin, or delete cognitive memories. STRICT WORTHINESS RULE: only save reusable multi-step shortcuts ('procedural' with verified steps_json + worthiness_reason), meaningful milestones ('episodic'), user facts/preferences ('semantic'), or active task state ('working'). Never save trivial chatter.",
+                props = JSONObject()
+                    .put("action", strProp("save, update, delete, pin, unpin, or clear_working"))
+                    .put("id", strProp("Optional memory ID (required for delete/pin)"))
+                    .put("memory_type", strProp("working, semantic, episodic, or procedural"))
+                    .put("title", strProp("Concise title"))
+                    .put("content", strProp("Detailed summary, preference, or task state"))
+                    .put("steps_json", strProp("JSON array string of verified ordered steps (required for procedural shortcuts)"))
+                    .put("tags", strProp("Comma-separated tags e.g. 'telegram,contacts'"))
+                    .put("importance", intProp("1 to 10 (episodic/procedural < 4 rejected)"))
+                    .put("pinned", boolProp("true for permanent high-priority semantic rules"))
+                    .put("worthiness_reason", strProp("Why this is genuinely worth remembering long-term")),
+                required = listOf("action")
+            ))
+            declarations.put(fnDecl(
+                "session_checkpoint",
+                "Update the current session's rolling summary, completed actions, and open loops mid-conversation.",
+                props = JSONObject()
+                    .put("summary", strProp("Concise rolling summary of progress so far"))
+                    .put("completed_actions", strProp("Comma-separated list of checks/tasks already done"))
+                    .put("open_loops", strProp("Comma-separated list of pending items")),
+                required = listOf("summary")
+            ))
+        }
 
         // 6. Supabase Direct Connector
         if (config.supabaseDirectEnabled && config.supabaseUrl.isNotBlank() && config.supabaseAnonKey.isNotBlank()) {
@@ -413,7 +451,7 @@ class OmniToolRouter(
         args: JSONObject,
         config: MironConfig
     ): ToolExecutionOutcome {
-        return when (name) {
+        val outcome = when (name) {
             "render_holo_canvas" -> execHoloCanvas(args)
             "clear_hud" -> {
                 mainHandler.post { onClearHud?.invoke() }
@@ -568,6 +606,26 @@ class OmniToolRouter(
                 includeTree = args.optBoolean("include_tree", true)
             )
             "agent_act" -> execAgentAct(args)
+            "memory_recall" -> {
+                val res = memoryManager?.recall(
+                    config,
+                    args.optString("query", ""),
+                    args.optString("type", "all"),
+                    args.optString("id", ""),
+                    args.optInt("limit", 10)
+                ) ?: """{"error":"Memory manager unavailable"}"""
+                wrapOutcome(name, res)
+            }
+            "memory_manage" -> {
+                val res = memoryManager?.manageMemory(config, args) ?: """{"error":"Memory manager unavailable"}"""
+                wrapOutcome(name, res)
+            }
+            "session_checkpoint" -> {
+                val comp = args.optString("completed_actions", "").split(',').map { it.trim() }.filter { it.isNotBlank() }
+                val loops = args.optString("open_loops", "").split(',').map { it.trim() }.filter { it.isNotBlank() }
+                val res = memoryManager?.updateCheckpoint(config, args.optString("summary", ""), comp, loops) ?: """{"error":"Unavailable"}"""
+                wrapOutcome(name, res)
+            }
             "supabase_query_table" -> {
                 val res = SupabaseKeyVault.executeQuery(
                     config,
@@ -631,6 +689,8 @@ class OmniToolRouter(
                 }
             }
         }
+        memoryManager?.recordToolAction(name, outcome.summaryText)
+        return outcome
     }
 
     private fun execHoloCanvas(args: JSONObject): ToolExecutionOutcome {
