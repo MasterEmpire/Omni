@@ -203,7 +203,8 @@ class OmniToolRouter(
             val decl = JSONObject().apply {
                 put("name", mcpTool.geminiName)
                 put("description", mcpTool.description)
-                put("parameters", JSONObject(mcpTool.parametersJson))
+                put("behavior", "NON_BLOCKING")
+                put("parametersJsonSchema", JSONObject(mcpTool.parametersJson))
             }
             declarations.put(decl)
         }
@@ -213,9 +214,11 @@ class OmniToolRouter(
             try {
                 val arr = JSONArray(config.customToolsJson.trim())
                 for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    if (obj.optString("name").isNotBlank()) {
-                        declarations.put(obj)
+                    val rawObj = arr.optJSONObject(i) ?: continue
+                    if (rawObj.optString("name").isNotBlank()) {
+                        val copy = JSONObject(rawObj.toString())
+                        if (!copy.has("behavior")) copy.put("behavior", "NON_BLOCKING")
+                        declarations.put(copy)
                     }
                 }
             } catch (_: Exception) {}
@@ -291,7 +294,7 @@ class OmniToolRouter(
                         val connectUrl = McpClient.extractConnectUrl(rawResult)
                         ToolExecutionOutcome(
                             toolName = name,
-                            responseJson = JSONObject().put("result", rawResult.take(14000)),
+                            responseJson = JSONObject().put("output", rawResult.take(14000)),
                             summaryText = rawResult.take(260),
                             connectUrl = connectUrl
                         )
@@ -312,7 +315,7 @@ class OmniToolRouter(
     private fun wrapOutcome(name: String, raw: String): ToolExecutionOutcome {
         return ToolExecutionOutcome(
             toolName = name,
-            responseJson = JSONObject().put("result", raw.take(14000)),
+            responseJson = JSONObject().put("output", raw.take(14000)),
             summaryText = raw.take(260)
         )
     }
@@ -522,15 +525,17 @@ class OmniToolRouter(
         props: JSONObject,
         required: List<String> = emptyList()
     ): JSONObject {
-        val params = JSONObject().apply {
-            put("type", "OBJECT")
-            put("properties", props)
-            if (required.isNotEmpty()) put("required", JSONArray(required))
-        }
         return JSONObject().apply {
             put("name", name)
             put("description", description)
-            put("parameters", params)
+            put("behavior", "NON_BLOCKING")
+            if (props.length() > 0) {
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", props)
+                    if (required.isNotEmpty()) put("required", JSONArray(required))
+                })
+            }
         }
     }
 
