@@ -1,0 +1,134 @@
+package com.omni.plugin.miron.storage
+
+import com.omni.hub.api.HostBridge
+import com.omni.plugin.miron.model.CustomMcpServer
+import com.omni.plugin.miron.model.MironConfig
+import org.json.JSONArray
+import org.json.JSONObject
+
+object MironConfigStore {
+    private const val CONFIG_FILE = "miron_config.json"
+
+    fun load(bridge: HostBridge): MironConfig {
+        return try {
+            val bytes = bridge.readFile(CONFIG_FILE) ?: return MironConfig()
+            val obj = JSONObject(String(bytes, Charsets.UTF_8))
+
+            val appsArr = obj.optJSONArray("composioAppsEnabled")
+            val appsSet = if (appsArr != null) {
+                (0 until appsArr.length()).mapNotNull { appsArr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+            } else {
+                setOf("gmail", "googledrive", "googlecalendar", "github", "notion")
+            }
+
+            val mcpArr = obj.optJSONArray("customMcpServers") ?: JSONArray()
+            val mcpList = mutableListOf<CustomMcpServer>()
+            for (i in 0 until mcpArr.length()) {
+                val m = mcpArr.optJSONObject(i) ?: continue
+                mcpList.add(
+                    CustomMcpServer(
+                        id = m.optString("id", "mcp_$i"),
+                        name = m.optString("name", "Custom MCP"),
+                        url = m.optString("url", ""),
+                        authHeaderName = m.optString("authHeaderName", "Authorization"),
+                        authHeaderValue = m.optString("authHeaderValue", ""),
+                        enabled = m.optBoolean("enabled", true)
+                    )
+                )
+            }
+
+            MironConfig(
+                supabaseUrl = obj.optString("supabaseUrl", ""),
+                supabaseAnonKey = obj.optString("supabaseAnonKey", ""),
+                leaseRpcName = obj.optString("leaseRpcName", "lease_gemini_api_key").ifBlank { "lease_gemini_api_key" },
+                fallbackGeminiKey = obj.optString("fallbackGeminiKey", ""),
+                modelId = obj.optString("modelId", "gemini-3.8-live-extended-thinking"),
+                thinkingLevel = obj.optString("thinkingLevel", "MEDIUM"),
+                voiceName = obj.optString("voiceName", "Fenrir"),
+                backgroundKeepAlive = obj.optBoolean("backgroundKeepAlive", true),
+                activePresetName = obj.optString("activePresetName", "Miron Classic"),
+                systemInstruction = obj.optString("systemInstruction", MironConfig.DEFAULT_MIRON_INSTRUCTION),
+                customToolsJson = obj.optString("customToolsJson", "[]"),
+                customToolsEnabled = obj.optBoolean("customToolsEnabled", true),
+                composioEnabled = obj.optBoolean("composioEnabled", false),
+                composioMcpUrl = obj.optString("composioMcpUrl", "https://connect.composio.dev/mcp").ifBlank { "https://connect.composio.dev/mcp" },
+                composioConsumerKey = obj.optString("composioConsumerKey", ""),
+                composioAppsEnabled = appsSet,
+                supabaseDirectEnabled = obj.optBoolean("supabaseDirectEnabled", false),
+                omniNotesEnabled = obj.optBoolean("omniNotesEnabled", true),
+                ethiopianCalendarEnabled = obj.optBoolean("ethiopianCalendarEnabled", true),
+                deviceControlEnabled = obj.optBoolean("deviceControlEnabled", true),
+                webFetchEnabled = obj.optBoolean("webFetchEnabled", true),
+                nexusPythonEnabled = obj.optBoolean("nexusPythonEnabled", true),
+                customMcpServers = mcpList
+            )
+        } catch (e: Exception) {
+            bridge.log("MIRON_STORE_ERR", "Failed loading config: ${e.message}")
+            MironConfig()
+        }
+    }
+
+    fun save(bridge: HostBridge, config: MironConfig) {
+        try {
+            val obj = JSONObject().apply {
+                put("supabaseUrl", config.supabaseUrl.trim())
+                put("supabaseAnonKey", config.supabaseAnonKey.trim())
+                put("leaseRpcName", config.leaseRpcName.trim().ifBlank { "lease_gemini_api_key" })
+                put("fallbackGeminiKey", config.fallbackGeminiKey.trim())
+                put("modelId", config.modelId)
+                put("thinkingLevel", config.thinkingLevel)
+                put("voiceName", config.voiceName)
+                put("backgroundKeepAlive", config.backgroundKeepAlive)
+                put("activePresetName", config.activePresetName)
+                put("systemInstruction", config.systemInstruction)
+                put("customToolsJson", config.customToolsJson)
+                put("customToolsEnabled", config.customToolsEnabled)
+                put("composioEnabled", config.composioEnabled)
+                put("composioMcpUrl", config.composioMcpUrl.trim())
+                put("composioConsumerKey", config.composioConsumerKey.trim())
+                put("composioAppsEnabled", JSONArray(config.composioAppsEnabled.toList()))
+                put("supabaseDirectEnabled", config.supabaseDirectEnabled)
+                put("omniNotesEnabled", config.omniNotesEnabled)
+                put("ethiopianCalendarEnabled", config.ethiopianCalendarEnabled)
+                put("deviceControlEnabled", config.deviceControlEnabled)
+                put("webFetchEnabled", config.webFetchEnabled)
+                put("nexusPythonEnabled", config.nexusPythonEnabled)
+
+                val mcpArr = JSONArray()
+                config.customMcpServers.forEach { s ->
+                    mcpArr.put(JSONObject().apply {
+                        put("id", s.id)
+                        put("name", s.name)
+                        put("url", s.url)
+                        put("authHeaderName", s.authHeaderName)
+                        put("authHeaderValue", s.authHeaderValue)
+                        put("enabled", s.enabled)
+                    })
+                }
+                put("customMcpServers", mcpArr)
+            }
+            bridge.saveFile(CONFIG_FILE, obj.toString(2).toByteArray(Charsets.UTF_8))
+        } catch (e: Exception) {
+            bridge.log("MIRON_STORE_ERR", "Failed saving config: ${e.message}")
+        }
+    }
+
+    fun validateCustomToolsJson(raw: String): Pair<Boolean, String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "[]") return true to "0 custom tools"
+        return try {
+            val arr = JSONArray(trimmed)
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i)
+                    ?: return false to "Entry #$i must be a JSON object"
+                val name = item.optString("name", "")
+                if (name.isBlank() || !name.matches(Regex("^[a-zA-Z_][a-zA-Z0-9_]*$"))) {
+                    return false to "Entry #$i invalid 'name' (use letters, digits, underscores)"
+                }
+            }
+            true to "${arr.length()} valid tool(s)"
+        } catch (e: Exception) {
+            false to (e.message?.take(80) ?: "Invalid JSON array")
+        }
+    }
+}
