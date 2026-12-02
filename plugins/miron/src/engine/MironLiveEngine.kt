@@ -315,53 +315,61 @@ class MironLiveEngine(
                         continue
                     }
 
-                    // Handle Asynchronous Tool Calls
+                    // Handle Asynchronous Tool Calls (gate mic audio to prevent 1008 race condition)
                     if (msg.has("toolCall")) {
                         val toolCallObj = msg.optJSONObject("toolCall")
                         val fnCalls = toolCallObj?.optJSONArray("functionCalls")
                         MironLogBuffer.log(bridge, "TOOL_CALL", toolCallObj?.toString() ?: "empty")
                         if (fnCalls != null && fnCalls.length() > 0) {
+                            activeToolCount.incrementAndGet()
                             updateState(MironSessionState.THINKING, "Running ${fnCalls.length()} tool(s)...")
                             launch(Dispatchers.IO) {
-                                val responses = JSONArray()
-                                for (i in 0 until fnCalls.length()) {
-                                    val fc = fnCalls.optJSONObject(i) ?: continue
-                                    val callId = fc.optString("id", "call_$i")
-                                    val fnName = fc.optString("name", "")
-                                    val fnArgs = fc.optJSONObject("args") ?: JSONObject()
-
-                                    emitFeed(
-                                        FeedItemType.TOOL_CALL,
-                                        "Executing $fnName",
-                                        fnArgs.toString().take(220)
-                                    )
-
-                                    val outcome = toolRouter.executeToolCall(fnName, fnArgs, config)
-
-                                    emitFeed(
-                                        FeedItemType.TOOL_RESULT,
-                                        "Result • $fnName",
-                                        outcome.summaryText,
-                                        actionUrl = outcome.connectUrl,
-                                        actionLabel = if (outcome.connectUrl != null) "Tap to Connect App" else null
-                                    )
-
-                                    responses.put(JSONObject().apply {
-                                        put("id", callId)
-                                        put("name", fnName)
-                                        put("response", outcome.responseJson)
-                                    })
-                                }
-                                val respPayload = JSONObject().put(
-                                    "toolResponse",
-                                    JSONObject().put("functionResponses", responses)
-                                ).toString()
                                 try {
+                                    val responses = JSONArray()
+                                    for (i in 0 until fnCalls.length()) {
+                                        val fc = fnCalls.optJSONObject(i) ?: continue
+                                        val callId = fc.optString("id", "call_$i")
+                                        val fnName = fc.optString("name", "")
+                                        val fnArgs = fc.optJSONObject("args") ?: JSONObject()
+
+                                        emitFeed(
+                                            FeedItemType.TOOL_CALL,
+                                            "Executing $fnName",
+                                            fnArgs.toString().take(220)
+                                        )
+
+                                        val outcome = toolRouter.executeToolCall(fnName, fnArgs, config)
+                                        val btnLabel = when {
+                                            outcome.connectUrl == "omni://notification_settings" -> "Enable Notification Access"
+                                            outcome.connectUrl != null -> "Tap to Connect App"
+                                            else -> null
+                                        }
+
+                                        emitFeed(
+                                            FeedItemType.TOOL_RESULT,
+                                            "Result • $fnName",
+                                            outcome.summaryText,
+                                            actionUrl = outcome.connectUrl,
+                                            actionLabel = btnLabel
+                                        )
+
+                                        responses.put(JSONObject().apply {
+                                            put("id", callId)
+                                            put("name", fnName)
+                                            put("response", outcome.responseJson)
+                                        })
+                                    }
+                                    val respPayload = JSONObject().put(
+                                        "toolResponse",
+                                        JSONObject().put("functionResponses", responses)
+                                    ).toString()
                                     sendFrame(out, 0x01, respPayload.toByteArray(Charsets.UTF_8))
+                                    MironLogBuffer.log(bridge, "TOOL_RESP", "Sent ${responses.length()} response(s)")
                                 } catch (e: Exception) {
                                     bridge.log("MIRON_WS_ERR", "Failed sending toolResponse: ${e.message}")
+                                } finally {
+                                    activeToolCount.updateAndGet { (it - 1).coerceAtLeast(0) }
                                 }
-                                MironLogBuffer.log(bridge, "TOOL_RESP", "Sent ${responses.length()} response(s)")
                             }
                         }
                     }
