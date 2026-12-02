@@ -59,7 +59,7 @@ object McpClient {
                 if (origName.isEmpty()) continue
                 val desc = t.optString("description", "MCP tool $origName").take(600)
                 val inputSchema = t.optJSONObject("inputSchema")
-                val sanitizedSchema = sanitizeSchemaForGemini(inputSchema)
+                val sanitizedSchema = cleanRawJsonSchema(inputSchema)
 
                 val safePrefix = endpoint.serverId.replace(Regex("[^a-zA-Z0-9_]"), "_")
                 val safeTool = origName.replace(Regex("[^a-zA-Z0-9_]"), "_")
@@ -83,11 +83,13 @@ object McpClient {
 
             McpSyncResult(true, parsed, "Synced ${parsed.size} tool(s) from ${endpoint.serverName}")
         } catch (e: Exception) {
+            MironLogBuffer.log(null, "MCP_ERR", "Sync failed (${endpoint.serverName}): ${e.message}")
             McpSyncResult(false, emptyList(), e.message ?: "MCP sync failed")
         }
     }
 
     fun callTool(endpoint: McpEndpointConfig, toolName: String, arguments: JSONObject): String {
+        MironLogBuffer.log(null, "MCP_CALL", "${endpoint.serverName} -> $toolName args=${arguments.toString().take(300)}")
         return try {
             ensureInitialized(endpoint)
             val params = JSONObject().apply {
@@ -109,6 +111,7 @@ object McpClient {
             if (resp.has("error")) {
                 return JSONObject().put("error", resp.optJSONObject("error") ?: resp.opt("error")).toString()
             }
+            MironLogBuffer.log(null, "MCP_RES", "$toolName -> ${resp.toString().take(350)}")
 
             val resultObj = resp.optJSONObject("result")
             if (resultObj != null) {
@@ -226,6 +229,16 @@ object McpClient {
      * Strips JSON Schema keywords rejected by Gemini Live's OpenAPI subset
      * ($schema, additionalProperties, default, title, anyOf/oneOf nullable wrappers).
      */
+    fun cleanRawJsonSchema(raw: JSONObject?): JSONObject {
+        if (raw == null) {
+            return JSONObject().put("type", "object").put("properties", JSONObject())
+        }
+        val copy = JSONObject(raw.toString())
+        copy.remove("\$schema")
+        copy.remove("\$id")
+        if (!copy.has("type")) copy.put("type", "object")
+        return copy
+    }
     fun sanitizeSchemaForGemini(raw: JSONObject?): JSONObject {
         if (raw == null) {
             return JSONObject().apply {
