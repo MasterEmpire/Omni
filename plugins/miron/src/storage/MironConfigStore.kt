@@ -67,6 +67,13 @@ object MironConfigStore {
                 contactsEnabled = obj.optBoolean("contactsEnabled", true),
                 notificationsEnabled = obj.optBoolean("notificationsEnabled", true),
                 appsManagerEnabled = obj.optBoolean("appsManagerEnabled", true),
+                telegramEnabled = obj.optBoolean("telegramEnabled", true),
+                telegramApiId = obj.optString("telegramApiId", ""),
+                telegramApiHash = obj.optString("telegramApiHash", ""),
+                telegramPhone = obj.optString("telegramPhone", ""),
+                telegramSession = obj.optString("telegramSession", ""),
+                telegramUserLabel = obj.optString("telegramUserLabel", ""),
+                telegramEdgeUrl = obj.optString("telegramEdgeUrl", ""),
                 customMcpServers = mcpList
             )
         } catch (e: Exception) {
@@ -107,6 +114,13 @@ object MironConfigStore {
                 put("contactsEnabled", config.contactsEnabled)
                 put("notificationsEnabled", config.notificationsEnabled)
                 put("appsManagerEnabled", config.appsManagerEnabled)
+                put("telegramEnabled", config.telegramEnabled)
+                put("telegramApiId", config.telegramApiId.trim())
+                put("telegramApiHash", config.telegramApiHash.trim())
+                put("telegramPhone", config.telegramPhone.trim())
+                put("telegramSession", config.telegramSession.trim())
+                put("telegramUserLabel", config.telegramUserLabel.trim())
+                put("telegramEdgeUrl", config.telegramEdgeUrl.trim())
 
                 val mcpArr = JSONArray()
                 config.customMcpServers.forEach { s ->
