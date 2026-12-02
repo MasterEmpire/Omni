@@ -288,6 +288,22 @@ class OmniToolRouter(
                 required = listOf("action")
             ))
         }
+        // 5C. Personal Telegram MTProto Connector
+        if (config.telegramEnabled && config.telegramSession.isNotBlank()) {
+            declarations.put(fnDecl(
+                "telegram_manage",
+                "Access the user's personal Telegram account via MTProto: list recent/unread chats & channels, read chat history, search across all Telegram messages, or send/reply to messages.",
+                props = JSONObject()
+                    .put("action", strProp("list_chats, read_chat, search, send, or me"))
+                    .put("chat_id", strProp("Chat name, @username, 'me', or numeric chat ID (for read_chat or send)"))
+                    .put("query", strProp("Keyword filter (for list_chats, read_chat, or global search)"))
+                    .put("unread_only", boolProp("true to list only chats with unread messages"))
+                    .put("limit", intProp("Max chats or messages to return (default 25)"))
+                    .put("text", strProp("Message text to send (for send)"))
+                    .put("reply_to_id", intProp("Optional message ID to reply to (for send)")),
+                required = listOf("action")
+            ))
+        }
 
         // 6. Supabase Direct Connector
         if (config.supabaseDirectEnabled && config.supabaseUrl.isNotBlank() && config.supabaseAnonKey.isNotBlank()) {
@@ -468,6 +484,39 @@ class OmniToolRouter(
                         )
                     }
                 }
+            }
+            "telegram_manage" -> {
+                val act = args.optString("action", "list_chats").lowercase()
+                val reqObj = JSONObject().apply {
+                    when (act) {
+                        "me" -> put("action", "get_me")
+                        "read_chat" -> {
+                            put("action", "get_history")
+                            put("chatId", args.optString("chat_id", "me"))
+                            put("query", args.optString("query", ""))
+                            put("limit", args.optInt("limit", 25))
+                        }
+                        "search" -> {
+                            put("action", "search_messages")
+                            put("query", args.optString("query", ""))
+                            put("limit", args.optInt("limit", 25))
+                        }
+                        "send" -> {
+                            put("action", "send_message")
+                            put("chatId", args.optString("chat_id", "me"))
+                            put("text", args.optString("text", ""))
+                            if (args.has("reply_to_id")) put("replyToMessageId", args.optInt("reply_to_id"))
+                        }
+                        else -> {
+                            put("action", "list_dialogs")
+                            put("query", args.optString("query", ""))
+                            put("unreadOnly", args.optBoolean("unread_only", false))
+                            put("limit", args.optInt("limit", 25))
+                        }
+                    }
+                }
+                val res = TelegramMtprotoClient.invoke(bridge, config, reqObj)
+                wrapOutcome(name, res.toString())
             }
             "supabase_query_table" -> {
                 val res = SupabaseKeyVault.executeQuery(
