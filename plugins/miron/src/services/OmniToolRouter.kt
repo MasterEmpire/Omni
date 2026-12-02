@@ -35,6 +35,7 @@ class OmniToolRouter(
     private val bridge: HostBridge,
     private val memoryManager: MironMemoryManager? = null,
     private val screenCaptureEngine: ScreenCaptureEngine? = null,
+    private val onEndSessionRequested: (() -> Unit)? = null,
     private val onToggleScreenStream: ((Boolean) -> Unit)? = null,
     private val onPushVideoFrame: ((ByteArray) -> Unit)? = null,
     private val onSpawnHudCards: ((List<HudCardItem>) -> Unit)? = null,
@@ -116,6 +117,12 @@ class OmniToolRouter(
                 props = JSONObject()
             ))
         }
+        // Disconnect Session Tool
+        declarations.put(fnDecl(
+            "end_session",
+            "Disconnect and hang up the live voice session when the user asks to disconnect, hang up, stop listening, end the call/conversation, or says goodbye.",
+            props = JSONObject().put("farewell_message", strProp("Short natural parting remark before disconnecting"))
+        ))
         // 1. Omni Notes Connector
         if (config.omniNotesEnabled) {
             declarations.put(fnDecl(
@@ -456,6 +463,13 @@ class OmniToolRouter(
             "clear_hud" -> {
                 mainHandler.post { onClearHud?.invoke() }
                 wrapOutcome(name, """{"status":"cleared"}""")
+            }
+            "end_session" -> {
+                val farewell = args.optString("farewell_message", "Goodbye! Disconnecting now.")
+                mainHandler.postDelayed({
+                    onEndSessionRequested?.invoke()
+                }, 1400L)
+                wrapOutcome(name, JSONObject().put("status", "session_ended").put("farewell", farewell).toString())
             }
             "omni_notes_search" -> execNotesSearch(args.optString("query", ""))
             "omni_notes_create" -> execNotesCreate(args.optString("title", "Miron Note"), args.optString("content", ""))
