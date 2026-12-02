@@ -112,10 +112,18 @@ Deno.serve(async (req: Request) => {
       } catch (err) {
         if (tl.RpcError.is(err, "SESSION_PASSWORD_NEEDED")) {
           const updatedPending = await tg.exportSession();
+          let passwordHint = "";
+          try {
+            const pwdInfo = await tg.call({ _: "account.getPassword" });
+            passwordHint = pwdInfo?.hint ?? "";
+          } catch {
+            // ignore hint error
+          }
           return jsonResponse({
             ok: true,
             status: "need_password",
             pendingSession: updatedPending,
+            passwordHint,
           });
         }
         throw err;
@@ -123,7 +131,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "check_password") {
-      const password = String(body.password ?? "");
+      const password = String(body.password ?? "").replace(/[\r\n]+$/g, "");
       const pendingSession = String(body.pendingSession ?? "").trim();
       if (!password || !pendingSession) {
         return jsonResponse({ ok: false, error: "password and pendingSession are required" }, 400);
