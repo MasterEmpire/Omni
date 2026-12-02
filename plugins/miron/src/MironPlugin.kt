@@ -71,6 +71,7 @@ class MironPlugin : PluginEntry() {
     private val feedItems = mutableStateListOf<LiveFeedItem>()
     private val hudCards = mutableStateListOf<HudCardItem>()
     private val isHudMode = mutableStateOf(false)
+    private val isFreeDragMode = mutableStateOf(false)
 
     companion object {
         private const val FLOATING_ORB_TAG = "miron_floating_orb"
@@ -81,11 +82,15 @@ class MironPlugin : PluginEntry() {
         val initialConfig = MironConfigStore.load(bridge)
         val router = OmniToolRouter(
             bridge = bridge,
-            onSpawnHudCard = { card ->
-                val offsetStep = (hudCards.size % 5) * 28f
-                hudCards.add(card.copy(offsetX = 24f + offsetStep, offsetY = 24f + offsetStep))
-                isHudMode.value = true
-                bridge.vibrate(25L)
+            onSpawnHudCards = { cards ->
+                cards.forEach { card ->
+                    val offsetStep = (hudCards.size % 5) * 28f
+                    hudCards.add(card.copy(offsetX = 24f + offsetStep, offsetY = 24f + offsetStep))
+                }
+                if (cards.isNotEmpty()) {
+                    isHudMode.value = true
+                    bridge.vibrate(25L)
+                }
             },
             onClearHud = {
                 hudCards.clear()
@@ -157,6 +162,7 @@ class MironPlugin : PluginEntry() {
         val curSpk by speakerAmp
         val muted by isMuted
         val hudMode by isHudMode
+        val freeDrag by isFreeDragMode
 
         DisposableEffect(showSettings) {
             bridge.setOnBackPressedHandler {
@@ -310,6 +316,11 @@ class MironPlugin : PluginEntry() {
                             Text(curStatus, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text("Drag cards by header • Tap ⤢ to expand", color = Color(0xFF64748B), fontSize = 10.sp)
                         }
+                        if (curState == MironSessionState.SPEAKING) {
+                            TextButton(onClick = { liveEngine?.interruptSpeech() }) {
+                                Text("✋", fontSize = 14.sp)
+                            }
+                        }
                         if (isConnected) {
                             TextButton(onClick = {
                                 isMuted.value = liveEngine?.toggleMute() ?: false
@@ -331,6 +342,8 @@ class MironPlugin : PluginEntry() {
                     MironHudWorkspace(
                         bridge = bridge,
                         cards = hudCards,
+                        isFreeDragMode = freeDrag,
+                        onToggleFreeDrag = { isFreeDragMode.value = !freeDrag },
                         onMoveCard = { id, dx, dy, maxW, maxH ->
                             val idx = hudCards.indexOfFirst { it.id == id }
                             if (idx >= 0) {
@@ -437,6 +450,16 @@ class MironPlugin : PluginEntry() {
                                     )
                                 }
                             }
+                            if (curState == MironSessionState.SPEAKING) {
+                                OutlinedButton(
+                                    onClick = { liveEngine?.interruptSpeech() },
+                                    border = BorderStroke(1.dp, Color(0xFFEF4444)),
+                                    shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    Text("✋ Stop", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                             OutlinedButton(
                                 onClick = {
                                     val nextSpk = !config.useLoudspeaker
@@ -500,13 +523,27 @@ class MironPlugin : PluginEntry() {
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
-                        Text(
-                            text = "$activeCount Connectors Armed",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { showSettings = true }
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (feedItems.isNotEmpty()) {
+                                Text(
+                                    text = "🗑️ Clear",
+                                    color = Color(0xFFF87171),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable {
+                                        feedItems.clear()
+                                        bridge.showToast("Chat cleared")
+                                    }
+                                )
+                            }
+                            Text(
+                                text = "$activeCount Connectors Armed",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { showSettings = true }
+                            )
+                        }
                     }
 
                     // Live Feed (Transcripts, Thoughts, Tool Calls)
