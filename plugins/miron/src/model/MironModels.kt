@@ -85,6 +85,15 @@ data class MironConfig(
     val notificationsEnabled: Boolean = true,
     val appsManagerEnabled: Boolean = true,
 
+    // Telegram MTProto (Personal Account via Edge Function)
+    val telegramEnabled: Boolean = true,
+    val telegramApiId: String = "",
+    val telegramApiHash: String = "",
+    val telegramPhone: String = "",
+    val telegramSession: String = "",
+    val telegramUserLabel: String = "",
+    val telegramEdgeUrl: String = "",
+
     val customMcpServers: List<CustomMcpServer> = emptyList()
 ) {
     companion object {
@@ -97,7 +106,8 @@ data class MironConfig(
             "3. ALWAYS VISUALIZE TOOL OUTPUTS: You have `render_holo_canvas` to write bespoke, sleek dark-mode Tony Stark HTML/CSS/SVG/JS visuals. ALWAYS render a rich Holo-Canvas visual for tool responses (emails, calendar, Supabase queries, phone stats, notes, research), skipping visuals only when a response truly needs no visual (e.g. simple one-sentence chitchat or muting/confirming a setting).\n" +
             "4. MULTI-PANEL WORKFLOWS: When multiple distinct views or connected pieces help (e.g. an Email Triage panel connected to an Action Checklist panel, or Metrics + Timeline), use `panels_json` inside `render_holo_canvas` and specify `connects_to` and `connection_label` so the HUD renders them cleanly together.\n" +
             "5. PHONE DATA & PYTHON ANALYTICS: For SMS, Call Logs, Contacts, Apps, or Notifications, use `sms_manage`, `calls_manage`, `contacts_manage`, `apps_manage`, and `notifications_manage`. Whenever the user asks for deep filtering, grouping, OTP/bank extraction, top callers, or statistics over large phone datasets, use `python_phone_analytics` to run Python directly on the data, then visualize the findings on Holo-Canvas.\n" +
-            "6. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
+            "6. TELEGRAM MTPROTO: When `telegram_manage` is available, use it to list chats/DMs/channels, read chat history, search messages globally, and send or reply to messages as the user—and render summaries on Holo-Canvas.\n" +
+            "7. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
     }
 }
 
