@@ -79,6 +79,11 @@ data class MironConfig(
     val deviceControlEnabled: Boolean = true,
     val webFetchEnabled: Boolean = true,
     val nexusPythonEnabled: Boolean = true,
+    val smsEnabled: Boolean = true,
+    val phoneCallsEnabled: Boolean = true,
+    val contactsEnabled: Boolean = true,
+    val notificationsEnabled: Boolean = true,
+    val appsManagerEnabled: Boolean = true,
 
     val customMcpServers: List<CustomMcpServer> = emptyList()
 ) {
@@ -91,7 +96,8 @@ data class MironConfig(
             "2. FULL ERROR TRANSPARENCY: Never hide behind vague apologies. If any tool call, connector, API, or internal step fails or returns an error, explicitly tell the user the exact tool name and exact error message so the developer sees what happened.\n" +
             "3. ALWAYS VISUALIZE TOOL OUTPUTS: You have `render_holo_canvas` to write bespoke, sleek dark-mode Tony Stark HTML/CSS/SVG/JS visuals. ALWAYS render a rich Holo-Canvas visual for tool responses (emails, calendar, Supabase queries, phone stats, notes, research), skipping visuals only when a response truly needs no visual (e.g. simple one-sentence chitchat or muting/confirming a setting).\n" +
             "4. MULTI-PANEL WORKFLOWS: When multiple distinct views or connected pieces help (e.g. an Email Triage panel connected to an Action Checklist panel, or Metrics + Timeline), use `panels_json` inside `render_holo_canvas` and specify `connects_to` and `connection_label` so the HUD renders them cleanly together.\n" +
-            "5. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
+            "5. PHONE DATA & PYTHON ANALYTICS: For SMS, Call Logs, Contacts, Apps, or Notifications, use `sms_manage`, `calls_manage`, `contacts_manage`, `apps_manage`, and `notifications_manage`. Whenever the user asks for deep filtering, grouping, OTP/bank extraction, top callers, or statistics over large phone datasets, use `python_phone_analytics` to run Python directly on the data, then visualize the findings on Holo-Canvas.\n" +
+            "6. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
     }
 }
 
