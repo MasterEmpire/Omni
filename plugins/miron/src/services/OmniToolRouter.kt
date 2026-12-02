@@ -1,8 +1,10 @@
 package com.omni.plugin.miron.services
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.omni.hub.api.HostBridge
+import com.omni.hub.api.NotificationDispatcher
 import com.omni.plugin.miron.model.HudCardItem
 import com.omni.plugin.miron.model.McpToolSchema
 import com.omni.plugin.miron.model.MironConfig
@@ -25,6 +27,7 @@ data class ToolExecutionOutcome(
 )
 
 class OmniToolRouter(
+    private val context: Context,
     private val bridge: HostBridge,
     private val onSpawnHudCards: ((List<HudCardItem>) -> Unit)? = null,
     private val onClearHud: (() -> Unit)? = null
@@ -183,13 +186,106 @@ class OmniToolRouter(
             ))
         }
 
-        // 5. Nexus Python Engine
+        // 5. Nexus Python Engine & Phone Data Analytics
         if (config.nexusPythonEnabled && bridge.isPythonEngineAvailable()) {
             declarations.put(fnDecl(
                 "run_python_code",
                 "Execute Python code locally via the Nexus Python Microkernel for math, data processing, or scripting.",
                 props = JSONObject().put("code", strProp("Valid Python 3 code to run")),
                 required = listOf("code")
+            ))
+            declarations.put(fnDecl(
+                "python_phone_analytics",
+                "Run real Python 3 analytics over the user's phone dataset (`sms`, `calls`, `contacts`, `apps`, or `notifications`). The variable `data` (a Python list of dicts) is pre-loaded automatically at the top of your script! Use print() to output results.",
+                props = JSONObject()
+                    .put("dataset", strProp("sms, calls, contacts, apps, or notifications"))
+                    .put("python_code", strProp("Python 3 script analyzing `data` and printing JSON or summary text"))
+                    .put("days_ago", intProp("Optional filter for last N days (for sms/calls)"))
+                    .put("limit", intProp("Max rows to load into Python (default 400, max 1200)")),
+                required = listOf("dataset", "python_code")
+            ))
+        }
+
+        // 5B. SMS, Call Logs, Contacts, Notifications & Apps Manager
+        if (config.smsEnabled) {
+            declarations.put(fnDecl(
+                "sms_manage",
+                "Query/filter SMS messages or send an SMS.",
+                props = JSONObject()
+                    .put("action", strProp("query or send"))
+                    .put("folder", strProp("all, inbox, or sent"))
+                    .put("query", strProp("Keyword in body or sender"))
+                    .put("sender", strProp("Filter by sender name or phone number"))
+                    .put("unread_only", boolProp("true to return only unread SMS"))
+                    .put("days_ago", intProp("Optional lookback days"))
+                    .put("limit", intProp("Max SMS to return (default 35)"))
+                    .put("to", strProp("Recipient contact name or phone number (for send)"))
+                    .put("message", strProp("SMS message text (for send)"))
+                    .put("direct", boolProp("true to send directly via SmsManager, false to open SMS app")),
+                required = listOf("action")
+            ))
+        }
+
+        if (config.phoneCallsEnabled) {
+            declarations.put(fnDecl(
+                "calls_manage",
+                "Filter/inspect call logs or place/dial a phone call.",
+                props = JSONObject()
+                    .put("action", strProp("query or call"))
+                    .put("call_type", strProp("all, incoming, outgoing, missed, or rejected"))
+                    .put("query", strProp("Filter by contact name or phone number"))
+                    .put("days_ago", intProp("Optional lookback days"))
+                    .put("min_duration_sec", intProp("Minimum call duration in seconds"))
+                    .put("limit", intProp("Max call records (default 40)"))
+                    .put("target", strProp("Contact name or number (for call)"))
+                    .put("direct", boolProp("true to dial immediately, false to open dialer")),
+                required = listOf("action")
+            ))
+        }
+
+        if (config.contactsEnabled) {
+            declarations.put(fnDecl(
+                "contacts_manage",
+                "Search device contacts or create a new contact.",
+                props = JSONObject()
+                    .put("action", strProp("query or add"))
+                    .put("query", strProp("Search by name or phone digits"))
+                    .put("starred_only", boolProp("true for favorite/starred contacts only"))
+                    .put("limit", intProp("Max contacts (default 60)"))
+                    .put("name", strProp("New contact name (for add)"))
+                    .put("phone", strProp("New contact phone (for add)"))
+                    .put("email", strProp("Optional email (for add)")),
+                required = listOf("action")
+            ))
+        }
+
+        if (config.appsManagerEnabled) {
+            declarations.put(fnDecl(
+                "apps_manage",
+                "Search installed Android apps by real name or launch any app by name or package ID.",
+                props = JSONObject()
+                    .put("action", strProp("list or launch"))
+                    .put("query", strProp("Optional app name filter"))
+                    .put("include_system", boolProp("true to include system apps"))
+                    .put("limit", intProp("Max apps to list (default 80)"))
+                    .put("target", strProp("App name or package name to launch")),
+                required = listOf("action")
+            ))
+        }
+
+        if (config.notificationsEnabled) {
+            declarations.put(fnDecl(
+                "notifications_manage",
+                "Read live or recent notifications (Telegram, WhatsApp, Gmail, Bank alerts), reply directly to messages, or dismiss notifications.",
+                props = JSONObject()
+                    .put("action", strProp("query, reply, dismiss, or dismiss_all"))
+                    .put("active_only", boolProp("true for currently active status-bar notifications only"))
+                    .put("app_query", strProp("Filter by app name or package (e.g. telegram, whatsapp)"))
+                    .put("keyword", strProp("Filter by keyword in title or text"))
+                    .put("limit", intProp("Max notifications (default 40)"))
+                    .put("key", strProp("Notification key (required for reply or dismiss)"))
+                    .put("message", strProp("Reply text (required for reply)")),
+                required = listOf("action")
             ))
         }
 
@@ -274,9 +370,105 @@ class OmniToolRouter(
             "device_get_status" -> execDeviceStatus()
             "device_set_control" -> execDeviceControl(args)
             "device_read_clipboard" -> execReadClipboard()
-            "device_launch_app" -> execLaunchApp(args.optString("package_name", ""))
+            "device_launch_app" -> wrapOutcome(name, PhoneDataBridge.launchAppSmart(context, bridge, args.optString("package_name", "")))
             "web_fetch_url" -> execWebFetch(args.optString("url", ""))
             "run_python_code" -> execPython(args.optString("code", ""))
+            "python_phone_analytics" -> {
+                val res = PhoneDataBridge.runPythonAnalytics(
+                    context,
+                    bridge,
+                    args.optString("dataset", ""),
+                    args.optString("python_code", ""),
+                    args.optInt("days_ago", 0),
+                    args.optInt("limit", 400)
+                )
+                wrapOutcome(name, res)
+            }
+            "sms_manage" -> {
+                val act = args.optString("action", "query").lowercase()
+                val res = if (act == "send") {
+                    PhoneDataBridge.sendSms(context, bridge, args.optString("to", ""), args.optString("message", ""), args.optBoolean("direct", false))
+                } else {
+                    PhoneDataBridge.querySms(
+                        context,
+                        bridge,
+                        args.optString("folder", "all"),
+                        args.optString("query", ""),
+                        args.optString("sender", ""),
+                        args.optBoolean("unread_only", false),
+                        args.optInt("days_ago", 0),
+                        args.optInt("limit", 35)
+                    )
+                }
+                wrapOutcome(name, res)
+            }
+            "calls_manage" -> {
+                val act = args.optString("action", "query").lowercase()
+                val res = if (act == "call") {
+                    PhoneDataBridge.placeOrDialCall(context, bridge, args.optString("target", ""), args.optBoolean("direct", false))
+                } else {
+                    PhoneDataBridge.queryCallLogs(
+                        context,
+                        bridge,
+                        args.optString("call_type", "all"),
+                        args.optString("query", ""),
+                        args.optInt("days_ago", 0),
+                        args.optInt("min_duration_sec", 0),
+                        args.optInt("limit", 40)
+                    )
+                }
+                wrapOutcome(name, res)
+            }
+            "contacts_manage" -> {
+                val act = args.optString("action", "query").lowercase()
+                val res = if (act == "add") {
+                    PhoneDataBridge.addContact(context, bridge, args.optString("name", ""), args.optString("phone", ""), args.optString("email", ""))
+                } else {
+                    PhoneDataBridge.queryContacts(context, bridge, args.optString("query", ""), args.optBoolean("starred_only", false), args.optInt("limit", 60))
+                }
+                wrapOutcome(name, res)
+            }
+            "apps_manage" -> {
+                val act = args.optString("action", "list").lowercase()
+                val res = if (act == "launch") {
+                    PhoneDataBridge.launchAppSmart(context, bridge, args.optString("target", ""))
+                } else {
+                    PhoneDataBridge.queryInstalledApps(context, args.optString("query", ""), args.optBoolean("include_system", false), args.optInt("limit", 80))
+                }
+                wrapOutcome(name, res)
+            }
+            "notifications_manage" -> {
+                val act = args.optString("action", "query").lowercase()
+                when (act) {
+                    "reply" -> {
+                        val ok = NotificationDispatcher.replyToNotification(context, args.optString("key", ""), args.optString("message", ""))
+                        wrapOutcome(name, JSONObject().put("replied", ok).toString())
+                    }
+                    "dismiss" -> {
+                        val ok = NotificationDispatcher.dismissNotification(args.optString("key", ""))
+                        wrapOutcome(name, JSONObject().put("dismissed", ok).toString())
+                    }
+                    "dismiss_all" -> {
+                        val ok = NotificationDispatcher.dismissAllNotifications()
+                        wrapOutcome(name, JSONObject().put("dismissed_all", ok).toString())
+                    }
+                    else -> {
+                        val (res, settingsUri) = PhoneDataBridge.queryNotifications(
+                            context,
+                            args.optBoolean("active_only", false),
+                            args.optString("app_query", ""),
+                            args.optString("keyword", ""),
+                            args.optInt("limit", 40)
+                        )
+                        ToolExecutionOutcome(
+                            toolName = name,
+                            responseJson = JSONObject().put("output", res.take(14000)),
+                            summaryText = res.take(260),
+                            connectUrl = settingsUri
+                        )
+                    }
+                }
+            }
             "supabase_query_table" -> {
                 val res = SupabaseKeyVault.executeQuery(
                     config,
@@ -623,4 +815,5 @@ class OmniToolRouter(
 
     private fun strProp(desc: String) = JSONObject().put("type", "STRING").put("description", desc)
     private fun intProp(desc: String) = JSONObject().put("type", "INTEGER").put("description", desc)
+    private fun boolProp(desc: String) = JSONObject().put("type", "BOOLEAN").put("description", desc)
 }
