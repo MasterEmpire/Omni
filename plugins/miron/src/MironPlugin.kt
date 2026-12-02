@@ -46,6 +46,7 @@ import com.omni.plugin.miron.model.LiveFeedItem
 import com.omni.plugin.miron.model.MironConfig
 import com.omni.plugin.miron.model.MironSessionState
 import com.omni.plugin.miron.services.OmniToolRouter
+import com.omni.plugin.miron.services.MironLogBuffer
 import com.omni.plugin.miron.storage.MironConfigStore
 import com.omni.plugin.miron.ui.MironOrbCanvas
 import com.omni.plugin.miron.ui.MironSettingsScreen
@@ -78,6 +79,7 @@ class MironPlugin : PluginEntry() {
 
         if (liveEngine == null) {
             liveEngine = MironLiveEngine(
+                context = context,
                 bridge = bridge,
                 scope = pluginScope,
                 toolRouter = router,
@@ -129,6 +131,7 @@ class MironPlugin : PluginEntry() {
     ) {
         var config by remember { mutableStateOf(initialConfig) }
         var showSettings by remember { mutableStateOf(false) }
+        var showLogsDialog by remember { mutableStateOf(false) }
         var showThoughts by remember { mutableStateOf(true) }
         var textInput by remember { mutableStateOf("") }
         val feedListState = rememberLazyListState()
@@ -235,6 +238,9 @@ class MironPlugin : PluginEntry() {
                         }) {
                             Text("🫧 Float", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
+                        IconButton(onClick = { showLogsDialog = true }) {
+                            Text("📋", fontSize = 16.sp)
+                        }
 
                         IconButton(onClick = { showSettings = true }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color(0xFFE2E8F0))
@@ -323,6 +329,26 @@ class MironPlugin : PluginEntry() {
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val nextSpk = !config.useLoudspeaker
+                                val updated = config.copy(useLoudspeaker = nextSpk)
+                                config = updated
+                                MironConfigStore.save(bridge, updated)
+                                liveEngine?.setLoudspeaker(nextSpk)
+                                bridge.vibrate(15L)
+                            },
+                            border = BorderStroke(1.dp, if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFF334155)),
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (config.useLoudspeaker) "🔊 Speaker" else "📞 Earpiece",
+                                color = if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         Surface(
@@ -474,9 +500,57 @@ class MironPlugin : PluginEntry() {
                 }
             }
         }
+            var logLines by remember { mutableStateOf(MironLogBuffer.snapshot()) }
+            AlertDialog(
+                onDismissRequest = { showLogsDialog = false },
+                containerColor = Color(0xFF0F1622),
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Miron Live Logs", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Row {
+                            TextButton(onClick = {
+                                MironLogBuffer.clear()
+                                logLines = emptyList()
+                            }) { Text("Clear", color = Color(0xFFEF4444), fontSize = 12.sp) }
+                            TextButton(onClick = {
+                                bridge.copyToClipboard(MironLogBuffer.asText())
+                            }) { Text("Copy", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                },
+                text = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
+                            .background(Color(0xFF090D14), RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        if (logLines.isEmpty()) {
+                            Text("No logs yet. Connect or sync tools first.", color = Color(0xFF64748B), fontSize = 12.sp)
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                items(logLines) { line ->
+                                    Text(line, color = Color(0xFFCBD5E1), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showLogsDialog = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                    ) { Text("Close") }
+                }
+            )
+        }
     }
-
-    @Composable
+@Composable
     private fun FeedCard(item: LiveFeedItem, onOpenUrl: (String) -> Unit) {
         val (bgColor, borderColor, badgeColor) = when (item.type) {
             FeedItemType.USER -> Triple(Color(0xFF0F2942), Color(0xFF38BDF8).copy(alpha = 0.4f), Color(0xFF38BDF8))
