@@ -62,6 +62,11 @@ object MironConfigStore {
                 deviceControlEnabled = obj.optBoolean("deviceControlEnabled", true),
                 webFetchEnabled = obj.optBoolean("webFetchEnabled", true),
                 nexusPythonEnabled = obj.optBoolean("nexusPythonEnabled", true),
+                smsEnabled = obj.optBoolean("smsEnabled", true),
+                phoneCallsEnabled = obj.optBoolean("phoneCallsEnabled", true),
+                contactsEnabled = obj.optBoolean("contactsEnabled", true),
+                notificationsEnabled = obj.optBoolean("notificationsEnabled", true),
+                appsManagerEnabled = obj.optBoolean("appsManagerEnabled", true),
                 customMcpServers = mcpList
             )
         } catch (e: Exception) {
@@ -97,6 +102,11 @@ object MironConfigStore {
                 put("deviceControlEnabled", config.deviceControlEnabled)
                 put("webFetchEnabled", config.webFetchEnabled)
                 put("nexusPythonEnabled", config.nexusPythonEnabled)
+                put("smsEnabled", config.smsEnabled)
+                put("phoneCallsEnabled", config.phoneCallsEnabled)
+                put("contactsEnabled", config.contactsEnabled)
+                put("notificationsEnabled", config.notificationsEnabled)
+                put("appsManagerEnabled", config.appsManagerEnabled)
 
                 val mcpArr = JSONArray()
                 config.customMcpServers.forEach { s ->
