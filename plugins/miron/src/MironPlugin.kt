@@ -102,6 +102,10 @@ class MironPlugin : PluginEntry() {
             bridge = bridge,
             memoryManager = memMgr,
             screenCaptureEngine = captureEngine,
+            onEndSessionRequested = {
+                liveEngine?.stopSession()
+                bridge.showToast("Miron disconnected")
+            },
             onToggleScreenStream = { enable ->
                 if (enable) {
                     liveEngine?.startScreenStream(captureEngine) { active -> isScreenStreaming.value = active }
