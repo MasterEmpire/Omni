@@ -12,6 +12,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import com.omni.hub.api.AccessibilityDispatcher
+import com.omni.plugin.miron.services.ScreenCaptureEngine
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,6 +78,8 @@ class MironPlugin : PluginEntry() {
     private val hudCards = mutableStateListOf<HudCardItem>()
     private val isHudMode = mutableStateOf(false)
     private val isFreeDragMode = mutableStateOf(false)
+    private val isScreenStreaming = mutableStateOf(false)
+    private var screenCaptureEngine: ScreenCaptureEngine? = null
 
     companion object {
         private const val FLOATING_ORB_TAG = "miron_floating_orb"
@@ -80,9 +88,23 @@ class MironPlugin : PluginEntry() {
     override fun onCreateView(context: Context, bridge: HostBridge, baseDir: String): View {
         activeBridge = bridge
         val initialConfig = MironConfigStore.load(bridge)
+        val captureEngine = screenCaptureEngine ?: ScreenCaptureEngine(context.applicationContext, bridge).also {
+            screenCaptureEngine = it
+        }
         val router = OmniToolRouter(
             context = context,
             bridge = bridge,
+            screenCaptureEngine = captureEngine,
+            onToggleScreenStream = { enable ->
+                if (enable) {
+                    liveEngine?.startScreenStream(captureEngine) { active -> isScreenStreaming.value = active }
+                } else {
+                    liveEngine?.stopScreenStream(captureEngine) { active -> isScreenStreaming.value = active }
+                }
+            },
+            onPushVideoFrame = { jpeg ->
+                liveEngine?.sendVideoFrame(jpeg)
+            },
             onSpawnHudCards = { cards ->
                 cards.forEach { card ->
                     val offsetStep = (hudCards.size % 5) * 28f
@@ -139,6 +161,7 @@ class MironPlugin : PluginEntry() {
 
     override fun onStop(context: Context) {
         liveEngine?.stopSession()
+        screenCaptureEngine?.stop()
         activeBridge?.dismissOverlay(FLOATING_ORB_TAG)
     }
 
@@ -164,6 +187,7 @@ class MironPlugin : PluginEntry() {
         val muted by isMuted
         val hudMode by isHudMode
         val freeDrag by isFreeDragMode
+        val screenStreaming by isScreenStreaming
 
         DisposableEffect(showSettings) {
             bridge.setOnBackPressedHandler {
@@ -338,6 +362,18 @@ class MironPlugin : PluginEntry() {
                         }) {
                             Text(if (config.useLoudspeaker) "🔊" else "📞", fontSize = 14.sp)
                         }
+                        if (isConnected) {
+                            TextButton(onClick = {
+                                val eng = screenCaptureEngine ?: return@TextButton
+                                if (screenStreaming) {
+                                    liveEngine?.stopScreenStream(eng) { isScreenStreaming.value = it }
+                                } else {
+                                    liveEngine?.startScreenStream(eng) { isScreenStreaming.value = it }
+                                }
+                            }) {
+                                Text(if (screenStreaming) "👁️🔴" else "👁️", fontSize = 14.sp)
+                            }
+                        }
                     }
 
                     MironHudWorkspace(
@@ -461,6 +497,28 @@ class MironPlugin : PluginEntry() {
                                     Text("✋ Stop", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
+                            if (isConnected) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val eng = screenCaptureEngine ?: return@OutlinedButton
+                                        if (screenStreaming) {
+                                            liveEngine?.stopScreenStream(eng) { isScreenStreaming.value = it }
+                                        } else {
+                                            liveEngine?.startScreenStream(eng) { isScreenStreaming.value = it }
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, if (screenStreaming) Color(0xFF34D399) else Color(0xFF334155)),
+                                    shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = if (screenStreaming) "👁️ Live" else "👁️ Screen",
+                                        color = if (screenStreaming) Color(0xFF34D399) else Color(0xFFCBD5E1),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                             OutlinedButton(
                                 onClick = {
                                     val nextSpk = !config.useLoudspeaker
@@ -580,10 +638,10 @@ class MironPlugin : PluginEntry() {
                         } else {
                             items(visibleFeed, key = { it.id }) { item ->
                                 FeedCard(item) { url ->
-                                    if (url == "omni://notification_settings") {
-                                        com.omni.hub.api.NotificationDispatcher.openNotificationListenerSettings(context)
-                                    } else {
-                                        runCatching {
+                                    when (url) {
+                                        "omni://notification_settings" -> com.omni.hub.api.NotificationDispatcher.openNotificationListenerSettings(context)
+                                        "omni://accessibility_settings" -> AccessibilityDispatcher.openAccessibilitySettings(context)
+                                        else -> runCatching {
                                             context.startActivity(
                                                 Intent(Intent.ACTION_VIEW, Uri.parse(url))
                                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -758,93 +816,187 @@ class MironPlugin : PluginEntry() {
         }
         val appCtx = context.applicationContext
         val density = appCtx.resources.displayMetrics.density
+        val screenWidth = appCtx.resources.displayMetrics.widthPixels
         fun dp(v: Float) = (v * density).toInt()
 
         var posX = dp(24f)
         var posY = dp(180f)
+        var keyboardExpanded = false
 
-        val pill = LinearLayout(appCtx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-            background = GradientDrawable().apply {
-                setColor(AndroidColor.parseColor("#EE0F1622"))
-                cornerRadius = dp(28f).toFloat()
-                setStroke(dp(1.5f), AndroidColor.parseColor("#38BDF8"))
+        fun renderOverlayWindow() {
+            val container = LinearLayout(appCtx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+                background = GradientDrawable().apply {
+                    setColor(AndroidColor.parseColor("#F20F1622"))
+                    cornerRadius = dp(22f).toFloat()
+                    setStroke(dp(1.5f), AndroidColor.parseColor("#38BDF8"))
+                }
+                elevation = dp(14f).toFloat()
             }
-            elevation = dp(12f).toFloat()
-        }
 
-        val orbDot = TextView(appCtx).apply {
-            text = "🌀"
-            textSize = 18f
-            setPadding(0, 0, dp(8f), 0)
-        }
-        val label = TextView(appCtx).apply {
-            text = "Miron"
-            textSize = 13f
-            setTextColor(AndroidColor.WHITE)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, 0, dp(10f), 0)
-        }
-        val close = TextView(appCtx).apply {
-            text = "✕"
-            textSize = 14f
-            setTextColor(AndroidColor.parseColor("#94A3B8"))
-            setPadding(dp(4f), 0, 0, 0)
-            setOnClickListener { bridge.dismissOverlay(FLOATING_ORB_TAG) }
-        }
+            val topRow = LinearLayout(appCtx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
 
-        pill.addView(orbDot)
-        pill.addView(label)
-        pill.addView(close)
-
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
-        var moved = false
-
-        pill.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = posX
-                    startY = posY
-                    downX = event.rawX
-                    downY = event.rawY
-                    moved = false
-                    true
+            val orbDot = TextView(appCtx).apply {
+                text = "🌀"
+                textSize = 18f
+                setPadding(0, 0, dp(8f), 0)
+            }
+            val label = TextView(appCtx).apply {
+                text = "Miron"
+                textSize = 13f
+                setTextColor(AndroidColor.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 0, dp(10f), 0)
+            }
+            val kbBtn = TextView(appCtx).apply {
+                text = "⌨️"
+                textSize = 16f
+                setPadding(dp(6f), dp(2f), dp(10f), dp(2f))
+                setOnClickListener {
+                    keyboardExpanded = !keyboardExpanded
+                    renderOverlayWindow()
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
-                    if (kotlin.math.abs(dx) > dp(4f) || kotlin.math.abs(dy) > dp(4f)) moved = true
-                    posX = (startX + dx).coerceAtLeast(0)
-                    posY = (startY + dy).coerceAtLeast(0)
-                    bridge.updateOverlay(FLOATING_ORB_TAG, posX, posY)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        onToggle()
+            }
+            val close = TextView(appCtx).apply {
+                text = "✕"
+                textSize = 14f
+                setTextColor(AndroidColor.parseColor("#94A3B8"))
+                setPadding(dp(4f), dp(2f), dp(2f), dp(2f))
+                setOnClickListener { bridge.dismissOverlay(FLOATING_ORB_TAG) }
+            }
+
+            topRow.addView(orbDot)
+            topRow.addView(label)
+            topRow.addView(kbBtn)
+            topRow.addView(close)
+            container.addView(topRow)
+
+            var downX = 0f
+            var downY = 0f
+            var startX = 0
+            var startY = 0
+            var moved = false
+
+            val dragHandler = View.OnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startX = posX
+                        startY = posY
+                        downX = event.rawX
+                        downY = event.rawY
+                        moved = false
+                        true
                     }
-                    true
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downX).toInt()
+                        val dy = (event.rawY - downY).toInt()
+                        if (kotlin.math.abs(dx) > dp(4f) || kotlin.math.abs(dy) > dp(4f)) moved = true
+                        posX = (startX + dx).coerceIn(0, (screenWidth - dp(120f)).coerceAtLeast(0))
+                        posY = (startY + dy).coerceAtLeast(0)
+                        bridge.updateOverlay(FLOATING_ORB_TAG, posX, posY)
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) {
+                            onToggle()
+                        }
+                        true
+                    }
+                    else -> false
                 }
-                else -> false
             }
+            orbDot.setOnTouchListener(dragHandler)
+            label.setOnTouchListener(dragHandler)
+
+            if (keyboardExpanded) {
+                val inputRow = LinearLayout(appCtx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(8f), 0, dp(2f))
+                }
+
+                val editText = EditText(appCtx).apply {
+                    hint = "Message Miron..."
+                    setHintTextColor(AndroidColor.parseColor("#64748B"))
+                    setTextColor(AndroidColor.WHITE)
+                    textSize = 13f
+                    maxLines = 2
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                    imeOptions = EditorInfo.IME_ACTION_SEND
+                    background = GradientDrawable().apply {
+                        setColor(AndroidColor.parseColor("#090D14"))
+                        cornerRadius = dp(10f).toFloat()
+                        setStroke(dp(1f), AndroidColor.parseColor("#334155"))
+                    }
+                    setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+                    layoutParams = LinearLayout.LayoutParams(dp(200f), ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+
+                fun submitText() {
+                    val txt = editText.text?.toString()?.trim().orEmpty()
+                    if (txt.isEmpty()) return
+                    val state = sessionState.value
+                    if (state != MironSessionState.IDLE && state != MironSessionState.ERROR) {
+                        liveEngine?.sendTextMessage(txt)
+                    } else {
+                        bridge.showToast("Tap orb to connect Miron first")
+                    }
+                    keyboardExpanded = false
+                    renderOverlayWindow()
+                }
+
+                editText.setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_SEND) {
+                        submitText()
+                        true
+                    } else false
+                }
+
+                val sendBtn = TextView(appCtx).apply {
+                    text = "➤"
+                    textSize = 16f
+                    setTextColor(AndroidColor.WHITE)
+                    background = GradientDrawable().apply {
+                        setColor(AndroidColor.parseColor("#0284C7"))
+                        cornerRadius = dp(10f).toFloat()
+                    }
+                    setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(dp(6f), 0, 0, 0) }
+                    setOnClickListener { submitText() }
+                }
+
+                inputRow.addView(editText)
+                inputRow.addView(sendBtn)
+                container.addView(inputRow)
+
+                editText.post {
+                    editText.requestFocus()
+                    val imm = appCtx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+
+            bridge.showOverlay(
+                tag = FLOATING_ORB_TAG,
+                view = container,
+                width = ViewGroup.LayoutParams.WRAP_CONTENT,
+                height = ViewGroup.LayoutParams.WRAP_CONTENT,
+                gravity = Gravity.TOP or Gravity.START,
+                x = posX,
+                y = posY,
+                focusable = keyboardExpanded,
+                touchable = true
+            )
         }
 
-        bridge.showOverlay(
-            tag = FLOATING_ORB_TAG,
-            view = pill,
-            width = ViewGroup.LayoutParams.WRAP_CONTENT,
-            height = ViewGroup.LayoutParams.WRAP_CONTENT,
-            gravity = Gravity.TOP or Gravity.START,
-            x = posX,
-            y = posY,
-            focusable = false,
-            touchable = true
-        )
-        bridge.showToast("🫧 Miron orb floated! Drag to move, tap to connect/disconnect")
+        renderOverlayWindow()
+        bridge.showToast("🫧 Floated! Tap ⌨️ to type from anywhere")
     }
 }
