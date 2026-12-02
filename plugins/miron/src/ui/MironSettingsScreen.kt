@@ -333,6 +333,12 @@ fun MironSettingsScreen(
                                     onCheckedChange = { saveDraft(draft.copy(backgroundKeepAlive = it)) }
                                 )
                                 SwitchSettingRow(
+                                    title = "Stark Interactive HUD & Holo-Canvas",
+                                    subtitle = "Let Miron spawn draggable native cards & custom HTML visuals",
+                                    checked = draft.starkHudEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(starkHudEnabled = it)) }
+                                )
+                                SwitchSettingRow(
                                     title = "Standalone OS Window",
                                     subtitle = "Run Miron in its own Android Recents task card",
                                     checked = isStandaloneWindow,
