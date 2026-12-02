@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { MemoryStorage, TelegramClient, tl } from "jsr:@mtcute/deno";
+import { MemoryStorage, TelegramClient, tl } from "jsr:@mtcute/web@0.32.8";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
