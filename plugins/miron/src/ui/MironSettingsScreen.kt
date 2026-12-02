@@ -40,6 +40,7 @@ import com.omni.plugin.miron.model.MironCatalog
 import com.omni.plugin.miron.model.MironConfig
 import com.omni.plugin.miron.services.OmniToolRouter
 import com.omni.plugin.miron.services.SupabaseKeyVault
+import com.omni.plugin.miron.services.TelegramMtprotoClient
 import com.omni.plugin.miron.storage.MironConfigStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -594,7 +595,289 @@ fun MironSettingsScreen(
                             }
                         }
 
-                        item {
+                                                item {
+                            var tgCodeSent by remember { mutableStateOf(false) }
+                            var tgNeedsPassword by remember { mutableStateOf(false) }
+                            var tgPhoneCodeHash by remember { mutableStateOf("") }
+                            var tgPendingSession by remember { mutableStateOf("") }
+                            var tgOtpInput by remember { mutableStateOf("") }
+                            var tgPasswordInput by remember { mutableStateOf("") }
+                            var tgBusy by remember { mutableStateOf(false) }
+                            var tgStatusMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+                            val isTgConnected = draft.telegramSession.isNotBlank()
+
+                            SectionCard(
+                                title = "✈️ Telegram MTProto (Personal Account)",
+                                subtitle = if (isTgConnected) "Connected${if (draft.telegramUserLabel.isNotBlank()) " as ${draft.telegramUserLabel}" else ""}" else "Connect your real Telegram chats, channels & DMs via Edge Function"
+                            ) {
+                                SwitchSettingRow(
+                                    title = "Enable Telegram MTProto",
+                                    subtitle = if (isTgConnected) "🟢 Session active on device" else "⚪ Not logged in yet",
+                                    checked = draft.telegramEnabled,
+                                    onCheckedChange = { saveDraft(draft.copy(telegramEnabled = it)) }
+                                )
+
+                                OutlinedTextField(
+                                    value = draft.telegramApiId,
+                                    onValueChange = { saveDraft(draft.copy(telegramApiId = it.filter { c -> c.isDigit() })) },
+                                    label = { Text("Telegram API ID") },
+                                    singleLine = true,
+                                    colors = mironFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = draft.telegramApiHash,
+                                    onValueChange = { saveDraft(draft.copy(telegramApiHash = it)) },
+                                    label = { Text("Telegram API Hash") },
+                                    singleLine = true,
+                                    visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation(),
+                                    colors = mironFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = draft.telegramPhone,
+                                    onValueChange = { saveDraft(draft.copy(telegramPhone = it)) },
+                                    label = { Text("Phone Number (e.g. +2519...)") },
+                                    singleLine = true,
+                                    colors = mironFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = draft.telegramEdgeUrl,
+                                    onValueChange = { saveDraft(draft.copy(telegramEdgeUrl = it)) },
+                                    label = { Text("Edge Function URL (Optional — auto-uses Vault URL)") },
+                                    placeholder = { Text("https://.../functions/v1/telegram-mtproto") },
+                                    singleLine = true,
+                                    colors = mironFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                if (!isTgConnected) {
+                                    if (!tgCodeSent) {
+                                        Button(
+                                            onClick = {
+                                                if (!tgBusy) {
+                                                    tgBusy = true
+                                                    tgStatusMsg = null
+                                                    scope.launch {
+                                                        val res = withContext(Dispatchers.IO) {
+                                                            TelegramMtprotoClient.invoke(
+                                                                bridge,
+                                                                draft,
+                                                                org.json.JSONObject()
+                                                                    .put("action", "send_code")
+                                                                    .put("phone", draft.telegramPhone.trim())
+                                                            )
+                                                        }
+                                                        if (res.optBoolean("ok", false)) {
+                                                            tgPhoneCodeHash = res.optString("phoneCodeHash", "")
+                                                            tgPendingSession = res.optString("pendingSession", "")
+                                                            tgCodeSent = true
+                                                            tgStatusMsg = true to "Code sent! Check your Telegram app messages."
+                                                        } else {
+                                                            tgStatusMsg = false to res.optString("error", "Failed sending code")
+                                                        }
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !tgBusy && draft.telegramApiId.isNotBlank() && draft.telegramApiHash.isNotBlank() && draft.telegramPhone.isNotBlank(),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            if (tgBusy) {
+                                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Text("Send Telegram Login Code", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                        }
+                                    } else if (!tgNeedsPassword) {
+                                        OutlinedTextField(
+                                            value = tgOtpInput,
+                                            onValueChange = { tgOtpInput = it.filter { c -> c.isDigit() } },
+                                            label = { Text("Enter 5-digit Telegram Code") },
+                                            singleLine = true,
+                                            colors = mironFieldColors(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            OutlinedButton(
+                                                onClick = { tgCodeSent = false; tgOtpInput = "" },
+                                                border = BorderStroke(1.dp, Color(0xFF334155)),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) { Text("Reset", color = Color(0xFF94A3B8), fontSize = 12.sp) }
+
+                                            Button(
+                                                onClick = {
+                                                    if (!tgBusy && tgOtpInput.isNotBlank()) {
+                                                        tgBusy = true
+                                                        tgStatusMsg = null
+                                                        scope.launch {
+                                                            val res = withContext(Dispatchers.IO) {
+                                                                TelegramMtprotoClient.invoke(
+                                                                    bridge,
+                                                                    draft,
+                                                                    org.json.JSONObject()
+                                                                        .put("action", "sign_in")
+                                                                        .put("phone", draft.telegramPhone.trim())
+                                                                        .put("phoneCodeHash", tgPhoneCodeHash)
+                                                                        .put("phoneCode", tgOtpInput.trim())
+                                                                        .put("pendingSession", tgPendingSession)
+                                                                )
+                                                            }
+                                                            if (res.optBoolean("ok", false)) {
+                                                                val status = res.optString("status", "")
+                                                                if (status == "need_password") {
+                                                                    tgPendingSession = res.optString("pendingSession", tgPendingSession)
+                                                                    tgNeedsPassword = true
+                                                                    tgStatusMsg = true to "2FA enabled—enter your Telegram cloud password."
+                                                                } else {
+                                                                    val sess = res.optString("sessionString", "")
+                                                                    val u = res.optJSONObject("user")
+                                                                    val label = u?.optString("displayName").orEmpty().ifBlank { u?.optString("username").orEmpty() }
+                                                                    saveDraft(draft.copy(telegramSession = sess, telegramUserLabel = label, telegramEnabled = true))
+                                                                    tgCodeSent = false
+                                                                    tgOtpInput = ""
+                                                                    tgStatusMsg = true to "Authenticated as $label!"
+                                                                }
+                                                            } else {
+                                                                tgStatusMsg = false to res.optString("error", "Sign in failed")
+                                                            }
+                                                            tgBusy = false
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !tgBusy && tgOtpInput.isNotBlank(),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                if (tgBusy) {
+                                                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                } else {
+                                                    Text("Verify & Sign In", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = tgPasswordInput,
+                                            onValueChange = { tgPasswordInput = it },
+                                            label = { Text("Telegram 2FA Cloud Password") },
+                                            singleLine = true,
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            colors = mironFieldColors(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Button(
+                                            onClick = {
+                                                if (!tgBusy && tgPasswordInput.isNotEmpty()) {
+                                                    tgBusy = true
+                                                    tgStatusMsg = null
+                                                    scope.launch {
+                                                        val res = withContext(Dispatchers.IO) {
+                                                            TelegramMtprotoClient.invoke(
+                                                                bridge,
+                                                                draft,
+                                                                org.json.JSONObject()
+                                                                    .put("action", "check_password")
+                                                                    .put("password", tgPasswordInput)
+                                                                    .put("pendingSession", tgPendingSession)
+                                                            )
+                                                        }
+                                                        if (res.optBoolean("ok", false)) {
+                                                            val sess = res.optString("sessionString", "")
+                                                            val u = res.optJSONObject("user")
+                                                            val label = u?.optString("displayName").orEmpty().ifBlank { u?.optString("username").orEmpty() }
+                                                            saveDraft(draft.copy(telegramSession = sess, telegramUserLabel = label, telegramEnabled = true))
+                                                            tgCodeSent = false
+                                                            tgNeedsPassword = false
+                                                            tgPasswordInput = ""
+                                                            tgStatusMsg = true to "Authenticated as $label!"
+                                                        } else {
+                                                            tgStatusMsg = false to res.optString("error", "2FA check failed")
+                                                        }
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !tgBusy && tgPasswordInput.isNotEmpty(),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            if (tgBusy) {
+                                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Text("Unlock 2FA & Save Session", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            onClick = {
+                                                if (!tgBusy) {
+                                                    tgBusy = true
+                                                    scope.launch {
+                                                        val res = withContext(Dispatchers.IO) {
+                                                            TelegramMtprotoClient.invoke(bridge, draft, org.json.JSONObject().put("action", "get_me"))
+                                                        }
+                                                        tgStatusMsg = if (res.optBoolean("ok", false)) {
+                                                            val u = res.optJSONObject("user")
+                                                            true to "Live: ${u?.optString("displayName")} (@${u?.optString("username")})"
+                                                        } else {
+                                                            false to res.optString("error", "Session check failed")
+                                                        }
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(if (tgBusy) "Testing..." else "Test Session", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                saveDraft(draft.copy(telegramSession = "", telegramUserLabel = ""))
+                                                tgStatusMsg = null
+                                            },
+                                            border = BorderStroke(1.dp, Color(0xFFEF4444)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Disconnect", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                tgStatusMsg?.let { (ok, msg) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (ok) Color(0xFF064E3B).copy(alpha = 0.5f) else Color(0xFF7F1D1D).copy(alpha = 0.5f),
+                                        border = BorderStroke(1.dp, if (ok) Color(0xFF34D399) else Color(0xFFEF4444)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (ok) "✅ $msg" else "⚠️ $msg",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+item {
                             SectionCard(title = "Omni Hub & Direct Connectors", subtitle = "Built-in phone & database superpowers") {
                                 SwitchSettingRow(
                                     title = "📝 Omni Notes",
