@@ -1,19 +1,24 @@
 package com.omni.plugin.miron.engine
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.util.Base64
 import com.omni.hub.api.HostBridge
 import com.omni.plugin.miron.model.FeedItemType
 import com.omni.plugin.miron.model.LiveFeedItem
 import com.omni.plugin.miron.model.MironConfig
 import com.omni.plugin.miron.model.MironSessionState
+import com.omni.plugin.miron.services.MironLogBuffer
 import com.omni.plugin.miron.services.OmniToolRouter
 import com.omni.plugin.miron.services.SupabaseKeyVault
 import kotlinx.coroutines.*
@@ -34,6 +39,7 @@ import javax.net.ssl.SSLSocketFactory
 import kotlin.math.sqrt
 
 class MironLiveEngine(
+    private val context: Context,
     private val bridge: HostBridge,
     private val scope: CoroutineScope,
     private val toolRouter: OmniToolRouter,
@@ -58,10 +64,68 @@ class MironLiveEngine(
     @Volatile var isMuted: Boolean = false
     @Volatile var currentState: MironSessionState = MironSessionState.IDLE
         private set
+    @Volatile private var previousAudioMode: Int? = null
+    @Volatile var loudspeakerEnabled: Boolean = true
+        private set
+
+    fun setLoudspeaker(enabled: Boolean) {
+        loudspeakerEnabled = enabled
+        if (currentState != MironSessionState.IDLE && currentState != MironSessionState.ERROR) {
+            applyAudioRouting(enabled)
+        }
+    }
+
+    private fun applyAudioRouting(useSpeaker: Boolean) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (previousAudioMode == null) {
+                previousAudioMode = am.mode
+            }
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = am.availableCommunicationDevices
+                if (useSpeaker) {
+                    val spk = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    if (spk != null) am.setCommunicationDevice(spk)
+                } else {
+                    val preferred = devices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    }
+                    if (preferred != null) am.setCommunicationDevice(preferred) else am.clearCommunicationDevice()
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = useSpeaker
+            }
+            MironLogBuffer.log(bridge, "AUDIO", "Audio route -> ${if (useSpeaker) "MAIN SPEAKER" else "EARPIECE"}")
+        } catch (e: Exception) {
+            MironLogBuffer.log(bridge, "AUDIO_ERR", "Audio route failed: ${e.message}")
+        }
+    }
+
+    private fun restoreAudioRouting() {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+            }
+            previousAudioMode?.let { am.mode = it }
+            previousAudioMode = null
+        } catch (_: Exception) {}
+    }
 
     fun startSession(config: MironConfig) {
         stopSession()
         isMuted = false
+        loudspeakerEnabled = config.useLoudspeaker
+        applyAudioRouting(config.useLoudspeaker)
+        MironLogBuffer.log(bridge, "SESSION", "Starting session model=${config.modelId} composio=${config.composioEnabled}")
         bridge.acquireWakeLock("MironLive")
         if (config.backgroundKeepAlive) {
             bridge.startForegroundTask("Miron Live", "Connected to Gemini 3.8 Live")
@@ -114,6 +178,7 @@ class MironLiveEngine(
                 val setupJson = buildSetupPayload(config)
                 sendFrame(out, 0x01, setupJson.toByteArray(Charsets.UTF_8))
                 bridge.log("MIRON_WS", "Dispatched BidiGenerateContentSetup for ${config.modelId}")
+                MironLogBuffer.log(bridge, "WS_SETUP", "Sent setup (${setupJson.length} bytes, tools=${toolRouter.cachedMcpTools.size} MCP)")
 
                 // 4. Initialize AudioTrack (24kHz speaker)
                 audioTrack = createAudioTrack()
@@ -195,6 +260,7 @@ class MironLiveEngine(
                         val code = if (frameBytes.size >= 2) ((frameBytes[0].toInt() and 0xFF) shl 8) or (frameBytes[1].toInt() and 0xFF) else 1000
                         val reason = if (frameBytes.size > 2) String(frameBytes, 2, frameBytes.size - 2, Charsets.UTF_8) else ""
                         bridge.log("MIRON_WS", "Server closed WS (code=$code, reason='$reason')")
+                        MironLogBuffer.log(bridge, "WS_CLOSE", "code=$code reason='$reason'")
                         if (code != 1000 && reason.isNotEmpty()) {
                             emitFeed(FeedItemType.ERROR, "Session Closed ($code)", reason)
                         }
@@ -227,6 +293,7 @@ class MironLiveEngine(
                     if (msg.has("error")) {
                         val errObj = msg.optJSONObject("error")
                         val errMsg = errObj?.optString("message") ?: msg.optString("error", "API Error")
+                        MironLogBuffer.log(bridge, "WS_ERR", msg.toString())
                         emitFeed(FeedItemType.ERROR, "Gemini Live Error", errMsg)
                         updateState(MironSessionState.ERROR, errMsg)
                         break
@@ -276,6 +343,7 @@ class MironLiveEngine(
                     if (msg.has("toolCall")) {
                         val toolCallObj = msg.optJSONObject("toolCall")
                         val fnCalls = toolCallObj?.optJSONArray("functionCalls")
+                        MironLogBuffer.log(bridge, "TOOL_CALL", toolCallObj?.toString() ?: "empty")
                         if (fnCalls != null && fnCalls.length() > 0) {
                             updateState(MironSessionState.THINKING, "Running ${fnCalls.length()} tool(s)...")
                             launch(Dispatchers.IO) {
@@ -317,6 +385,7 @@ class MironLiveEngine(
                                 } catch (e: Exception) {
                                     bridge.log("MIRON_WS_ERR", "Failed sending toolResponse: ${e.message}")
                                 }
+                                MironLogBuffer.log(bridge, "TOOL_RESP", "Sent ${responses.length()} response(s)")
                             }
                         }
                     }
@@ -401,6 +470,7 @@ class MironLiveEngine(
                 updateState(MironSessionState.ERROR, e.message?.take(70) ?: "Connection failed")
             } finally {
                 pcmChannel.close()
+                restoreAudioRouting()
                 activePcmChannel = null
                 try { micJob?.cancel() } catch (_: Exception) {}
                 try { speakerJob?.cancel() } catch (_: Exception) {}
@@ -465,6 +535,7 @@ class MironLiveEngine(
     fun stopSession() {
         sessionJob?.cancel()
         sessionJob = null
+        restoreAudioRouting()
         activePcmChannel?.close()
         activePcmChannel = null
         try { activeAudioRecord?.stop(); activeAudioRecord?.release() } catch (_: Exception) {}
