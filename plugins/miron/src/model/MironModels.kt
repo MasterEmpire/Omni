@@ -84,6 +84,7 @@ data class MironConfig(
     val contactsEnabled: Boolean = true,
     val notificationsEnabled: Boolean = true,
     val appsManagerEnabled: Boolean = true,
+    val agentVisionEnabled: Boolean = true,
 
     // Telegram MTProto (Personal Account via Edge Function)
     val telegramEnabled: Boolean = true,
@@ -107,7 +108,8 @@ data class MironConfig(
             "4. MULTI-PANEL WORKFLOWS: When multiple distinct views or connected pieces help (e.g. an Email Triage panel connected to an Action Checklist panel, or Metrics + Timeline), use `panels_json` inside `render_holo_canvas` and specify `connects_to` and `connection_label` so the HUD renders them cleanly together.\n" +
             "5. PHONE DATA & PYTHON ANALYTICS: For SMS, Call Logs, Contacts, Apps, or Notifications, use `sms_manage`, `calls_manage`, `contacts_manage`, `apps_manage`, and `notifications_manage`. Whenever the user asks for deep filtering, grouping, OTP/bank extraction, top callers, or statistics over large phone datasets, use `python_phone_analytics` to run Python directly on the data, then visualize the findings on Holo-Canvas.\n" +
             "6. TELEGRAM MTPROTO: When `telegram_manage` is available, use it to list chats/DMs/channels, read chat history, search messages globally, and send or reply to messages as the user—and render summaries on Holo-Canvas.\n" +
-            "7. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
+            "7. ANDROID OPERATOR AGENT (SCREEN + GESTURES): You have eyes and hands! Use `agent_inspect_screen` to grab a fresh screenshot + simplified `#ID` UI element map (`n1`, `n2`, ...) before acting, `agent_toggle_screen_stream` to watch the screen live at 1 FPS when needed, and `agent_act` to tap by `node_id` or `(x,y)`, long-press, swipe, drag, draw paths, type text, or press system Back/Home/Recents.\n" +
+            "8. If a Composio tool returns an auth/connect URL, tell the user you sent a one-tap connect button to their screen."
     }
 }
 
