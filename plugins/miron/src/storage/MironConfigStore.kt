@@ -68,6 +68,7 @@ object MironConfigStore {
                 notificationsEnabled = obj.optBoolean("notificationsEnabled", true),
                 appsManagerEnabled = obj.optBoolean("appsManagerEnabled", true),
                 agentVisionEnabled = obj.optBoolean("agentVisionEnabled", true),
+                memoryEnabled = obj.optBoolean("memoryEnabled", true),
                 telegramEnabled = obj.optBoolean("telegramEnabled", true),
                 telegramApiId = obj.optString("telegramApiId", ""),
                 telegramApiHash = obj.optString("telegramApiHash", ""),
@@ -116,6 +117,7 @@ object MironConfigStore {
                 put("notificationsEnabled", config.notificationsEnabled)
                 put("appsManagerEnabled", config.appsManagerEnabled)
                 put("agentVisionEnabled", config.agentVisionEnabled)
+                put("memoryEnabled", config.memoryEnabled)
                 put("telegramEnabled", config.telegramEnabled)
                 put("telegramApiId", config.telegramApiId.trim())
                 put("telegramApiHash", config.telegramApiHash.trim())
