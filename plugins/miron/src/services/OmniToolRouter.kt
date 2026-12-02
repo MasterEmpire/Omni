@@ -1,8 +1,12 @@
 package com.omni.plugin.miron.services
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import com.omni.hub.api.AccessibilityDispatcher
 import com.omni.hub.api.HostBridge
 import com.omni.hub.api.NotificationDispatcher
 import com.omni.plugin.miron.model.HudCardItem
@@ -29,6 +33,9 @@ data class ToolExecutionOutcome(
 class OmniToolRouter(
     private val context: Context,
     private val bridge: HostBridge,
+    private val screenCaptureEngine: ScreenCaptureEngine? = null,
+    private val onToggleScreenStream: ((Boolean) -> Unit)? = null,
+    private val onPushVideoFrame: ((ByteArray) -> Unit)? = null,
     private val onSpawnHudCards: ((List<HudCardItem>) -> Unit)? = null,
     private val onClearHud: (() -> Unit)? = null
 ) {
@@ -304,6 +311,39 @@ class OmniToolRouter(
                 required = listOf("action")
             ))
         }
+        // 5D. Android Agent Vision & Gesture Operator
+        if (config.agentVisionEnabled) {
+            declarations.put(fnDecl(
+                "agent_toggle_screen_stream",
+                "Turn real-time 1 FPS screen streaming to Miron ON or OFF.",
+                props = JSONObject().put("enable", boolProp("true to start live screen streaming, false to stop")),
+                required = listOf("enable")
+            ))
+            declarations.put(fnDecl(
+                "agent_inspect_screen",
+                "Capture the current screen screenshot AND simplified numbered UI button/element tree (with short IDs n1, n2... and center coordinates) to inspect the screen before tapping or typing.",
+                props = JSONObject()
+                    .put("include_screenshot", boolProp("true to capture & send a fresh screenshot frame (default true)"))
+                    .put("include_tree", boolProp("true to include simplified interactive UI elements (default true)"))
+            ))
+            declarations.put(fnDecl(
+                "agent_act",
+                "Execute physical Android gestures or UI actions on the screen: tap, long_press, swipe, drag, draw, type, back, home, recents, or notifications.",
+                props = JSONObject()
+                    .put("action", strProp("tap, long_press, swipe, drag, draw, type, back, home, recents, or notifications"))
+                    .put("node_id", strProp("Optional element ID from agent_inspect_screen e.g. 'n3' (for tap, long_press, or type)"))
+                    .put("x", intProp("Start X coordinate in pixels"))
+                    .put("y", intProp("Start Y coordinate in pixels"))
+                    .put("end_x", intProp("End X coordinate in pixels (for swipe or drag)"))
+                    .put("end_y", intProp("End Y coordinate in pixels (for swipe or drag)"))
+                    .put("direction", strProp("Optional swipe shortcut: up, down, left, right"))
+                    .put("points_json", strProp("JSON array of [x,y] points for multi-point 'draw' gesture e.g. [[200,500],[500,500],[500,900]]"))
+                    .put("text", strProp("Text to type into node_id or focused input (for 'type')"))
+                    .put("submit", boolProp("true to press Enter after typing"))
+                    .put("duration_ms", intProp("Optional gesture duration in ms")),
+                required = listOf("action")
+            ))
+        }
 
         // 6. Supabase Direct Connector
         if (config.supabaseDirectEnabled && config.supabaseUrl.isNotBlank() && config.supabaseAnonKey.isNotBlank()) {
@@ -518,6 +558,16 @@ class OmniToolRouter(
                 val res = TelegramMtprotoClient.invoke(bridge, config, reqObj)
                 wrapOutcome(name, res.toString())
             }
+            "agent_toggle_screen_stream" -> {
+                val enable = args.optBoolean("enable", true)
+                mainHandler.post { onToggleScreenStream?.invoke(enable) }
+                wrapOutcome(name, JSONObject().put("screen_stream_requested", enable).toString())
+            }
+            "agent_inspect_screen" -> execAgentInspectScreen(
+                includeShot = args.optBoolean("include_screenshot", true),
+                includeTree = args.optBoolean("include_tree", true)
+            )
+            "agent_act" -> execAgentAct(args)
             "supabase_query_table" -> {
                 val res = SupabaseKeyVault.executeQuery(
                     config,
@@ -634,6 +684,119 @@ class OmniToolRouter(
             onSpawnHudCards?.invoke(spawned)
         }
         return wrapOutcome("render_holo_canvas", """{"status":"displayed","panel_count":${spawned.size}}""")
+    }
+    private suspend fun execAgentInspectScreen(includeShot: Boolean, includeTree: Boolean): ToolExecutionOutcome {
+        val result = JSONObject()
+        var actionUrl: String? = null
+
+        if (includeTree) {
+            val treeStr = AccessibilityDispatcher.captureSimplifiedUiTreeJson(context)
+            val treeJson = runCatching { JSONObject(treeStr) }.getOrNull()
+            if (treeJson != null) {
+                result.put("ui_tree", treeJson)
+                if (treeJson.optBoolean("needs_accessibility", false)) {
+                    actionUrl = "omni://accessibility_settings"
+                }
+            } else {
+                result.put("ui_tree", treeStr)
+            }
+        }
+
+        if (includeShot && screenCaptureEngine != null) {
+            val ready = screenCaptureEngine.ensureProjection()
+            if (ready) {
+                val jpeg = screenCaptureEngine.captureJpegBytes(quality = 74)
+                if (jpeg != null && jpeg.isNotEmpty()) {
+                    result.put("screenshot_sent", true)
+                    result.put("screenshot_bytes", jpeg.size)
+                    // Defer frame dispatch slightly so toolResponse sends first without triggering 1008
+                    mainHandler.postDelayed({ onPushVideoFrame?.invoke(jpeg) }, 140L)
+                } else {
+                    result.put("screenshot_sent", false)
+                }
+            } else {
+                result.put("screenshot_sent", false)
+                result.put("screenshot_error", "Screen capture permission not granted")
+            }
+        }
+
+        return ToolExecutionOutcome(
+            toolName = "agent_inspect_screen",
+            responseJson = JSONObject().put("output", result.toString().take(14000)),
+            summaryText = result.toString().take(260),
+            connectUrl = actionUrl
+        )
+    }
+
+    private fun execAgentAct(args: JSONObject): ToolExecutionOutcome {
+        if (!AccessibilityDispatcher.isServiceActive(context)) {
+            return ToolExecutionOutcome(
+                toolName = "agent_act",
+                responseJson = JSONObject().put("output", """{"error":"Omni Accessibility Service is disabled. Tell user to tap Enable Accessibility."}"""),
+                summaryText = "Needs Accessibility Service",
+                connectUrl = "omni://accessibility_settings"
+            )
+        }
+
+        val act = args.optString("action", "tap").lowercase()
+        val nodeId = args.optString("node_id", "").trim()
+        val nodeCenter = if (nodeId.isNotEmpty()) AccessibilityDispatcher.getNodeCenter(nodeId) else null
+
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(dm)
+
+        val x = nodeCenter?.first ?: args.optDouble("x", dm.widthPixels / 2.0).toFloat()
+        val y = nodeCenter?.second ?: args.optDouble("y", dm.heightPixels / 2.0).toFloat()
+        val dur = args.optLong("duration_ms", 0L)
+
+        val ok = when (act) {
+            "tap", "click" -> AccessibilityDispatcher.dispatchTap(x, y, if (dur > 0) dur else 70L)
+            "long_press", "hold" -> AccessibilityDispatcher.dispatchLongPress(x, y, if (dur > 0) dur else 750L)
+            "swipe", "drag", "scroll" -> {
+                val dir = args.optString("direction", "").lowercase()
+                val (sx, sy, ex, ey) = when (dir) {
+                    "up" -> listOf(dm.widthPixels * 0.5f, dm.heightPixels * 0.72f, dm.widthPixels * 0.5f, dm.heightPixels * 0.25f)
+                    "down" -> listOf(dm.widthPixels * 0.5f, dm.heightPixels * 0.28f, dm.widthPixels * 0.5f, dm.heightPixels * 0.75f)
+                    "left" -> listOf(dm.widthPixels * 0.82f, dm.heightPixels * 0.5f, dm.widthPixels * 0.18f, dm.heightPixels * 0.5f)
+                    "right" -> listOf(dm.widthPixels * 0.18f, dm.heightPixels * 0.5f, dm.widthPixels * 0.82f, dm.heightPixels * 0.5f)
+                    else -> listOf(
+                        args.optDouble("x", dm.widthPixels * 0.5).toFloat(),
+                        args.optDouble("y", dm.heightPixels * 0.7).toFloat(),
+                        args.optDouble("end_x", dm.widthPixels * 0.5).toFloat(),
+                        args.optDouble("end_y", dm.heightPixels * 0.3).toFloat()
+                    )
+                }
+                AccessibilityDispatcher.dispatchSwipe(sx, sy, ex, ey, if (dur > 0) dur else if (act == "drag") 650L else 320L)
+            }
+            "draw" -> {
+                val ptsArr = runCatching { JSONArray(args.optString("points_json", "[]")) }.getOrNull() ?: JSONArray()
+                val pts = mutableListOf<Pair<Float, Float>>()
+                for (i in 0 until ptsArr.length()) {
+                    val pair = ptsArr.optJSONArray(i) ?: continue
+                    if (pair.length() >= 2) {
+                        pts.add(Pair(pair.optDouble(0).toFloat(), pair.optDouble(1).toFloat()))
+                    }
+                }
+                AccessibilityDispatcher.dispatchDrawPath(pts, if (dur > 0) dur else 700L)
+            }
+            "type" -> AccessibilityDispatcher.typeTextIntoTarget(
+                nodeId.ifEmpty { null },
+                args.optString("text", ""),
+                args.optBoolean("submit", false)
+            )
+            "back" -> AccessibilityDispatcher.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            "home" -> AccessibilityDispatcher.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            "recents" -> AccessibilityDispatcher.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+            "notifications" -> AccessibilityDispatcher.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+            else -> false
+        }
+
+        val out = JSONObject().put("action", act).put("success", ok)
+        if (nodeId.isNotEmpty()) out.put("node_id", nodeId)
+        MironLogBuffer.log(bridge, "AGENT_ACT", out.toString())
+        return wrapOutcome("agent_act", out.toString())
     }
     private fun wrapOutcome(name: String, raw: String): ToolExecutionOutcome {
         return ToolExecutionOutcome(
