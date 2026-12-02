@@ -55,11 +55,15 @@ class MironLiveEngine(
     }
 
     private var sessionJob: Job? = null
+    private var micCaptureJob: Job? = null
     @Volatile private var activeSocket: SSLSocket? = null
     @Volatile private var activeOutput: BufferedOutputStream? = null
     @Volatile private var activeAudioTrack: AudioTrack? = null
     @Volatile private var activeAudioRecord: AudioRecord? = null
+    @Volatile private var activeAec: AcousticEchoCanceler? = null
+    @Volatile private var activeNs: NoiseSuppressor? = null
     @Volatile private var activePcmChannel: Channel<ByteArray>? = null
+    @Volatile private var lastSpeakerAudioMs: Long = 0L
 
     @Volatile var isMuted: Boolean = false
     @Volatile var currentState: MironSessionState = MironSessionState.IDLE
@@ -134,13 +138,9 @@ class MironLiveEngine(
         sessionJob = scope.launch(Dispatchers.IO) {
             var socket: SSLSocket? = null
             var audioTrack: AudioTrack? = null
-            var audioRecord: AudioRecord? = null
-            var aec: AcousticEchoCanceler? = null
-            var ns: NoiseSuppressor? = null
             val pcmChannel = Channel<ByteArray>(Channel.UNLIMITED)
             activePcmChannel = pcmChannel
             var speakerJob: Job? = null
-            var micJob: Job? = null
 
             try {
                 // 1. Sync MCP Tools if any enabled
@@ -189,6 +189,7 @@ class MironLiveEngine(
                     try {
                         for (pcm in pcmChannel) {
                             if (!isActive) break
+                            lastSpeakerAudioMs = System.currentTimeMillis()
                             val amp = computeRmsAmplitude(pcm)
                             emitAmplitude(0f, amp)
                             var offset = 0
@@ -196,6 +197,7 @@ class MironLiveEngine(
                                 val written = audioTrack.write(pcm, offset, pcm.size - offset)
                                 if (written <= 0) break
                                 offset += written
+                                lastSpeakerAudioMs = System.currentTimeMillis()
                             }
                         }
                     } catch (_: Exception) {}
@@ -304,38 +306,8 @@ class MironLiveEngine(
                         MironLogBuffer.log(bridge, "WS_READY", "setupComplete received for ${config.modelId}")
                         updateState(MironSessionState.LISTENING, "Listening • ${config.modelId}")
                         emitFeed(FeedItemType.SYSTEM, "Miron Online", "Voice channel open. Speak anytime.")
-
-                        // 5. Start Full-Duplex Microphone Capture (16kHz PCM)
-                        val rec = createAudioRecord()
-                        audioRecord = rec
-                        activeAudioRecord = rec
-                        if (AcousticEchoCanceler.isAvailable()) {
-                            runCatching { aec = AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } }
-                        }
-                        if (NoiseSuppressor.isAvailable()) {
-                            runCatching { ns = NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } }
-                        }
-                        rec.startRecording()
-
-                        micJob = launch(Dispatchers.IO) {
-                            val chunkBuf = ByteArray(2048)
-                            while (isActive && !socket.isClosed) {
-                                val read = rec.read(chunkBuf, 0, chunkBuf.size)
-                                if (read > 0) {
-                                    if (isMuted) {
-                                        emitAmplitude(0f, 0f)
-                                        continue
-                                    }
-                                    val slice = if (read == chunkBuf.size) chunkBuf else chunkBuf.copyOf(read)
-                                    val micAmp = computeRmsAmplitude(slice)
-                                    if (currentState == MironSessionState.LISTENING) {
-                                        emitAmplitude(micAmp, 0f)
-                                    }
-                                    val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
-                                    val json = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$MIC_SAMPLE_RATE"}}}"""
-                                    sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
-                                }
-                            }
+                        if (!isMuted) {
+                            startMicCapture()
                         }
                         continue
                     }
@@ -446,6 +418,7 @@ class MironLiveEngine(
                                     flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
                                     val pcm = Base64.decode(b64, Base64.DEFAULT)
                                     if (pcm.isNotEmpty()) {
+                                        lastSpeakerAudioMs = System.currentTimeMillis()
                                         updateState(MironSessionState.SPEAKING, "Speaking...")
                                         pcmChannel.trySend(pcm)
                                     }
@@ -471,17 +444,10 @@ class MironLiveEngine(
                 updateState(MironSessionState.ERROR, e.message?.take(70) ?: "Connection failed")
             } finally {
                 pcmChannel.close()
+                stopMicCapture()
                 restoreAudioRouting()
                 activePcmChannel = null
-                try { micJob?.cancel() } catch (_: Exception) {}
                 try { speakerJob?.cancel() } catch (_: Exception) {}
-                try { aec?.release() } catch (_: Exception) {}
-                try { ns?.release() } catch (_: Exception) {}
-                try {
-                    audioRecord?.stop()
-                    audioRecord?.release()
-                } catch (_: Exception) {}
-                activeAudioRecord = null
                 try {
                     audioTrack?.stop()
                     audioTrack?.release()
@@ -528,19 +494,102 @@ class MironLiveEngine(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun startMicCapture() {
+        stopMicCapture()
+        val sock = activeSocket ?: return
+        val out = activeOutput ?: return
+        try {
+            val rec = createAudioRecord()
+            activeAudioRecord = rec
+            if (AcousticEchoCanceler.isAvailable()) {
+                runCatching { activeAec = AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } }
+            }
+            if (NoiseSuppressor.isAvailable()) {
+                runCatching { activeNs = NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } }
+            }
+            rec.startRecording()
+
+            micCaptureJob = scope.launch(Dispatchers.IO) {
+                val chunkBuf = ByteArray(2048)
+                while (isActive && !sock.isClosed && !isMuted) {
+                    val read = rec.read(chunkBuf, 0, chunkBuf.size)
+                    if (read > 0) {
+                        val echoShieldActive = loudspeakerEnabled && (
+                            currentState == MironSessionState.SPEAKING ||
+                                (System.currentTimeMillis() - lastSpeakerAudioMs < 480L)
+                            )
+                        if (echoShieldActive) {
+                            emitAmplitude(0f, 0f)
+                            continue
+                        }
+                        val slice = if (read == chunkBuf.size) chunkBuf else chunkBuf.copyOf(read)
+                        val amp = computeRmsAmplitude(slice)
+                        if (currentState == MironSessionState.LISTENING) {
+                            emitAmplitude(amp, 0f)
+                        }
+                        val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
+                        val json = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$MIC_SAMPLE_RATE"}}}"""
+                        sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            MironLogBuffer.log(bridge, "MIC_ERR", "Mic start failed: ${e.message}")
+        }
+    }
+
+    private fun stopMicCapture() {
+        try { micCaptureJob?.cancel() } catch (_: Exception) {}
+        micCaptureJob = null
+        try { activeAec?.release() } catch (_: Exception) {}
+        activeAec = null
+        try { activeNs?.release() } catch (_: Exception) {}
+        activeNs = null
+        try {
+            activeAudioRecord?.stop()
+            activeAudioRecord?.release()
+        } catch (_: Exception) {}
+        activeAudioRecord = null
+    }
+
+    fun interruptSpeech() {
+        while (activePcmChannel?.tryReceive()?.isSuccess == true) {}
+        try {
+            activeAudioTrack?.pause()
+            activeAudioTrack?.flush()
+            activeAudioTrack?.play()
+        } catch (_: Exception) {}
+        lastSpeakerAudioMs = 0L
+        if (currentState == MironSessionState.SPEAKING || currentState == MironSessionState.THINKING) {
+            updateState(MironSessionState.LISTENING, "Listening...")
+        }
+        MironLogBuffer.log(bridge, "AUDIO", "Speech output interrupted by user")
+    }
+
     fun toggleMute(): Boolean {
-        isMuted = !isMuted
-        return isMuted
+        val next = !isMuted
+        isMuted = next
+        if (next) {
+            stopMicCapture()
+            emitAmplitude(0f, 0f)
+            MironLogBuffer.log(bridge, "MIC", "Hardware mic stopped & released (green dot off)")
+        } else {
+            if (currentState != MironSessionState.IDLE && currentState != MironSessionState.ERROR) {
+                startMicCapture()
+                MironLogBuffer.log(bridge, "MIC", "Hardware mic restarted")
+            }
+        }
+        return next
     }
 
     fun stopSession() {
         sessionJob?.cancel()
         sessionJob = null
+        stopMicCapture()
         restoreAudioRouting()
         activePcmChannel?.close()
         activePcmChannel = null
-        try { activeAudioRecord?.stop(); activeAudioRecord?.release() } catch (_: Exception) {}
-        activeAudioRecord = null
         try { activeAudioTrack?.pause(); activeAudioTrack?.flush(); activeAudioTrack?.release() } catch (_: Exception) {}
         activeAudioTrack = null
         try { activeSocket?.close() } catch (_: Exception) {}
