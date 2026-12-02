@@ -1,6 +1,10 @@
 package com.omni.plugin.miron.services
 
+import android.os.Handler
+import android.os.Looper
 import com.omni.hub.api.HostBridge
+import com.omni.plugin.miron.model.HudCardItem
+import com.omni.plugin.miron.model.HudCardKind
 import com.omni.plugin.miron.model.McpToolSchema
 import com.omni.plugin.miron.model.MironConfig
 import kotlinx.coroutines.CompletableDeferred
@@ -22,8 +26,11 @@ data class ToolExecutionOutcome(
 )
 
 class OmniToolRouter(
-    private val bridge: HostBridge
+    private val bridge: HostBridge,
+    private val onSpawnHudCard: ((HudCardItem) -> Unit)? = null,
+    private val onClearHud: (() -> Unit)? = null
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -80,6 +87,34 @@ class OmniToolRouter(
     fun buildGeminiToolsArray(config: MironConfig): JSONArray {
         val declarations = JSONArray()
 
+        // 0. Stark HUD Visuals (Native A2UI + Freeform Holo-Canvas)
+        if (config.starkHudEnabled) {
+            declarations.put(fnDecl(
+                "render_native_hud",
+                "Spawn an interactive draggable native HUD card on the user's Stark Workspace. blocks_json must be a JSON array string of blocks: {\"type\":\"metric\",\"label\":\"...\",\"value\":\"...\",\"delta\":\"...\"}, {\"type\":\"progress\",\"label\":\"...\",\"value\":75}, {\"type\":\"bars\",\"title\":\"...\",\"items\":[{\"label\":\"...\",\"value\":10,\"display\":\"10\"}]}, {\"type\":\"checklist\",\"items\":[{\"text\":\"...\",\"checked\":false}]}, {\"type\":\"button_row\",\"buttons\":[{\"label\":\"...\",\"action_id\":\"...\"}]}, {\"type\":\"kv\",\"key\":\"...\",\"value\":\"...\"}, {\"type\":\"code\",\"text\":\"...\"}, {\"type\":\"text\",\"text\":\"...\"}, {\"type\":\"divider\"}.",
+                props = JSONObject()
+                    .put("title", strProp("Card title"))
+                    .put("subtitle", strProp("Short status subtitle"))
+                    .put("accent_color", strProp("cyan, emerald, violet, amber, or red"))
+                    .put("blocks_json", strProp("JSON array string of UI blocks")),
+                required = listOf("title", "blocks_json")
+            ))
+            declarations.put(fnDecl(
+                "render_holo_canvas",
+                "Spawn a freeform draggable interactive HTML/CSS/SVG/JS Holo-Canvas card on the Stark Workspace for bespoke dashboards, custom charts, diagrams, or mini-apps. Inside JS, you can call window.MironHUD.sendEvent('action_id', JSON.stringify(data)) to notify Miron when the user taps something.",
+                props = JSONObject()
+                    .put("title", strProp("Holo-Canvas title"))
+                    .put("subtitle", strProp("Short subtitle"))
+                    .put("accent_color", strProp("cyan, emerald, violet, amber, or red"))
+                    .put("html", strProp("Self-contained HTML/CSS/SVG/JS snippet with dark #060B12 Stark aesthetic")),
+                required = listOf("title", "html")
+            ))
+            declarations.put(fnDecl(
+                "clear_hud",
+                "Clear all spawned cards from the Stark HUD workspace.",
+                props = JSONObject()
+            ))
+        }
         // 1. Omni Notes Connector
         if (config.omniNotesEnabled) {
             declarations.put(fnDecl(
@@ -237,6 +272,12 @@ class OmniToolRouter(
         config: MironConfig
     ): ToolExecutionOutcome {
         return when (name) {
+            "render_native_hud" -> execNativeHud(args)
+            "render_holo_canvas" -> execHoloCanvas(args)
+            "clear_hud" -> {
+                mainHandler.post { onClearHud?.invoke() }
+                wrapOutcome(name, """{"status":"cleared"}""")
+            }
             "omni_notes_search" -> execNotesSearch(args.optString("query", ""))
             "omni_notes_create" -> execNotesCreate(args.optString("title", "Miron Note"), args.optString("content", ""))
             "ethiopian_calendar_list_reminders" -> execCalendarList()
@@ -312,6 +353,44 @@ class OmniToolRouter(
         }
     }
 
+    private fun execNativeHud(args: JSONObject): ToolExecutionOutcome {
+        val title = args.optString("title", "Stark HUD")
+        val subtitle = args.optString("subtitle", "")
+        val accent = args.optString("accent_color", "cyan")
+        val rawBlocks = when (val b = args.opt("blocks_json")) {
+            is JSONArray -> b.toString()
+            else -> args.optString("blocks_json", "[]")
+        }
+        val card = HudCardItem(
+            id = "hud_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
+            title = title,
+            subtitle = subtitle,
+            kind = HudCardKind.NATIVE_A2UI,
+            accentColor = accent,
+            blocksJson = rawBlocks
+        )
+        MironLogBuffer.log(bridge, "HUD_NATIVE", "Spawned '$title'")
+        mainHandler.post { onSpawnHudCard?.invoke(card) }
+        return wrapOutcome("render_native_hud", """{"status":"displayed","card_id":"${card.id}","title":"$title"}""")
+    }
+
+    private fun execHoloCanvas(args: JSONObject): ToolExecutionOutcome {
+        val title = args.optString("title", "Holo-Canvas")
+        val subtitle = args.optString("subtitle", "")
+        val accent = args.optString("accent_color", "cyan")
+        val html = args.optString("html", "")
+        val card = HudCardItem(
+            id = "holo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
+            title = title,
+            subtitle = subtitle,
+            kind = HudCardKind.HOLO_WEB,
+            accentColor = accent,
+            htmlContent = html
+        )
+        MironLogBuffer.log(bridge, "HUD_HOLO", "Spawned '$title' (${html.length} chars)")
+        mainHandler.post { onSpawnHudCard?.invoke(card) }
+        return wrapOutcome("render_holo_canvas", """{"status":"displayed","card_id":"${card.id}","title":"$title"}""")
+    }
     private fun wrapOutcome(name: String, raw: String): ToolExecutionOutcome {
         return ToolExecutionOutcome(
             toolName = name,
