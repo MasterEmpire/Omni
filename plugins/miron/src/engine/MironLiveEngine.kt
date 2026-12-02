@@ -1,0 +1,707 @@
+package com.omni.plugin.miron.engine
+
+import android.annotation.SuppressLint
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.util.Base64
+import com.omni.hub.api.HostBridge
+import com.omni.plugin.miron.model.FeedItemType
+import com.omni.plugin.miron.model.LiveFeedItem
+import com.omni.plugin.miron.model.MironConfig
+import com.omni.plugin.miron.model.MironSessionState
+import com.omni.plugin.miron.services.OmniToolRouter
+import com.omni.plugin.miron.services.SupabaseKeyVault
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.EOFException
+import java.net.SocketTimeoutException
+import java.net.URLEncoder
+import java.security.SecureRandom
+import java.util.UUID
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import kotlin.math.sqrt
+
+class MironLiveEngine(
+    private val bridge: HostBridge,
+    private val scope: CoroutineScope,
+    private val toolRouter: OmniToolRouter,
+    private val onStateChanged: (MironSessionState, String) -> Unit,
+    private val onAmplitudeChanged: (micLevel: Float, speakerLevel: Float) -> Unit,
+    private val onFeedEvent: (LiveFeedItem) -> Unit
+) {
+    companion object {
+        private const val HOST = "generativelanguage.googleapis.com"
+        private const val PORT = 443
+        private const val MIC_SAMPLE_RATE = 16000
+        private const val SPK_SAMPLE_RATE = 24000
+    }
+
+    private var sessionJob: Job? = null
+    @Volatile private var activeSocket: SSLSocket? = null
+    @Volatile private var activeOutput: BufferedOutputStream? = null
+    @Volatile private var activeAudioTrack: AudioTrack? = null
+    @Volatile private var activeAudioRecord: AudioRecord? = null
+    @Volatile private var activePcmChannel: Channel<ByteArray>? = null
+
+    @Volatile var isMuted: Boolean = false
+    @Volatile var currentState: MironSessionState = MironSessionState.IDLE
+        private set
+
+    fun startSession(config: MironConfig) {
+        stopSession()
+        isMuted = false
+        bridge.acquireWakeLock("MironLive")
+        if (config.backgroundKeepAlive) {
+            bridge.startForegroundTask("Miron Live", "Connected to Gemini 3.8 Live")
+        }
+
+        sessionJob = scope.launch(Dispatchers.IO) {
+            var socket: SSLSocket? = null
+            var audioTrack: AudioTrack? = null
+            var audioRecord: AudioRecord? = null
+            var aec: AcousticEchoCanceler? = null
+            var ns: NoiseSuppressor? = null
+            val pcmChannel = Channel<ByteArray>(Channel.UNLIMITED)
+            activePcmChannel = pcmChannel
+            var speakerJob: Job? = null
+            var micJob: Job? = null
+
+            try {
+                // 1. Sync MCP Tools if any enabled
+                updateState(MironSessionState.LEASING_KEY, "Syncing Connectors & Leasing Gemini Key...")
+                val endpoints = toolRouter.buildActiveEndpoints(config)
+                if (endpoints.isNotEmpty() && toolRouter.cachedMcpTools.isEmpty()) {
+                    val (synced, logs) = toolRouter.syncAllMcpServers(config)
+                    logs.forEach { line ->
+                        emitFeed(FeedItemType.SYSTEM, "Connector Sync", line)
+                    }
+                    bridge.log("MIRON", "Synced ${synced.size} MCP tool(s) prior to session start")
+                }
+
+                // 2. Lease API Key from Supabase RPC
+                val lease = SupabaseKeyVault.leaseGeminiKey(config)
+                if (!lease.success || lease.apiKey.isBlank()) {
+                    emitFeed(FeedItemType.ERROR, "Key Lease Failed", lease.message)
+                    updateState(MironSessionState.ERROR, lease.message)
+                    return@launch
+                }
+                emitFeed(
+                    FeedItemType.SYSTEM,
+                    "Vault Unlocked",
+                    "${lease.source}${if (lease.keyId != null) " (Key #${lease.keyId})" else ""}"
+                )
+
+                // 3. Connect WebSocket to Gemini Live
+                updateState(MironSessionState.CONNECTING, "Connecting to ${config.modelId}...")
+                socket = openWebSocket(lease.apiKey)
+                activeSocket = socket
+                val dis = DataInputStream(BufferedInputStream(socket.inputStream, 32768))
+                val out = BufferedOutputStream(socket.outputStream, 32768)
+                activeOutput = out
+
+                val setupJson = buildSetupPayload(config)
+                sendFrame(out, 0x01, setupJson.toByteArray(Charsets.UTF_8))
+                bridge.log("MIRON_WS", "Dispatched BidiGenerateContentSetup for ${config.modelId}")
+
+                // 4. Initialize AudioTrack (24kHz speaker)
+                audioTrack = createAudioTrack()
+                activeAudioTrack = audioTrack
+                audioTrack.play()
+
+                speakerJob = launch(Dispatchers.IO) {
+                    try {
+                        for (pcm in pcmChannel) {
+                            if (!isActive) break
+                            val amp = computeRmsAmplitude(pcm)
+                            emitAmplitude(0f, amp)
+                            var offset = 0
+                            while (offset < pcm.size && isActive) {
+                                val written = audioTrack.write(pcm, offset, pcm.size - offset)
+                                if (written <= 0) break
+                                offset += written
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                val fragBuffer = ByteArrayOutputStream()
+                var fragOpcode = -1
+                var setupDone = false
+                var consecutiveTimeouts = 0
+
+                val userTranscriptBuf = StringBuilder()
+                val mironTranscriptBuf = StringBuilder()
+                val thoughtBuf = StringBuilder()
+
+                while (isActive && !socket.isClosed) {
+                    val b0: Int
+                    val b1: Int
+                    try {
+                        b0 = dis.readUnsignedByte()
+                        b1 = dis.readUnsignedByte()
+                        consecutiveTimeouts = 0
+                    } catch (ste: SocketTimeoutException) {
+                        consecutiveTimeouts++
+                        if (consecutiveTimeouts < 6) {
+                            try {
+                                sendFrame(out, 0x09, byteArrayOf())
+                                continue
+                            } catch (_: Exception) {
+                                throw ste
+                            }
+                        }
+                        throw ste
+                    } catch (_: EOFException) {
+                        break
+                    }
+
+                    val fin = (b0 and 0x80) != 0
+                    val opcode = b0 and 0x0F
+                    val masked = (b1 and 0x80) != 0
+                    var payloadLen = (b1 and 0x7F).toLong()
+                    if (payloadLen == 126L) {
+                        payloadLen = dis.readUnsignedShort().toLong()
+                    } else if (payloadLen == 127L) {
+                        payloadLen = dis.readLong()
+                    }
+                    if (payloadLen < 0L || payloadLen > 32L * 1024L * 1024L) {
+                        throw IllegalStateException("Invalid WS frame size: $payloadLen")
+                    }
+
+                    val maskKey = if (masked) ByteArray(4).also { dis.readFully(it) } else null
+                    val frameBytes = ByteArray(payloadLen.toInt())
+                    if (frameBytes.isNotEmpty()) {
+                        dis.readFully(frameBytes)
+                        if (maskKey != null) {
+                            for (i in frameBytes.indices) {
+                                frameBytes[i] = (frameBytes[i].toInt() xor maskKey[i and 3].toInt()).toByte()
+                            }
+                        }
+                    }
+
+                    if (opcode == 0x08) {
+                        val code = if (frameBytes.size >= 2) ((frameBytes[0].toInt() and 0xFF) shl 8) or (frameBytes[1].toInt() and 0xFF) else 1000
+                        val reason = if (frameBytes.size > 2) String(frameBytes, 2, frameBytes.size - 2, Charsets.UTF_8) else ""
+                        bridge.log("MIRON_WS", "Server closed WS (code=$code, reason='$reason')")
+                        if (code != 1000 && reason.isNotEmpty()) {
+                            emitFeed(FeedItemType.ERROR, "Session Closed ($code)", reason)
+                        }
+                        break
+                    } else if (opcode == 0x09) {
+                        sendFrame(out, 0x0A, frameBytes)
+                        continue
+                    } else if (opcode == 0x0A) {
+                        continue
+                    }
+
+                    val messageBytes: ByteArray? = if (opcode == 0x01 || opcode == 0x02) {
+                        if (fin) frameBytes else {
+                            fragBuffer.reset()
+                            fragBuffer.write(frameBytes)
+                            fragOpcode = opcode
+                            null
+                        }
+                    } else if (opcode == 0x00 && fragOpcode != -1) {
+                        fragBuffer.write(frameBytes)
+                        if (fin) {
+                            fragOpcode = -1
+                            fragBuffer.toByteArray()
+                        } else null
+                    } else null
+
+                    if (messageBytes == null) continue
+                    val msg = try { JSONObject(String(messageBytes, Charsets.UTF_8)) } catch (_: Exception) { continue }
+
+                    if (msg.has("error")) {
+                        val errObj = msg.optJSONObject("error")
+                        val errMsg = errObj?.optString("message") ?: msg.optString("error", "API Error")
+                        emitFeed(FeedItemType.ERROR, "Gemini Live Error", errMsg)
+                        updateState(MironSessionState.ERROR, errMsg)
+                        break
+                    }
+
+                    if (!setupDone && msg.has("setupComplete")) {
+                        setupDone = true
+                        updateState(MironSessionState.LISTENING, "Listening • ${config.modelId}")
+                        emitFeed(FeedItemType.SYSTEM, "Miron Online", "Voice channel open. Speak anytime.")
+
+                        // 5. Start Full-Duplex Microphone Capture (16kHz PCM)
+                        val rec = createAudioRecord()
+                        audioRecord = rec
+                        activeAudioRecord = rec
+                        if (AcousticEchoCanceler.isAvailable()) {
+                            runCatching { aec = AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } }
+                        }
+                        if (NoiseSuppressor.isAvailable()) {
+                            runCatching { ns = NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } }
+                        }
+                        rec.startRecording()
+
+                        micJob = launch(Dispatchers.IO) {
+                            val chunkBuf = ByteArray(2048)
+                            while (isActive && !socket.isClosed) {
+                                val read = rec.read(chunkBuf, 0, chunkBuf.size)
+                                if (read > 0) {
+                                    if (isMuted) {
+                                        emitAmplitude(0f, 0f)
+                                        continue
+                                    }
+                                    val slice = if (read == chunkBuf.size) chunkBuf else chunkBuf.copyOf(read)
+                                    val micAmp = computeRmsAmplitude(slice)
+                                    if (currentState == MironSessionState.LISTENING) {
+                                        emitAmplitude(micAmp, 0f)
+                                    }
+                                    val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
+                                    val json = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$MIC_SAMPLE_RATE"}}}"""
+                                    sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
+                                }
+                            }
+                        }
+                        continue
+                    }
+
+                    // Handle Asynchronous Tool Calls
+                    if (msg.has("toolCall")) {
+                        val toolCallObj = msg.optJSONObject("toolCall")
+                        val fnCalls = toolCallObj?.optJSONArray("functionCalls")
+                        if (fnCalls != null && fnCalls.length() > 0) {
+                            updateState(MironSessionState.THINKING, "Running ${fnCalls.length()} tool(s)...")
+                            launch(Dispatchers.IO) {
+                                val responses = JSONArray()
+                                for (i in 0 until fnCalls.length()) {
+                                    val fc = fnCalls.optJSONObject(i) ?: continue
+                                    val callId = fc.optString("id", "call_$i")
+                                    val fnName = fc.optString("name", "")
+                                    val fnArgs = fc.optJSONObject("args") ?: JSONObject()
+
+                                    emitFeed(
+                                        FeedItemType.TOOL_CALL,
+                                        "Executing $fnName",
+                                        fnArgs.toString().take(220)
+                                    )
+
+                                    val outcome = toolRouter.executeToolCall(fnName, fnArgs, config)
+
+                                    emitFeed(
+                                        FeedItemType.TOOL_RESULT,
+                                        "Result • $fnName",
+                                        outcome.summaryText,
+                                        actionUrl = outcome.connectUrl,
+                                        actionLabel = if (outcome.connectUrl != null) "Tap to Connect App" else null
+                                    )
+
+                                    responses.put(JSONObject().apply {
+                                        put("id", callId)
+                                        put("name", fnName)
+                                        put("response", outcome.responseJson)
+                                    })
+                                }
+                                val respPayload = JSONObject().put(
+                                    "toolResponse",
+                                    JSONObject().put("functionResponses", responses)
+                                ).toString()
+                                try {
+                                    sendFrame(out, 0x01, respPayload.toByteArray(Charsets.UTF_8))
+                                } catch (e: Exception) {
+                                    bridge.log("MIRON_WS_ERR", "Failed sending toolResponse: ${e.message}")
+                                }
+                            }
+                        }
+                    }
+
+                    val serverContent = msg.optJSONObject("serverContent") ?: continue
+
+                    // Handle Barge-In Interruption
+                    if (serverContent.optBoolean("interrupted", false)) {
+                        while (pcmChannel.tryReceive().isSuccess) { /* drain queued audio */ }
+                        try {
+                            audioTrack.pause()
+                            audioTrack.flush()
+                            audioTrack.play()
+                        } catch (_: Exception) {}
+                        flushTranscriptIfNeeded(FeedItemType.MIRON, "Miron", mironTranscriptBuf)
+                        flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
+                        updateState(MironSessionState.LISTENING, "Listening...")
+                    }
+
+                    // Input Speech Transcription
+                    val inTrans = serverContent.optJSONObject("inputTranscription")
+                    val inText = inTrans?.optString("text", "") ?: ""
+                    if (inText.isNotEmpty()) {
+                        userTranscriptBuf.append(inText)
+                    }
+
+                    // Output Speech Transcription
+                    val outTrans = serverContent.optJSONObject("outputTranscription")
+                    val outText = outTrans?.optString("text", "") ?: ""
+                    if (outText.isNotEmpty()) {
+                        flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
+                        mironTranscriptBuf.append(outText)
+                    }
+
+                    // Model Turn (Thoughts + Audio + Text)
+                    val modelTurn = serverContent.optJSONObject("modelTurn")
+                    if (modelTurn != null) {
+                        flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
+                        val parts = modelTurn.optJSONArray("parts")
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                val part = parts.optJSONObject(i) ?: continue
+                                val isThought = part.optBoolean("thought", false)
+                                val partText = part.optString("text", "")
+                                if (partText.isNotEmpty()) {
+                                    if (isThought) {
+                                        thoughtBuf.append(partText)
+                                        updateState(MironSessionState.THINKING, "Thinking deeply...")
+                                    } else {
+                                        mironTranscriptBuf.append(partText)
+                                    }
+                                }
+
+                                val inlineData = part.optJSONObject("inlineData") ?: continue
+                                val b64 = inlineData.optString("data", "")
+                                if (b64.isNotEmpty()) {
+                                    flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
+                                    val pcm = Base64.decode(b64, Base64.DEFAULT)
+                                    if (pcm.isNotEmpty()) {
+                                        updateState(MironSessionState.SPEAKING, "Speaking...")
+                                        pcmChannel.trySend(pcm)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (serverContent.optBoolean("turnComplete", false)) {
+                        flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
+                        flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
+                        flushTranscriptIfNeeded(FeedItemType.MIRON, "Miron", mironTranscriptBuf)
+                        updateState(MironSessionState.LISTENING, "Listening...")
+                        emitAmplitude(0f, 0f)
+                    }
+                }
+
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                bridge.log("MIRON_ERR", "Live session failed: ${e.message}")
+                emitFeed(FeedItemType.ERROR, "Connection Error", e.message ?: "Unknown WebSocket error")
+                updateState(MironSessionState.ERROR, e.message?.take(70) ?: "Connection failed")
+            } finally {
+                pcmChannel.close()
+                activePcmChannel = null
+                try { micJob?.cancel() } catch (_: Exception) {}
+                try { speakerJob?.cancel() } catch (_: Exception) {}
+                try { aec?.release() } catch (_: Exception) {}
+                try { ns?.release() } catch (_: Exception) {}
+                try {
+                    audioRecord?.stop()
+                    audioRecord?.release()
+                } catch (_: Exception) {}
+                activeAudioRecord = null
+                try {
+                    audioTrack?.stop()
+                    audioTrack?.release()
+                } catch (_: Exception) {}
+                activeAudioTrack = null
+                try { socket?.close() } catch (_: Exception) {}
+                activeSocket = null
+                activeOutput = null
+                bridge.releaseWakeLock()
+                if (config.backgroundKeepAlive) {
+                    bridge.stopForegroundTask()
+                }
+                emitAmplitude(0f, 0f)
+                if (currentState != MironSessionState.ERROR) {
+                    updateState(MironSessionState.IDLE, "Ready")
+                }
+            }
+        }
+    }
+
+    fun sendTextMessage(text: String) {
+        val clean = text.trim()
+        val out = activeOutput ?: return
+        if (clean.isEmpty()) return
+
+        emitFeed(FeedItemType.USER, "You", clean)
+        scope.launch(Dispatchers.IO) {
+            try {
+                val payload = JSONObject().put(
+                    "clientContent",
+                    JSONObject()
+                        .put("turns", JSONArray().put(
+                            JSONObject()
+                                .put("role", "user")
+                                .put("parts", JSONArray().put(JSONObject().put("text", clean)))
+                        ))
+                        .put("turnComplete", true)
+                ).toString()
+                sendFrame(out, 0x01, payload.toByteArray(Charsets.UTF_8))
+                updateState(MironSessionState.THINKING, "Thinking...")
+            } catch (e: Exception) {
+                emitFeed(FeedItemType.ERROR, "Send Failed", e.message ?: "Could not send text")
+            }
+        }
+    }
+
+    fun toggleMute(): Boolean {
+        isMuted = !isMuted
+        return isMuted
+    }
+
+    fun stopSession() {
+        sessionJob?.cancel()
+        sessionJob = null
+        activePcmChannel?.close()
+        activePcmChannel = null
+        try { activeAudioRecord?.stop(); activeAudioRecord?.release() } catch (_: Exception) {}
+        activeAudioRecord = null
+        try { activeAudioTrack?.pause(); activeAudioTrack?.flush(); activeAudioTrack?.release() } catch (_: Exception) {}
+        activeAudioTrack = null
+        try { activeSocket?.close() } catch (_: Exception) {}
+        activeSocket = null
+        activeOutput = null
+        bridge.releaseWakeLock()
+        bridge.stopForegroundTask()
+        emitAmplitude(0f, 0f)
+        updateState(MironSessionState.IDLE, "Ready")
+    }
+
+    private fun flushTranscriptIfNeeded(type: FeedItemType, title: String, sb: StringBuilder) {
+        val txt = sb.toString().trim()
+        if (txt.isNotEmpty()) {
+            sb.setLength(0)
+            emitFeed(type, title, txt)
+        }
+    }
+
+    private fun buildSetupPayload(config: MironConfig): String {
+        val genConfig = JSONObject().apply {
+            put("responseModalities", JSONArray().put("AUDIO"))
+            if (config.voiceName.isNotBlank()) {
+                put("speechConfig", JSONObject().apply {
+                    put("voiceConfig", JSONObject().apply {
+                        put("prebuiltVoiceConfig", JSONObject().apply {
+                            put("voiceName", config.voiceName)
+                        })
+                    })
+                })
+            }
+            // Only extended-thinking supports thinkingConfig; standard gemini-3.8-live rejects it
+            if (config.modelId.contains("extended-thinking")) {
+                put("thinkingConfig", JSONObject().apply {
+                    put("thinkingLevel", config.thinkingLevel)
+                    put("includeThoughts", true)
+                })
+            }
+        }
+
+        val modelResource = if (config.modelId.startsWith("models/")) config.modelId else "models/${config.modelId}"
+        val setup = JSONObject().apply {
+            put("model", modelResource)
+            put("generationConfig", genConfig)
+            put("inputAudioTranscription", JSONObject())
+            put("outputAudioTranscription", JSONObject())
+            put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
+
+            if (config.systemInstruction.isNotBlank()) {
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", config.systemInstruction)))
+                })
+            }
+
+            val toolsArr = toolRouter.buildGeminiToolsArray(config)
+            if (toolsArr.length() > 0) {
+                put("tools", toolsArr)
+            }
+        }
+
+        return JSONObject().put("setup", setup).toString()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createAudioRecord(): AudioRecord {
+        val minBuf = AudioRecord.getMinBufferSize(
+            MIC_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4096)
+        return AudioRecord(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MIC_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            minBuf * 2
+        )
+    }
+
+    private fun createAudioTrack(): AudioTrack {
+        val minBuf = AudioTrack.getMinBufferSize(
+            SPK_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4096)
+        return AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SPK_SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(maxOf(minBuf * 4, SPK_SAMPLE_RATE))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+    }
+
+    private fun openWebSocket(apiKey: String): SSLSocket {
+        val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val socket = (factory.createSocket(HOST, PORT) as SSLSocket).apply {
+            soTimeout = 30000
+            startHandshake()
+        }
+
+        val keyBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val wsKey = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
+        val encodedApiKey = URLEncoder.encode(apiKey, "UTF-8")
+        val path = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$encodedApiKey"
+
+        val handshake = buildString {
+            append("GET ").append(path).append(" HTTP/1.1\r\n")
+            append("Host: ").append(HOST).append("\r\n")
+            append("Upgrade: websocket\r\n")
+            append("Connection: Upgrade\r\n")
+            append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
+            append("Sec-WebSocket-Version: 13\r\n")
+            append("\r\n")
+        }
+
+        val out = socket.outputStream
+        out.write(handshake.toByteArray(Charsets.US_ASCII))
+        out.flush()
+
+        val input = socket.inputStream
+        val headerBuf = ByteArrayOutputStream()
+        var state = 0
+        while (headerBuf.size() < 16384) {
+            val b = input.read()
+            if (b == -1) throw EOFException("Server closed connection during WebSocket handshake")
+            headerBuf.write(b)
+            state = when {
+                (state == 0 || state == 2) && b == '\r'.code -> state + 1
+                state == 1 && b == '\n'.code -> 2
+                state == 3 && b == '\n'.code -> 4
+                else -> 0
+            }
+            if (state == 4) break
+        }
+
+        val headersText = String(headerBuf.toByteArray(), Charsets.UTF_8)
+        val statusLine = headersText.lineSequence().firstOrNull() ?: ""
+        if (!statusLine.contains(" 101 ")) {
+            socket.close()
+            throw IllegalStateException("WebSocket rejected: $statusLine")
+        }
+        return socket
+    }
+
+    private fun sendFrame(out: BufferedOutputStream, opcode: Int, payload: ByteArray) {
+        val len = payload.size
+        val header = ByteArrayOutputStream()
+        header.write(0x80 or (opcode and 0x0F))
+        when {
+            len < 126 -> header.write(0x80 or len)
+            len <= 65535 -> {
+                header.write(0x80 or 126)
+                header.write((len ushr 8) and 0xFF)
+                header.write(len and 0xFF)
+            }
+            else -> {
+                header.write(0x80 or 127)
+                val l = len.toLong()
+                for (shift in 56 downTo 0 step 8) {
+                    header.write(((l ushr shift) and 0xFFL).toInt())
+                }
+            }
+        }
+        val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+        header.write(mask)
+        val masked = ByteArray(len)
+        for (i in 0 until len) {
+            masked[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
+        }
+        synchronized(out) {
+            out.write(header.toByteArray())
+            out.write(masked)
+            out.flush()
+        }
+    }
+
+    private fun computeRmsAmplitude(pcm16: ByteArray): Float {
+        if (pcm16.size < 2) return 0f
+        var sumSq = 0.0
+        var count = 0
+        var i = 0
+        while (i + 1 < pcm16.size) {
+            val sample = ((pcm16[i + 1].toInt() shl 8) or (pcm16[i].toInt() and 0xFF)).toShort().toDouble()
+            sumSq += sample * sample
+            count++
+            i += 4 // downsample by 2x for zero overhead
+        }
+        if (count == 0) return 0f
+        val rms = sqrt(sumSq / count)
+        return (rms / 9000.0).toFloat().coerceIn(0f, 1f)
+    }
+
+    private fun updateState(state: MironSessionState, statusMsg: String) {
+        currentState = state
+        scope.launch(Dispatchers.Main) {
+            onStateChanged(state, statusMsg)
+        }
+    }
+
+    private fun emitAmplitude(mic: Float, spk: Float) {
+        scope.launch(Dispatchers.Main) {
+            onAmplitudeChanged(mic, spk)
+        }
+    }
+
+    private fun emitFeed(
+        type: FeedItemType,
+        title: String,
+        body: String,
+        actionUrl: String? = null,
+        actionLabel: String? = null
+    ) {
+        val item = LiveFeedItem(
+            id = UUID.randomUUID().toString(),
+            type = type,
+            title = title,
+            body = body,
+            actionUrl = actionUrl,
+            actionLabel = actionLabel
+        )
+        scope.launch(Dispatchers.Main) {
+            onFeedEvent(item)
+        }
+    }
+}
