@@ -1,17 +1,41 @@
 package com.omni.plugin.miron.storage
 
+import android.os.Environment
 import com.omni.hub.api.HostBridge
 import com.omni.plugin.miron.model.CustomMcpServer
 import com.omni.plugin.miron.model.MironConfig
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 object MironConfigStore {
     private const val CONFIG_FILE = "miron_config.json"
+    private const val VAULT_FOLDER = ".omni_runtime/miron_vault"
+    private const val VAULT_FILE = "miron_config_vault.json"
+
+    private fun getPersistentVaultFile(): File? {
+        return try {
+            val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+            val dir = File(docs, VAULT_FOLDER)
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, VAULT_FILE)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun load(bridge: HostBridge): MironConfig {
         return try {
-            val bytes = bridge.readFile(CONFIG_FILE) ?: return MironConfig()
+            var bytes = bridge.readFile(CONFIG_FILE)
+            if (bytes == null || bytes.isEmpty()) {
+                val vault = getPersistentVaultFile()
+                if (vault != null && vault.exists() && vault.length() > 0) {
+                    bytes = vault.readBytes()
+                    bridge.saveFile(CONFIG_FILE, bytes)
+                    bridge.log("MIRON_STORE", "🛡️ Restored Miron vault & Telegram session from persistent storage!")
+                }
+            }
+            if (bytes == null) return MironConfig()
             val obj = JSONObject(String(bytes, Charsets.UTF_8))
 
             val appsArr = obj.optJSONArray("composioAppsEnabled")
@@ -139,7 +163,15 @@ object MironConfigStore {
                 }
                 put("customMcpServers", mcpArr)
             }
-            bridge.saveFile(CONFIG_FILE, obj.toString(2).toByteArray(Charsets.UTF_8))
+            val jsonBytes = obj.toString(2).toByteArray(Charsets.UTF_8)
+            bridge.saveFile(CONFIG_FILE, jsonBytes)
+            try {
+                val vault = getPersistentVaultFile()
+                if (vault != null) {
+                    vault.parentFile?.mkdirs()
+                    vault.writeBytes(jsonBytes)
+                }
+            } catch (_: Exception) {}
         } catch (e: Exception) {
             bridge.log("MIRON_STORE_ERR", "Failed saving config: ${e.message}")
         }
