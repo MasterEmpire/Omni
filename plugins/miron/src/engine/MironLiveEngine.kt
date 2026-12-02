@@ -20,6 +20,7 @@ import com.omni.plugin.miron.model.MironConfig
 import com.omni.plugin.miron.model.MironSessionState
 import com.omni.plugin.miron.services.MironLogBuffer
 import com.omni.plugin.miron.services.OmniToolRouter
+import com.omni.plugin.miron.services.ScreenCaptureEngine
 import com.omni.plugin.miron.services.SupabaseKeyVault
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -57,6 +58,7 @@ class MironLiveEngine(
 
     private var sessionJob: Job? = null
     private var micCaptureJob: Job? = null
+    private var screenStreamJob: Job? = null
     @Volatile private var activeSocket: SSLSocket? = null
     @Volatile private var activeOutput: BufferedOutputStream? = null
     @Volatile private var activeAudioTrack: AudioTrack? = null
@@ -68,6 +70,8 @@ class MironLiveEngine(
     private val activeToolCount = AtomicInteger(0)
 
     @Volatile var isMuted: Boolean = false
+    @Volatile var isScreenStreaming: Boolean = false
+        private set
     @Volatile var currentState: MironSessionState = MironSessionState.IDLE
         private set
     @Volatile private var previousAudioMode: Int? = null
@@ -341,6 +345,7 @@ class MironLiveEngine(
                                         val outcome = toolRouter.executeToolCall(fnName, fnArgs, config)
                                         val btnLabel = when {
                                             outcome.connectUrl == "omni://notification_settings" -> "Enable Notification Access"
+                                            outcome.connectUrl == "omni://accessibility_settings" -> "Enable Accessibility Service"
                                             outcome.connectUrl != null -> "Tap to Connect App"
                                             else -> null
                                         }
@@ -479,6 +484,75 @@ class MironLiveEngine(
         }
     }
 
+    fun sendVideoFrame(jpegBytes: ByteArray) {
+        val out = activeOutput ?: return
+        if (activeToolCount.get() > 0 || jpegBytes.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+                val json = """{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}"""
+                sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun startScreenStream(
+        screenEngine: ScreenCaptureEngine,
+        onStreamStateChanged: (Boolean) -> Unit
+    ) {
+        if (currentState == MironSessionState.IDLE || currentState == MironSessionState.ERROR) {
+            bridge.showToast("Connect Miron live first to stream screen")
+            onStreamStateChanged(false)
+            return
+        }
+        screenStreamJob?.cancel()
+        screenStreamJob = scope.launch(Dispatchers.IO) {
+            val ready = screenEngine.ensureProjection()
+            if (!ready) {
+                isScreenStreaming = false
+                withContext(Dispatchers.Main) { onStreamStateChanged(false) }
+                return@launch
+            }
+            isScreenStreaming = true
+            withContext(Dispatchers.Main) { onStreamStateChanged(true) }
+            MironLogBuffer.log(bridge, "VISION", "Live 1 FPS screen stream started")
+            emitFeed(FeedItemType.SYSTEM, "Vision Active", "Streaming screen to Miron at 1 FPS.")
+
+            try {
+                while (isActive && activeSocket?.isClosed == false && isScreenStreaming) {
+                    if (activeToolCount.get() == 0) {
+                        val jpeg = screenEngine.captureJpegBytes(quality = 60)
+                        if (jpeg != null && jpeg.isNotEmpty()) {
+                            val b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+                            val out = activeOutput
+                            if (out != null && activeToolCount.get() == 0) {
+                                val json = """{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}"""
+                                sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
+                            }
+                        }
+                    }
+                    delay(1000L)
+                }
+            } catch (_: CancellationException) {
+            } finally {
+                isScreenStreaming = false
+                withContext(Dispatchers.Main) { onStreamStateChanged(false) }
+                MironLogBuffer.log(bridge, "VISION", "Live screen stream stopped")
+            }
+        }
+    }
+
+    fun stopScreenStream(screenEngine: ScreenCaptureEngine? = null, onStreamStateChanged: ((Boolean) -> Unit)? = null) {
+        isScreenStreaming = false
+        screenStreamJob?.cancel()
+        screenStreamJob = null
+        if (screenEngine != null) {
+            screenEngine.stop()
+        }
+        onStreamStateChanged?.let { cb ->
+            scope.launch(Dispatchers.Main) { cb(false) }
+        }
+    }
     fun sendTextMessage(text: String) {
         val clean = text.trim()
         val out = activeOutput ?: return
@@ -599,6 +673,7 @@ class MironLiveEngine(
         sessionJob = null
         activeToolCount.set(0)
         stopMicCapture()
+        stopScreenStream()
         restoreAudioRouting()
         activePcmChannel?.close()
         activePcmChannel = null
