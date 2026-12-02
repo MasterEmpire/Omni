@@ -47,6 +47,7 @@ object MironConfigStore {
                 voiceName = obj.optString("voiceName", "Fenrir"),
                 useLoudspeaker = obj.optBoolean("useLoudspeaker", true),
                 backgroundKeepAlive = obj.optBoolean("backgroundKeepAlive", true),
+                starkHudEnabled = obj.optBoolean("starkHudEnabled", true),
                 activePresetName = obj.optString("activePresetName", "Miron Classic"),
                 systemInstruction = obj.optString("systemInstruction", MironConfig.DEFAULT_MIRON_INSTRUCTION),
                 customToolsJson = obj.optString("customToolsJson", "[]"),
@@ -81,6 +82,7 @@ object MironConfigStore {
                 put("voiceName", config.voiceName)
                 put("useLoudspeaker", config.useLoudspeaker)
                 put("backgroundKeepAlive", config.backgroundKeepAlive)
+                put("starkHudEnabled", config.starkHudEnabled)
                 put("activePresetName", config.activePresetName)
                 put("systemInstruction", config.systemInstruction)
                 put("customToolsJson", config.customToolsJson)
