@@ -57,6 +57,7 @@ data class MironConfig(
     val modelId: String = "gemini-3.8-live-extended-thinking",
     val thinkingLevel: String = "MEDIUM",
     val voiceName: String = "Fenrir",
+    val useLoudspeaker: Boolean = true,
     val backgroundKeepAlive: Boolean = true,
 
     // Brain & Prompts
@@ -100,6 +101,7 @@ data class ConnectorAppSpec(
 
 object MironCatalog {
     val COMPOSIO_APPS = listOf(
+        ConnectorAppSpec("supabase", "Supabase", "🟩", "Manage projects, SQL, tables & auth via Composio", "supabase"),
         ConnectorAppSpec("gmail", "Gmail", "📧", "Read, search, draft & send emails", "gmail"),
         ConnectorAppSpec("googledrive", "Google Drive", "📁", "Search, read & organize Drive files", "google drive"),
         ConnectorAppSpec("googlecalendar", "Google Calendar", "📆", "View, create & update events", "google calendar"),
