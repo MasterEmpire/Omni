@@ -202,6 +202,7 @@ class MironPlugin : PluginEntry() {
         val hudMode by isHudMode
         val freeDrag by isFreeDragMode
         val screenStreaming by isScreenStreaming
+        val isConnected = curState != MironSessionState.IDLE && curState != MironSessionState.ERROR
 
         DisposableEffect(showSettings, showBrainVault) {
             bridge.setOnBackPressedHandler {
@@ -247,6 +248,8 @@ class MironPlugin : PluginEntry() {
                 bridge = bridge,
                 config = config,
                 toolRouter = router,
+                isLiveConnected = isConnected,
+                onApplyLiveContext = { updated -> liveEngine?.sendContextUpdate(updated) },
                 onConfigUpdated = { config = it },
                 onBack = { showSettings = false }
             )
@@ -261,14 +264,28 @@ class MironPlugin : PluginEntry() {
             return
         }
 
-        val isConnected = curState != MironSessionState.IDLE && curState != MironSessionState.ERROR
         val visibleFeed = remember(feedItems.size, showThoughts) {
             if (showThoughts) feedItems.toList()
             else feedItems.filter { it.type != FeedItemType.THOUGHT }
         }
 
+        val stateDotColor = when (curState) {
+            MironSessionState.SPEAKING -> Color(0xFF34D399)
+            MironSessionState.THINKING -> Color(0xFFA855F7)
+            MironSessionState.LISTENING -> Color(0xFF22D3EE)
+            MironSessionState.CONNECTING, MironSessionState.LEASING_KEY -> Color(0xFFF59E0B)
+            MironSessionState.ERROR -> Color(0xFFEF4444)
+            MironSessionState.IDLE -> Color(0xFF475569)
+        }
+
+        val modelSubtitle = when (config.modelId) {
+            "gemini-4-live-translate" -> "4.0 Translate • ${config.translateTargetLanguage.uppercase()}"
+            "gemini-4-live" -> "4.0 Live • ${config.thinkingLevel}"
+            else -> config.modelId
+        }
+
         Scaffold(
-            containerColor = Color(0xFF090D14),
+            containerColor = Color(0xFF070B12),
             topBar = {
                 TopAppBar(
                     title = {
@@ -277,59 +294,50 @@ class MironPlugin : PluginEntry() {
                                 modifier = Modifier
                                     .size(9.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        when (curState) {
-                                            MironSessionState.SPEAKING -> Color(0xFF34D399)
-                                            MironSessionState.THINKING -> Color(0xFFA855F7)
-                                            MironSessionState.LISTENING -> Color(0xFF22D3EE)
-                                            MironSessionState.CONNECTING, MironSessionState.LEASING_KEY -> Color(0xFFF59E0B)
-                                            MironSessionState.ERROR -> Color(0xFFEF4444)
-                                            MironSessionState.IDLE -> Color(0xFF475569)
-                                        }
-                                    )
+                                    .background(stateDotColor)
                             )
                             Spacer(Modifier.width(10.dp))
                             Column {
-                                Text("MIRON", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, letterSpacing = 2.sp)
-                                Text(
-                                    if (config.modelId.contains("extended-thinking")) "3.8 Live • Extended Thinking" else "3.8 Live",
-                                    color = Color(0xFF64748B),
-                                    fontSize = 10.sp
-                                )
+                                Text("MIRON", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, letterSpacing = 2.sp)
+                                Text(modelSubtitle, color = Color(0xFF64748B), fontSize = 10.sp)
                             }
                         }
                     },
                     actions = {
-                        // Floating Mini-Orb button
-                        TextButton(onClick = {
-                            mountFloatingOrb(context, bridge) { toggleLiveLink() }
-                        }) {
-                            Text("🫧 Float", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                        TextButton(onClick = { isHudMode.value = !hudMode }) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (hudMode) Color(0xFF059669).copy(alpha = 0.25f) else Color(0xFF131C2B),
+                            border = BorderStroke(1.dp, if (hudMode || hudCards.isNotEmpty()) Color(0xFF34D399).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { isHudMode.value = !hudMode }
+                        ) {
                             Text(
-                                text = if (hudMode) "💬 Feed" else "💠 HUD(${hudCards.size})",
-                                color = if (hudMode || hudCards.isNotEmpty()) Color(0xFF34D399) else Color(0xFF94A3B8),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                text = if (hudMode) "💬 Feed" else "💠 HUD${if (hudCards.isNotEmpty()) " (${hudCards.size})" else ""}",
+                                color = if (hudMode || hudCards.isNotEmpty()) Color(0xFF34D399) else Color(0xFFCBD5E1),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
-                        IconButton(onClick = { showLogsDialog = true }) {
-                            Text("📋", fontSize = 16.sp)
+                        IconButton(onClick = { mountFloatingOrb(context, bridge) { toggleLiveLink() } }, modifier = Modifier.size(34.dp)) {
+                            Text("🫧", fontSize = 15.sp)
                         }
-                        IconButton(onClick = { showBrainVault = true }) {
-                            Text("🧠", fontSize = 16.sp)
+                        IconButton(onClick = { showBrainVault = true }, modifier = Modifier.size(34.dp)) {
+                            Text("🧠", fontSize = 15.sp)
                         }
-
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color(0xFFE2E8F0))
+                        IconButton(onClick = { showLogsDialog = true }, modifier = Modifier.size(34.dp)) {
+                            Text("📋", fontSize = 15.sp)
                         }
-
-                        IconButton(onClick = { bridge.close() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
+                        IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color(0xFFE2E8F0), modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(onClick = { bridge.close() }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8), modifier = Modifier.size(19.dp))
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF090D14))
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF070B12))
                 )
             }
         ) { padding ->
@@ -339,63 +347,58 @@ class MironPlugin : PluginEntry() {
                     .padding(padding)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFF090D14), Color(0xFF0D1522), Color(0xFF090D14))
+                            listOf(Color(0xFF070B12), Color(0xFF0C1422), Color(0xFF070B12))
                         )
                     )
             ) {
                 if (hudMode) {
-                    // Compact Live Orb Control Bar above Stark HUD Workspace
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFF0B111B))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Sleek Compact Control Strip above Stark HUD Workspace
+                    Surface(
+                        color = Color(0xFF0B111B),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        MironOrbCanvas(
-                            state = curState,
-                            micAmplitude = curMic,
-                            speakerAmplitude = curSpk,
-                            isMuted = muted,
-                            size = 44.dp,
-                            onTap = { toggleLiveLink() }
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(curStatus, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text("Drag cards by header • Tap ⤢ to expand", color = Color(0xFF64748B), fontSize = 10.sp)
-                        }
-                        if (curState == MironSessionState.SPEAKING) {
-                            TextButton(onClick = { liveEngine?.interruptSpeech() }) {
-                                Text("✋", fontSize = 14.sp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MironOrbCanvas(
+                                state = curState,
+                                micAmplitude = curMic,
+                                speakerAmplitude = curSpk,
+                                isMuted = muted,
+                                size = 40.dp,
+                                onTap = { toggleLiveLink() }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(curStatus, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Tap orb to toggle • ⤢ to expand", color = Color(0xFF64748B), fontSize = 10.sp)
                             }
-                        }
-                        if (isConnected) {
-                            TextButton(onClick = {
-                                isMuted.value = liveEngine?.toggleMute() ?: false
-                            }) {
-                                Text(if (muted) "🔇" else "🎙️", fontSize = 14.sp)
+                            if (curState == MironSessionState.SPEAKING) {
+                                DockIconChip("✋", Color(0xFFEF4444)) { liveEngine?.interruptSpeech() }
                             }
-                        }
-                        TextButton(onClick = {
-                            val nextSpk = !config.useLoudspeaker
-                            val updated = config.copy(useLoudspeaker = nextSpk)
-                            config = updated
-                            MironConfigStore.save(bridge, updated)
-                            liveEngine?.setLoudspeaker(nextSpk)
-                        }) {
-                            Text(if (config.useLoudspeaker) "🔊" else "📞", fontSize = 14.sp)
-                        }
-                        if (isConnected) {
-                            TextButton(onClick = {
-                                val eng = screenCaptureEngine ?: return@TextButton
-                                if (screenStreaming) {
-                                    liveEngine?.stopScreenStream(eng) { isScreenStreaming.value = it }
-                                } else {
-                                    liveEngine?.startScreenStream(eng) { isScreenStreaming.value = it }
+                            if (isConnected) {
+                                DockIconChip(if (muted) "🔇" else "🎙️", if (muted) Color(0xFFF59E0B) else Color(0xFF38BDF8)) {
+                                    isMuted.value = liveEngine?.toggleMute() ?: false
                                 }
-                            }) {
-                                Text(if (screenStreaming) "👁️🔴" else "👁️", fontSize = 14.sp)
+                                DockIconChip(if (screenStreaming) "👁️🔴" else "👁️", if (screenStreaming) Color(0xFF34D399) else Color(0xFFCBD5E1)) {
+                                    val eng = screenCaptureEngine ?: return@DockIconChip
+                                    if (screenStreaming) {
+                                        liveEngine?.stopScreenStream(eng) { isScreenStreaming.value = it }
+                                    } else {
+                                        liveEngine?.startScreenStream(eng) { isScreenStreaming.value = it }
+                                    }
+                                }
+                            }
+                            DockIconChip(if (config.useLoudspeaker) "🔊" else "📞", Color(0xFF38BDF8)) {
+                                val nextSpk = !config.useLoudspeaker
+                                val updated = config.copy(useLoudspeaker = nextSpk)
+                                config = updated
+                                MironConfigStore.save(bridge, updated)
+                                liveEngine?.setLoudspeaker(nextSpk)
                             }
                         }
                     }
@@ -445,11 +448,11 @@ class MironPlugin : PluginEntry() {
                             .fillMaxWidth()
                     )
                 } else {
-                    // Hero Jarvis Orb Stage
+                    // Clean Hero Jarvis Orb Stage
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 10.dp),
+                            .padding(top = 6.dp, bottom = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         MironOrbCanvas(
@@ -457,131 +460,90 @@ class MironPlugin : PluginEntry() {
                             micAmplitude = curMic,
                             speakerAmplitude = curSpk,
                             isMuted = muted,
-                            size = 188.dp,
+                            size = 172.dp,
                             onTap = { toggleLiveLink() }
                         )
 
                         Spacer(Modifier.height(6.dp))
 
-                        Text(
-                            text = curStatus,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF0E1624),
+                            border = BorderStroke(1.dp, stateDotColor.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = curStatus,
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                            )
+                        }
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Action Pills
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Unified Glass Control Dock
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = Color(0xFF0E1624).copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            shadowElevation = 8.dp
                         ) {
-                            Button(
-                                onClick = { toggleLiveLink() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isConnected) Color(0xFFDC2626) else Color(0xFF0284C7)
-                                ),
-                                shape = RoundedCornerShape(20.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (isConnected) "End Link" else "Connect Live",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-                            }
-
-                            if (isConnected) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextMute = liveEngine?.toggleMute() ?: false
-                                        isMuted.value = nextMute
-                                        bridge.vibrate(20L)
-                                    },
-                                    border = BorderStroke(1.dp, if (muted) Color(0xFFF59E0B) else Color(0xFF334155)),
+                                Button(
+                                    onClick = { toggleLiveLink() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isConnected) Color(0xFFDC2626) else Color(0xFF0284C7)
+                                    ),
                                     shape = RoundedCornerShape(20.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                                 ) {
                                     Text(
-                                        text = if (muted) "🔇 Muted" else "🎙️ Live",
-                                        color = if (muted) Color(0xFFF59E0B) else Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = if (isConnected) "End Link" else "Connect Live",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
                                     )
                                 }
-                            }
-                            if (curState == MironSessionState.SPEAKING) {
-                                OutlinedButton(
-                                    onClick = { liveEngine?.interruptSpeech() },
-                                    border = BorderStroke(1.dp, Color(0xFFEF4444)),
-                                    shape = RoundedCornerShape(20.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                                ) {
-                                    Text("✋ Stop", color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            if (isConnected) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val eng = screenCaptureEngine ?: return@OutlinedButton
+
+                                if (isConnected) {
+                                    DockIconChip(if (muted) "🔇" else "🎙️", if (muted) Color(0xFFF59E0B) else Color(0xFF38BDF8)) {
+                                        isMuted.value = liveEngine?.toggleMute() ?: false
+                                        bridge.vibrate(20L)
+                                    }
+                                    if (curState == MironSessionState.SPEAKING) {
+                                        DockIconChip("✋", Color(0xFFEF4444)) { liveEngine?.interruptSpeech() }
+                                    }
+                                    DockIconChip(if (screenStreaming) "👁️🔴" else "👁️", if (screenStreaming) Color(0xFF34D399) else Color(0xFFCBD5E1)) {
+                                        val eng = screenCaptureEngine ?: return@DockIconChip
                                         if (screenStreaming) {
                                             liveEngine?.stopScreenStream(eng) { isScreenStreaming.value = it }
                                         } else {
                                             liveEngine?.startScreenStream(eng) { isScreenStreaming.value = it }
                                         }
-                                    },
-                                    border = BorderStroke(1.dp, if (screenStreaming) Color(0xFF34D399) else Color(0xFF334155)),
-                                    shape = RoundedCornerShape(20.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = if (screenStreaming) "👁️ Live" else "👁️ Screen",
-                                        color = if (screenStreaming) Color(0xFF34D399) else Color(0xFFCBD5E1),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    }
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = {
+
+                                DockIconChip(if (config.useLoudspeaker) "🔊" else "📞", Color(0xFF38BDF8)) {
                                     val nextSpk = !config.useLoudspeaker
                                     val updated = config.copy(useLoudspeaker = nextSpk)
                                     config = updated
                                     MironConfigStore.save(bridge, updated)
                                     liveEngine?.setLoudspeaker(nextSpk)
                                     bridge.vibrate(15L)
-                                },
-                                border = BorderStroke(1.dp, if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFF334155)),
-                                shape = RoundedCornerShape(20.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = if (config.useLoudspeaker) "🔊 Speaker" else "📞 Earpiece",
-                                    color = if (config.useLoudspeaker) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                                }
 
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (showThoughts) Color(0xFFA855F7).copy(alpha = 0.2f) else Color(0xFF161F2E),
-                                border = BorderStroke(1.dp, if (showThoughts) Color(0xFFA855F7) else Color(0xFF334155)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .clickable { showThoughts = !showThoughts }
-                            ) {
-                                Text(
-                                    text = "🧠",
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                )
+                                DockIconChip("🧠", if (showThoughts) Color(0xFFA855F7) else Color(0xFF475569)) {
+                                    showThoughts = !showThoughts
+                                }
                             }
                         }
                     }
 
-                    // Active Connector Status Strip
+                    // Active Telemetry Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -596,11 +558,12 @@ class MironPlugin : PluginEntry() {
                             config.webFetchEnabled,
                             config.supabaseDirectEnabled,
                             config.composioEnabled,
-                            config.starkHudEnabled
+                            config.starkHudEnabled,
+                            config.googleSearchEnabled
                         ).count { it } + config.customMcpServers.count { it.enabled }
 
                         Text(
-                            text = "LIVE TELEMETRY & TRANSCRIPT",
+                            text = "LIVE TELEMETRY",
                             color = Color(0xFF64748B),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -609,27 +572,27 @@ class MironPlugin : PluginEntry() {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (feedItems.isNotEmpty()) {
                                 Text(
-                                    text = "🗑️ Clear",
+                                    text = "Clear",
                                     color = Color(0xFFF87171),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.clickable {
                                         feedItems.clear()
-                                        bridge.showToast("Chat cleared")
+                                        bridge.showToast("Feed cleared")
                                     }
                                 )
                             }
                             Text(
-                                text = "$activeCount Connectors Armed",
+                                text = "$activeCount Tools Armed • 4.0",
                                 color = Color(0xFF38BDF8),
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable { showSettings = true }
                             )
                         }
                     }
 
-                    // Live Feed (Transcripts, Thoughts, Tool Calls)
+                    // Live Feed
                     LazyColumn(
                         state = feedListState,
                         reverseLayout = true,
@@ -643,18 +606,17 @@ class MironPlugin : PluginEntry() {
                             item {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFF0F1622).copy(alpha = 0.7f),
+                                    color = Color(0xFF0C121D).copy(alpha = 0.85f),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("Ready when you are.", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Spacer(Modifier.height(4.dp))
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("Gemini 4 Live Ready", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Text(
-                                            "Tap the orb to start a live voice session, or switch to 💠 HUD to explore Miron's draggable Tony Stark workspace.",
+                                            "Tap the orb to start. Miron can talk with you while running background tools, watch your screen proactively, search Google live, and spawn Holo-Canvases in 💠 HUD.",
                                             color = Color(0xFF94A3B8),
                                             fontSize = 12.sp,
-                                            lineHeight = 17.sp
+                                            lineHeight = 18.sp
                                         )
                                     }
                                 }
@@ -678,9 +640,9 @@ class MironPlugin : PluginEntry() {
                     }
                 }
 
-                // Silent Text Input Fallback Bar
+                // Sleek Composer Bar
                 Surface(
-                    color = Color(0xFF0F1622),
+                    color = Color(0xFF0B111B),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.07f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -695,7 +657,7 @@ class MironPlugin : PluginEntry() {
                             onValueChange = { textInput = it },
                             placeholder = {
                                 Text(
-                                    if (isConnected) "Type silently to Miron..." else "Connect live link to send messages...",
+                                    if (isConnected) "Message Miron silently..." else "Connect live link to message...",
                                     color = Color(0xFF64748B),
                                     fontSize = 13.sp
                                 )
@@ -707,7 +669,7 @@ class MironPlugin : PluginEntry() {
                                 focusedBorderColor = Color(0xFF38BDF8),
                                 unfocusedBorderColor = Color(0xFF1E293B)
                             ),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(22.dp),
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -736,7 +698,7 @@ class MironPlugin : PluginEntry() {
             var logLines by remember { mutableStateOf(MironLogBuffer.snapshot()) }
             AlertDialog(
                 onDismissRequest = { showLogsDialog = false },
-                containerColor = Color(0xFF0F1622),
+                containerColor = Color(0xFF0C121D),
                 title = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -760,7 +722,7 @@ class MironPlugin : PluginEntry() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(340.dp)
-                            .background(Color(0xFF090D14), RoundedCornerShape(8.dp))
+                            .background(Color(0xFF070B12), RoundedCornerShape(8.dp))
                             .padding(8.dp)
                     ) {
                         if (logLines.isEmpty()) {
@@ -785,24 +747,41 @@ class MironPlugin : PluginEntry() {
     }
 
     @Composable
+    private fun DockIconChip(emoji: String, borderColor: Color, onClick: () -> Unit) {
+        Surface(
+            shape = CircleShape,
+            color = Color(0xFF131C2B),
+            border = BorderStroke(1.dp, borderColor.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(emoji, fontSize = 14.sp)
+            }
+        }
+    }
+
+    @Composable
     private fun FeedCard(item: LiveFeedItem, onOpenUrl: (String) -> Unit) {
         val (bgColor, borderColor, badgeColor) = when (item.type) {
-            FeedItemType.USER -> Triple(Color(0xFF0F2942), Color(0xFF38BDF8).copy(alpha = 0.4f), Color(0xFF38BDF8))
-            FeedItemType.MIRON -> Triple(Color(0xFF0D2824), Color(0xFF34D399).copy(alpha = 0.45f), Color(0xFF34D399))
-            FeedItemType.THOUGHT -> Triple(Color(0xFF1E132E), Color(0xFFA855F7).copy(alpha = 0.45f), Color(0xFFD8B4FE))
-            FeedItemType.TOOL_CALL -> Triple(Color(0xFF1E1B12), Color(0xFFF59E0B).copy(alpha = 0.4f), Color(0xFFFBBF24))
-            FeedItemType.TOOL_RESULT -> Triple(Color(0xFF111927), Color(0xFF38BDF8).copy(alpha = 0.25f), Color(0xFF93C5FD))
-            FeedItemType.SYSTEM -> Triple(Color(0xFF0F1622), Color.White.copy(alpha = 0.08f), Color(0xFF94A3B8))
-            FeedItemType.ERROR -> Triple(Color(0xFF2B1215), Color(0xFFEF4444).copy(alpha = 0.55f), Color(0xFFF87171))
+            FeedItemType.USER -> Triple(Color(0xFF0E243B), Color(0xFF38BDF8).copy(alpha = 0.42f), Color(0xFF38BDF8))
+            FeedItemType.MIRON -> Triple(Color(0xFF0B2320), Color(0xFF34D399).copy(alpha = 0.45f), Color(0xFF34D399))
+            FeedItemType.THOUGHT -> Triple(Color(0xFF1A1128), Color(0xFFA855F7).copy(alpha = 0.45f), Color(0xFFD8B4FE))
+            FeedItemType.TOOL_CALL -> Triple(Color(0xFF1B1810), Color(0xFFF59E0B).copy(alpha = 0.4f), Color(0xFFFBBF24))
+            FeedItemType.TOOL_RESULT -> Triple(Color(0xFF0F1724), Color(0xFF38BDF8).copy(alpha = 0.25f), Color(0xFF93C5FD))
+            FeedItemType.SYSTEM -> Triple(Color(0xFF0C121D), Color.White.copy(alpha = 0.08f), Color(0xFF94A3B8))
+            FeedItemType.ERROR -> Triple(Color(0xFF281014), Color(0xFFEF4444).copy(alpha = 0.55f), Color(0xFFF87171))
         }
 
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(13.dp),
             color = bgColor,
             border = BorderStroke(1.dp, borderColor),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = item.title.uppercase(),
                     color = badgeColor,
@@ -831,7 +810,6 @@ class MironPlugin : PluginEntry() {
             }
         }
     }
-
     private fun mountFloatingOrb(context: Context, bridge: HostBridge, onToggle: () -> Unit) {
         if (!bridge.canDrawOverlays()) {
             bridge.showToast("Enable 'Display over other apps' to float Miron")
