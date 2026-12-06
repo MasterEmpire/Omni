@@ -450,6 +450,9 @@ class OmniToolRouter(
         if (declarations.length() > 0) {
             toolsArr.put(JSONObject().put("functionDeclarations", declarations))
         }
+        if (config.googleSearchEnabled && config.modelId != "gemini-4-live-translate") {
+            toolsArr.put(JSONObject().put("googleSearch", JSONObject()))
+        }
         return toolsArr
     }
 
