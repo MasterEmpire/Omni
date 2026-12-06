@@ -48,15 +48,37 @@ data class McpToolSchema(
     val parametersJson: String
 )
 
+data class GeminiVoiceSpec(
+    val id: String,
+    val displayName: String,
+    val languageCode: String = "",
+    val accent: String = "",
+    val gender: String = "",
+    val pitch: String = "",
+    val description: String = ""
+)
+
 data class MironConfig(
     // Vault & Engine
+    val configVersion: Int = 2,
     val supabaseUrl: String = "",
     val supabaseAnonKey: String = "",
     val leaseRpcName: String = "lease_gemini_api_key",
     val fallbackGeminiKey: String = "",
-    val modelId: String = "gemini-3.8-live-extended-thinking",
+    val modelId: String = "gemini-4-live",
     val thinkingLevel: String = "MEDIUM",
+    val includeThoughts: Boolean = true,
     val voiceName: String = "Fenrir",
+    val languageCode: String = "",
+    val proactiveVideo: Boolean = true,
+    val mediaResolution: String = "MEDIA_RESOLUTION_MEDIUM",
+    val googleSearchEnabled: Boolean = true,
+    val sessionResumptionEnabled: Boolean = true,
+    val vadMode: String = "BALANCED",
+    val turnCoverage: String = "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO",
+    val translateTargetLanguage: String = "en",
+    val translateEchoTarget: Boolean = false,
+    val translateHint: String = "",
     val useLoudspeaker: Boolean = true,
     val backgroundKeepAlive: Boolean = true,
     val starkHudEnabled: Boolean = true,
@@ -140,13 +162,65 @@ object MironCatalog {
     )
 
     val MODELS = listOf(
-        "gemini-3.8-live-extended-thinking" to "Gemini 3.8 Live Extended Thinking (Deep Reasoning)",
-        "gemini-3.8-live" to "Gemini 3.8 Live (Ultra-Low Latency)"
+        "gemini-4-live" to "Gemini 4 Live (Unified Fast + Background Thinking)",
+        "gemini-4-live-translate" to "Gemini 4 Live Translate (70+ Languages)",
+        "gemini-3.8-live-extended-thinking" to "Gemini 3.8 Live Extended Thinking (Legacy)",
+        "gemini-3.8-live" to "Gemini 3.8 Live (Legacy)"
     )
 
-    val THINKING_LEVELS = listOf("LOW", "MEDIUM", "HIGH")
+    val THINKING_LEVELS = listOf("MINIMAL", "LOW", "MEDIUM", "HIGH")
 
-    val VOICES = listOf("Fenrir", "Puck", "Charon", "Kore", "Aoede", "Orus", "Zephyr")
+    val MEDIA_RESOLUTIONS = listOf(
+        "MEDIA_RESOLUTION_LOW" to "Low (Fast / Token Saver)",
+        "MEDIA_RESOLUTION_MEDIUM" to "Medium (Balanced)",
+        "MEDIA_RESOLUTION_HIGH" to "High (Crisp Screen Text)"
+    )
+
+    val VAD_MODES = listOf(
+        "BALANCED" to "Balanced",
+        "SENSITIVE" to "Fast Trigger",
+        "NOISY_ROOM" to "Noisy Room",
+        "NO_INTERRUPT" to "Don't Interrupt"
+    )
+
+    val LANGUAGE_CODES = listOf(
+        "" to "Auto / Default",
+        "en-US" to "English (US)",
+        "en-GB" to "English (UK)",
+        "am-ET" to "Amharic (ET)",
+        "es-ES" to "Spanish",
+        "fr-FR" to "French",
+        "de-DE" to "German",
+        "ar-XA" to "Arabic",
+        "zh-CN" to "Chinese",
+        "ja-JP" to "Japanese",
+        "ko-KR" to "Korean",
+        "pt-BR" to "Portuguese"
+    )
+
+    val TRANSLATE_LANGUAGES = listOf(
+        "en" to "English",
+        "am" to "Amharic",
+        "es" to "Spanish",
+        "fr" to "French",
+        "de" to "German",
+        "ar" to "Arabic",
+        "zh" to "Chinese",
+        "ja" to "Japanese",
+        "ko" to "Korean",
+        "pt" to "Portuguese",
+        "it" to "Italian",
+        "hi" to "Hindi",
+        "ru" to "Russian",
+        "tr" to "Turkish",
+        "sw" to "Swahili",
+        "pl" to "Polish"
+    )
+
+    val VOICES = listOf(
+        "Fenrir", "Puck", "Charon", "Kore", "Aoede", "Orus", "Zephyr", "Leda",
+        "Achernar", "Alnilam", "Callirrhoe", "Despina", "Enceladus", "Gacrux", "Iapetus", "Schedar"
+    )
 
     val PERSONA_PRESETS = listOf(
         "Stark Pro" to MironConfig.DEFAULT_MIRON_INSTRUCTION,
