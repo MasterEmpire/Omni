@@ -225,7 +225,7 @@ class MironMemoryManager(private val bridge: HostBridge) {
                 put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
             }
 
-            val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+            val models = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash")
             for (model in models) {
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
                 val req = Request.Builder().url(url).post(body.toString().toRequestBody(JSON_MEDIA)).build()
