@@ -35,6 +35,7 @@ import java.io.EOFException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.security.SecureRandom
+import java.util.Collections
 import java.util.UUID
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -70,7 +71,12 @@ class MironLiveEngine(
     @Volatile private var activePcmChannel: Channel<ByteArray>? = null
     @Volatile private var lastSpeakerAudioMs: Long = 0L
     private val activeToolCount = AtomicInteger(0)
+    private val cancelledCallIds = Collections.synchronizedSet(HashSet<String>())
     @Volatile private var lastLeasedGeminiKey: String? = null
+    @Volatile private var latestResumeHandle: String? = null
+    @Volatile private var latestBootMemoryBlock: String = ""
+    @Volatile private var userRequestedStop: Boolean = false
+    @Volatile private var shouldAutoResume: Boolean = false
 
     @Volatile var isMuted: Boolean = false
     @Volatile var isScreenStreaming: Boolean = false
@@ -142,8 +148,12 @@ class MironLiveEngine(
         MironLogBuffer.log(bridge, "SESSION", "Starting session model=${config.modelId} composio=${config.composioEnabled}")
         bridge.acquireWakeLock("MironLive")
         if (config.backgroundKeepAlive) {
-            bridge.startForegroundTask("Miron Live", "Connected to Gemini 3.8 Live")
+            bridge.startForegroundTask("Miron Live", "Connected to ${config.modelId}")
         }
+        userRequestedStop = false
+        latestResumeHandle = null
+        shouldAutoResume = false
+        cancelledCallIds.clear()
 
         sessionJob = scope.launch(Dispatchers.IO) {
             var socket: SSLSocket? = null
@@ -178,7 +188,7 @@ class MironLiveEngine(
                     "${lease.source}${if (lease.keyId != null) " (Key #${lease.keyId})" else ""}"
                 )
 
-                val bootMemoryBlock = if (config.memoryEnabled && memoryManager != null) {
+                val bootMemoryBlock = if (config.memoryEnabled && memoryManager != null && config.modelId != "gemini-4-live-translate") {
                     memoryManager.beginSession(config)
                     val bootCtx = memoryManager.loadBootContext(config)
                     val formatted = memoryManager.formatBootContextForPrompt(bootCtx)
@@ -189,21 +199,9 @@ class MironLiveEngine(
                     )
                     formatted
                 } else ""
+                latestBootMemoryBlock = bootMemoryBlock
 
-                // 3. Connect WebSocket to Gemini Live
-                updateState(MironSessionState.CONNECTING, "Connecting to ${config.modelId}...")
-                socket = openWebSocket(lease.apiKey)
-                activeSocket = socket
-                val dis = DataInputStream(BufferedInputStream(socket.inputStream, 32768))
-                val out = BufferedOutputStream(socket.outputStream, 32768)
-                activeOutput = out
-
-                val setupJson = buildSetupPayload(config, bootMemoryBlock)
-                sendFrame(out, 0x01, setupJson.toByteArray(Charsets.UTF_8))
-                bridge.log("MIRON_WS", "Dispatched BidiGenerateContentSetup for ${config.modelId}")
-                MironLogBuffer.log(bridge, "WS_SETUP", "Sent setup (${setupJson.length} bytes, tools=${toolRouter.cachedMcpTools.size} MCP)")
-
-                // 4. Initialize AudioTrack (24kHz speaker)
+                // 3. Initialize AudioTrack once (survives seamless sessionResumption reconnects)
                 audioTrack = createAudioTrack()
                 activeAudioTrack = audioTrack
                 audioTrack.play()
@@ -226,248 +224,367 @@ class MironLiveEngine(
                     } catch (_: Exception) {}
                 }
 
-                val fragBuffer = ByteArrayOutputStream()
-                var fragOpcode = -1
-                var setupDone = false
-                var consecutiveTimeouts = 0
+                var reconnectAttempts = 0
+                while (isActive && !userRequestedStop) {
+                    val isResume = !latestResumeHandle.isNullOrBlank()
+                    updateState(
+                        MironSessionState.CONNECTING,
+                        if (isResume) "Resuming live link..." else "Connecting to ${config.modelId}..."
+                    )
 
-                val userTranscriptBuf = StringBuilder()
-                val mironTranscriptBuf = StringBuilder()
-                val thoughtBuf = StringBuilder()
+                    socket = openWebSocket(lease.apiKey)
+                    activeSocket = socket
+                    val dis = DataInputStream(BufferedInputStream(socket.inputStream, 32768))
+                    val out = BufferedOutputStream(socket.outputStream, 32768)
+                    activeOutput = out
 
-                while (isActive && !socket.isClosed) {
-                    val b0: Int
-                    val b1: Int
-                    try {
-                        b0 = dis.readUnsignedByte()
-                        b1 = dis.readUnsignedByte()
-                        consecutiveTimeouts = 0
-                    } catch (ste: SocketTimeoutException) {
-                        consecutiveTimeouts++
-                        if (consecutiveTimeouts < 6) {
-                            try {
-                                sendFrame(out, 0x09, byteArrayOf())
-                                continue
-                            } catch (_: Exception) {
-                                throw ste
-                            }
-                        }
-                        throw ste
-                    } catch (_: EOFException) {
-                        break
-                    }
+                    val setupJson = buildSetupPayload(config, bootMemoryBlock, latestResumeHandle)
+                    sendFrame(out, 0x01, setupJson.toByteArray(Charsets.UTF_8))
+                    MironLogBuffer.log(
+                        bridge,
+                        "WS_SETUP",
+                        "Sent setup (${setupJson.length} bytes, model=${config.modelId}, resume=${isResume})"
+                    )
 
-                    val fin = (b0 and 0x80) != 0
-                    val opcode = b0 and 0x0F
-                    val masked = (b1 and 0x80) != 0
-                    var payloadLen = (b1 and 0x7F).toLong()
-                    if (payloadLen == 126L) {
-                        payloadLen = dis.readUnsignedShort().toLong()
-                    } else if (payloadLen == 127L) {
-                        payloadLen = dis.readLong()
-                    }
-                    if (payloadLen < 0L || payloadLen > 32L * 1024L * 1024L) {
-                        throw IllegalStateException("Invalid WS frame size: $payloadLen")
-                    }
+                    val fragBuffer = ByteArrayOutputStream()
+                    var fragOpcode = -1
+                    var setupDone = false
+                    var consecutiveTimeouts = 0
+                    var fatalApiError = false
 
-                    val maskKey = if (masked) ByteArray(4).also { dis.readFully(it) } else null
-                    val frameBytes = ByteArray(payloadLen.toInt())
-                    if (frameBytes.isNotEmpty()) {
-                        dis.readFully(frameBytes)
-                        if (maskKey != null) {
-                            for (i in frameBytes.indices) {
-                                frameBytes[i] = (frameBytes[i].toInt() xor maskKey[i and 3].toInt()).toByte()
-                            }
-                        }
-                    }
+                    val userTranscriptBuf = StringBuilder()
+                    val mironTranscriptBuf = StringBuilder()
+                    val thoughtBuf = StringBuilder()
 
-                    if (opcode == 0x08) {
-                        val code = if (frameBytes.size >= 2) ((frameBytes[0].toInt() and 0xFF) shl 8) or (frameBytes[1].toInt() and 0xFF) else 1000
-                        val reason = if (frameBytes.size > 2) String(frameBytes, 2, frameBytes.size - 2, Charsets.UTF_8) else ""
-                        bridge.log("MIRON_WS", "Server closed WS (code=$code, reason='$reason')")
-                        MironLogBuffer.log(bridge, "WS_CLOSE", "code=$code reason='$reason'")
-                        if (code != 1000 && reason.isNotEmpty()) {
-                            emitFeed(FeedItemType.ERROR, "Session Closed ($code)", reason)
-                        }
-                        break
-                    } else if (opcode == 0x09) {
-                        sendFrame(out, 0x0A, frameBytes)
-                        continue
-                    } else if (opcode == 0x0A) {
-                        continue
-                    }
-
-                    val messageBytes: ByteArray? = if (opcode == 0x01 || opcode == 0x02) {
-                        if (fin) frameBytes else {
-                            fragBuffer.reset()
-                            fragBuffer.write(frameBytes)
-                            fragOpcode = opcode
-                            null
-                        }
-                    } else if (opcode == 0x00 && fragOpcode != -1) {
-                        fragBuffer.write(frameBytes)
-                        if (fin) {
-                            fragOpcode = -1
-                            fragBuffer.toByteArray()
-                        } else null
-                    } else null
-
-                    if (messageBytes == null) continue
-                    val msg = try { JSONObject(String(messageBytes, Charsets.UTF_8)) } catch (_: Exception) { continue }
-
-                    if (msg.has("error")) {
-                        val errObj = msg.optJSONObject("error")
-                        val errMsg = errObj?.optString("message") ?: msg.optString("error", "API Error")
-                        MironLogBuffer.log(bridge, "WS_ERR", msg.toString())
-                        emitFeed(FeedItemType.ERROR, "Gemini Live Error", errMsg)
-                        updateState(MironSessionState.ERROR, errMsg)
-                        break
-                    }
-
-                    if (!setupDone && msg.has("setupComplete")) {
-                        setupDone = true
-                        MironLogBuffer.log(bridge, "WS_READY", "setupComplete received for ${config.modelId}")
-                        updateState(MironSessionState.LISTENING, "Listening • ${config.modelId}")
-                        emitFeed(FeedItemType.SYSTEM, "Miron Online", "Voice channel open. Speak anytime.")
-                        if (!isMuted) {
-                            startMicCapture()
-                        }
-                        continue
-                    }
-
-                    // Handle Asynchronous Tool Calls (gate mic audio to prevent 1008 race condition)
-                    if (msg.has("toolCall")) {
-                        val toolCallObj = msg.optJSONObject("toolCall")
-                        val fnCalls = toolCallObj?.optJSONArray("functionCalls")
-                        MironLogBuffer.log(bridge, "TOOL_CALL", toolCallObj?.toString() ?: "empty")
-                        if (fnCalls != null && fnCalls.length() > 0) {
-                            activeToolCount.incrementAndGet()
-                            updateState(MironSessionState.THINKING, "Running ${fnCalls.length()} tool(s)...")
-                            launch(Dispatchers.IO) {
-                                try {
-                                    val responses = JSONArray()
-                                    for (i in 0 until fnCalls.length()) {
-                                        val fc = fnCalls.optJSONObject(i) ?: continue
-                                        val callId = fc.optString("id", "call_$i")
-                                        val fnName = fc.optString("name", "")
-                                        val fnArgs = fc.optJSONObject("args") ?: JSONObject()
-
-                                        emitFeed(
-                                            FeedItemType.TOOL_CALL,
-                                            "Executing $fnName",
-                                            fnArgs.toString().take(220)
-                                        )
-
-                                        val outcome = toolRouter.executeToolCall(fnName, fnArgs, config)
-                                        val btnLabel = when {
-                                            outcome.connectUrl == "omni://notification_settings" -> "Enable Notification Access"
-                                            outcome.connectUrl == "omni://accessibility_settings" -> "Enable Accessibility Service"
-                                            outcome.connectUrl != null -> "Tap to Connect App"
-                                            else -> null
-                                        }
-
-                                        emitFeed(
-                                            FeedItemType.TOOL_RESULT,
-                                            "Result • $fnName",
-                                            outcome.summaryText,
-                                            actionUrl = outcome.connectUrl,
-                                            actionLabel = btnLabel
-                                        )
-
-                                        responses.put(JSONObject().apply {
-                                            put("id", callId)
-                                            put("name", fnName)
-                                            put("response", outcome.responseJson)
-                                        })
-                                    }
-                                    val respPayload = JSONObject().put(
-                                        "toolResponse",
-                                        JSONObject().put("functionResponses", responses)
-                                    ).toString()
-                                    sendFrame(out, 0x01, respPayload.toByteArray(Charsets.UTF_8))
-                                    MironLogBuffer.log(bridge, "TOOL_RESP", "Sent ${responses.length()} response(s)")
-                                } catch (e: Exception) {
-                                    bridge.log("MIRON_WS_ERR", "Failed sending toolResponse: ${e.message}")
-                                } finally {
-                                    activeToolCount.updateAndGet { (it - 1).coerceAtLeast(0) }
-                                }
-                            }
-                        }
-                    }
-
-                    val serverContent = msg.optJSONObject("serverContent") ?: continue
-
-                    // Handle Barge-In Interruption
-                    if (serverContent.optBoolean("interrupted", false)) {
-                        while (pcmChannel.tryReceive().isSuccess) { /* drain queued audio */ }
+                    while (isActive && !socket.isClosed && !userRequestedStop) {
+                        val b0: Int
+                        val b1: Int
                         try {
-                            audioTrack.pause()
-                            audioTrack.flush()
-                            audioTrack.play()
-                        } catch (_: Exception) {}
-                        flushTranscriptIfNeeded(FeedItemType.MIRON, "Miron", mironTranscriptBuf)
-                        flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
-                        updateState(MironSessionState.LISTENING, "Listening...")
-                    }
-
-                    // Input Speech Transcription
-                    val inTrans = serverContent.optJSONObject("inputTranscription")
-                    val inText = inTrans?.optString("text", "") ?: ""
-                    if (inText.isNotEmpty()) {
-                        userTranscriptBuf.append(inText)
-                    }
-
-                    // Output Speech Transcription
-                    val outTrans = serverContent.optJSONObject("outputTranscription")
-                    val outText = outTrans?.optString("text", "") ?: ""
-                    if (outText.isNotEmpty()) {
-                        flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
-                        mironTranscriptBuf.append(outText)
-                    }
-
-                    // Model Turn (Thoughts + Audio + Text)
-                    val modelTurn = serverContent.optJSONObject("modelTurn")
-                    if (modelTurn != null) {
-                        flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
-                        val parts = modelTurn.optJSONArray("parts")
-                        if (parts != null) {
-                            for (i in 0 until parts.length()) {
-                                val part = parts.optJSONObject(i) ?: continue
-                                val isThought = part.optBoolean("thought", false)
-                                val partText = part.optString("text", "")
-                                if (partText.isNotEmpty()) {
-                                    if (isThought) {
-                                        thoughtBuf.append(partText)
-                                        updateState(MironSessionState.THINKING, "Thinking deeply...")
-                                    } else {
-                                        mironTranscriptBuf.append(partText)
-                                    }
+                            b0 = dis.readUnsignedByte()
+                            b1 = dis.readUnsignedByte()
+                            consecutiveTimeouts = 0
+                        } catch (ste: SocketTimeoutException) {
+                            consecutiveTimeouts++
+                            if (consecutiveTimeouts < 6) {
+                                try {
+                                    sendFrame(out, 0x09, byteArrayOf())
+                                    continue
+                                } catch (_: Exception) {
+                                    throw ste
                                 }
+                            }
+                            throw ste
+                        } catch (_: EOFException) {
+                            break
+                        }
 
-                                val inlineData = part.optJSONObject("inlineData") ?: continue
-                                val b64 = inlineData.optString("data", "")
-                                if (b64.isNotEmpty()) {
-                                    flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
-                                    val pcm = Base64.decode(b64, Base64.DEFAULT)
-                                    if (pcm.isNotEmpty()) {
-                                        lastSpeakerAudioMs = System.currentTimeMillis()
-                                        updateState(MironSessionState.SPEAKING, "Speaking...")
-                                        pcmChannel.trySend(pcm)
+                        val fin = (b0 and 0x80) != 0
+                        val opcode = b0 and 0x0F
+                        val masked = (b1 and 0x80) != 0
+                        var payloadLen = (b1 and 0x7F).toLong()
+                        if (payloadLen == 126L) {
+                            payloadLen = dis.readUnsignedShort().toLong()
+                        } else if (payloadLen == 127L) {
+                            payloadLen = dis.readLong()
+                        }
+                        if (payloadLen < 0L || payloadLen > 32L * 1024L * 1024L) {
+                            throw IllegalStateException("Invalid WS frame size: $payloadLen")
+                        }
+
+                        val maskKey = if (masked) ByteArray(4).also { dis.readFully(it) } else null
+                        val frameBytes = ByteArray(payloadLen.toInt())
+                        if (frameBytes.isNotEmpty()) {
+                            dis.readFully(frameBytes)
+                            if (maskKey != null) {
+                                for (i in frameBytes.indices) {
+                                    frameBytes[i] = (frameBytes[i].toInt() xor maskKey[i and 3].toInt()).toByte()
+                                }
+                            }
+                        }
+
+                        if (opcode == 0x08) {
+                            val code = if (frameBytes.size >= 2) ((frameBytes[0].toInt() and 0xFF) shl 8) or (frameBytes[1].toInt() and 0xFF) else 1000
+                            val reason = if (frameBytes.size > 2) String(frameBytes, 2, frameBytes.size - 2, Charsets.UTF_8) else ""
+                            MironLogBuffer.log(bridge, "WS_CLOSE", "code=$code reason='$reason'")
+                            if (code != 1000 && reason.isNotEmpty() && !shouldAutoResume) {
+                                emitFeed(FeedItemType.ERROR, "Session Closed ($code)", reason)
+                            }
+                            if (code == 1007 || code == 1008) {
+                                fatalApiError = true
+                            }
+                            break
+                        } else if (opcode == 0x09) {
+                            sendFrame(out, 0x0A, frameBytes)
+                            continue
+                        } else if (opcode == 0x0A) {
+                            continue
+                        }
+
+                        val messageBytes: ByteArray? = if (opcode == 0x01 || opcode == 0x02) {
+                            if (fin) frameBytes else {
+                                fragBuffer.reset()
+                                fragBuffer.write(frameBytes)
+                                fragOpcode = opcode
+                                null
+                            }
+                        } else if (opcode == 0x00 && fragOpcode != -1) {
+                            fragBuffer.write(frameBytes)
+                            if (fin) {
+                                fragOpcode = -1
+                                fragBuffer.toByteArray()
+                            } else null
+                        } else null
+
+                        if (messageBytes == null) continue
+                        val msg = try { JSONObject(String(messageBytes, Charsets.UTF_8)) } catch (_: Exception) { continue }
+
+                        if (msg.has("error")) {
+                            val errObj = msg.optJSONObject("error")
+                            val errMsg = errObj?.optString("message") ?: msg.optString("error", "API Error")
+                            MironLogBuffer.log(bridge, "WS_ERR", msg.toString())
+                            emitFeed(FeedItemType.ERROR, "Gemini Live Error", errMsg)
+                            updateState(MironSessionState.ERROR, errMsg)
+                            fatalApiError = true
+                            break
+                        }
+
+                        if (!setupDone && msg.has("setupComplete")) {
+                            setupDone = true
+                            reconnectAttempts = 0
+                            MironLogBuffer.log(bridge, "WS_READY", "setupComplete received for ${config.modelId}")
+                            val readyLabel = if (config.modelId == "gemini-4-live-translate") {
+                                "Translating -> ${config.translateTargetLanguage.uppercase()}"
+                            } else {
+                                "Listening • ${config.modelId}"
+                            }
+                            updateState(MironSessionState.LISTENING, readyLabel)
+                            if (!isResume) {
+                                emitFeed(
+                                    FeedItemType.SYSTEM,
+                                    "Miron Online",
+                                    if (config.modelId == "gemini-4-live-translate") {
+                                        "Live translation active (${config.translateTargetLanguage.uppercase()})."
+                                    } else {
+                                        "Gemini 4 Live open (${config.thinkingLevel}). Speak anytime."
+                                    }
+                                )
+                            } else {
+                                emitFeed(FeedItemType.SYSTEM, "Link Resumed", "Continued seamlessly with full context.")
+                            }
+                            if (!isMuted && activeAudioRecord == null) {
+                                startMicCapture()
+                            }
+                            continue
+                        }
+
+                        // Session Resumption Handle Tracking
+                        if (msg.has("sessionResumptionUpdate")) {
+                            val sru = msg.optJSONObject("sessionResumptionUpdate")
+                            if (sru != null) {
+                                val resumable = if (sru.has("resumable")) sru.optBoolean("resumable", false) else null
+                                val newHandle = sru.optString("newHandle", "").trim()
+                                if (resumable == false) {
+                                    latestResumeHandle = null
+                                } else if (newHandle.isNotEmpty()) {
+                                    latestResumeHandle = newHandle
+                                }
+                            }
+                        }
+
+                        // Server GoAway Warning (arm auto-resume)
+                        if (msg.has("goAway")) {
+                            val ga = msg.optJSONObject("goAway")
+                            val timeLeft = ga?.optString("timeLeft", "") ?: ""
+                            MironLogBuffer.log(bridge, "WS_GOAWAY", "goAway timeLeft=$timeLeft")
+                            if (config.sessionResumptionEnabled && !latestResumeHandle.isNullOrBlank()) {
+                                shouldAutoResume = true
+                                emitFeed(FeedItemType.SYSTEM, "Refreshing Link", "Session window rotating ($timeLeft) — seamless handover ready.")
+                            }
+                        }
+
+                        // Tool Call Cancellation on User Barge-In
+                        if (msg.has("toolCallCancellation")) {
+                            val ids = msg.optJSONObject("toolCallCancellation")?.optJSONArray("ids")
+                            if (ids != null) {
+                                for (i in 0 until ids.length()) {
+                                    val cid = ids.optString(i, "")
+                                    if (cid.isNotBlank()) cancelledCallIds.add(cid)
+                                }
+                                MironLogBuffer.log(bridge, "TOOL_CANCEL", "Cancelled ${ids.length()} pending tool call(s)")
+                            }
+                        }
+
+                        // Handle Asynchronous Non-Blocking Tool Calls (while Miron keeps talking!)
+                        if (msg.has("toolCall")) {
+                            val toolCallObj = msg.optJSONObject("toolCall")
+                            val fnCalls = toolCallObj?.optJSONArray("functionCalls")
+                            MironLogBuffer.log(bridge, "TOOL_CALL", toolCallObj?.toString() ?: "empty")
+                            if (fnCalls != null && fnCalls.length() > 0) {
+                                activeToolCount.incrementAndGet()
+                                updateState(MironSessionState.THINKING, "Working in background (${fnCalls.length()} tool)...")
+                                launch(Dispatchers.IO) {
+                                    try {
+                                        val responses = JSONArray()
+                                        for (i in 0 until fnCalls.length()) {
+                                            val fc = fnCalls.optJSONObject(i) ?: continue
+                                            val callId = fc.optString("id", "call_$i")
+                                            if (cancelledCallIds.remove(callId)) continue
+                                            val fnName = fc.optString("name", "")
+                                            val fnArgs = fc.optJSONObject("args") ?: JSONObject()
+
+                                            emitFeed(
+                                                FeedItemType.TOOL_CALL,
+                                                "Executing $fnName",
+                                                fnArgs.toString().take(220)
+                                            )
+
+                                            val outcome = toolRouter.executeToolCall(fnName, fnArgs, config)
+                                            if (cancelledCallIds.remove(callId)) continue
+
+                                            val btnLabel = when {
+                                                outcome.connectUrl == "omni://notification_settings" -> "Enable Notification Access"
+                                                outcome.connectUrl == "omni://accessibility_settings" -> "Enable Accessibility Service"
+                                                outcome.connectUrl != null -> "Tap to Connect App"
+                                                else -> null
+                                            }
+
+                                            emitFeed(
+                                                FeedItemType.TOOL_RESULT,
+                                                "Result • $fnName",
+                                                outcome.summaryText,
+                                                actionUrl = outcome.connectUrl,
+                                                actionLabel = btnLabel
+                                            )
+
+                                            responses.put(JSONObject().apply {
+                                                put("id", callId)
+                                                put("name", fnName)
+                                                put("response", outcome.responseJson)
+                                            })
+                                        }
+                                        if (responses.length() > 0) {
+                                            val respPayload = JSONObject().put(
+                                                "toolResponse",
+                                                JSONObject().put("functionResponses", responses)
+                                            ).toString()
+                                            sendFrame(out, 0x01, respPayload.toByteArray(Charsets.UTF_8))
+                                            MironLogBuffer.log(bridge, "TOOL_RESP", "Sent ${responses.length()} response(s)")
+                                        }
+                                    } catch (e: Exception) {
+                                        bridge.log("MIRON_WS_ERR", "Failed sending toolResponse: ${e.message}")
+                                    } finally {
+                                        activeToolCount.updateAndGet { (it - 1).coerceAtLeast(0) }
                                     }
                                 }
                             }
                         }
+
+                        val serverContent = msg.optJSONObject("serverContent") ?: continue
+
+                        // Handle Barge-In Interruption
+                        if (serverContent.optBoolean("interrupted", false)) {
+                            while (pcmChannel.tryReceive().isSuccess) { /* drain queued audio */ }
+                            try {
+                                audioTrack.pause()
+                                audioTrack.flush()
+                                audioTrack.play()
+                            } catch (_: Exception) {}
+                            flushTranscriptIfNeeded(FeedItemType.MIRON, "Miron", mironTranscriptBuf)
+                            flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
+                            updateState(MironSessionState.LISTENING, "Listening...")
+                        }
+
+                        // Input Speech Transcription
+                        val inTrans = serverContent.optJSONObject("inputTranscription")
+                        val inText = inTrans?.optString("text", "") ?: ""
+                        if (inText.isNotEmpty()) {
+                            userTranscriptBuf.append(inText)
+                        }
+
+                        // Output Speech Transcription
+                        val outTrans = serverContent.optJSONObject("outputTranscription")
+                        val outText = outTrans?.optString("text", "") ?: ""
+                        if (outText.isNotEmpty()) {
+                            flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
+                            mironTranscriptBuf.append(outText)
+                        }
+
+                        // Model Turn (Thoughts + Audio + Text)
+                        val modelTurn = serverContent.optJSONObject("modelTurn")
+                        if (modelTurn != null) {
+                            flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
+                            val parts = modelTurn.optJSONArray("parts")
+                            if (parts != null) {
+                                for (i in 0 until parts.length()) {
+                                    val part = parts.optJSONObject(i) ?: continue
+                                    val isThought = part.optBoolean("thought", false)
+                                    val partText = part.optString("text", "")
+                                    if (partText.isNotEmpty()) {
+                                        if (isThought) {
+                                            thoughtBuf.append(partText)
+                                            updateState(MironSessionState.THINKING, "Thinking deeply...")
+                                        } else {
+                                            mironTranscriptBuf.append(partText)
+                                        }
+                                    }
+
+                                    val inlineData = part.optJSONObject("inlineData") ?: continue
+                                    val b64 = inlineData.optString("data", "")
+                                    if (b64.isNotEmpty()) {
+                                        flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
+                                        val pcm = Base64.decode(b64, Base64.DEFAULT)
+                                        if (pcm.isNotEmpty()) {
+                                            lastSpeakerAudioMs = System.currentTimeMillis()
+                                            updateState(MironSessionState.SPEAKING, "Speaking...")
+                                            pcmChannel.trySend(pcm)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Gemini 4 Live Background Thinking State Machine:
+                        // turnComplete only ends an intermediate utterance when interactionStatus == IN_PROGRESS!
+                        val interactionStatus = serverContent.optString("interactionStatus", "")
+                        val turnComplete = serverContent.optBoolean("turnComplete", false)
+                        if (turnComplete) {
+                            flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
+                            flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
+                            flushTranscriptIfNeeded(FeedItemType.MIRON, "Miron", mironTranscriptBuf)
+                            if (interactionStatus.equals("IN_PROGRESS", ignoreCase = true)) {
+                                updateState(MironSessionState.THINKING, "Working in background...")
+                            } else {
+                                updateState(MironSessionState.LISTENING, "Listening...")
+                                emitAmplitude(0f, 0f)
+                            }
+                        } else if (interactionStatus.equals("IDLE", ignoreCase = true)) {
+                            flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
+                            flushTranscriptIfNeeded(FeedItemType.MIRON, "Miron", mironTranscriptBuf)
+                            if (currentState == MironSessionState.THINKING || currentState == MironSessionState.SPEAKING) {
+                                updateState(MironSessionState.LISTENING, "Listening...")
+                                emitAmplitude(0f, 0f)
+                            }
+                        }
                     }
 
-                    if (serverContent.optBoolean("turnComplete", false)) {
-                        flushTranscriptIfNeeded(FeedItemType.USER, "You", userTranscriptBuf)
-                        flushTranscriptIfNeeded(FeedItemType.THOUGHT, "Thought Trace", thoughtBuf)
-                        flushTranscriptIfNeeded(FeedItemType.MIRON, "Miron", mironTranscriptBuf)
-                        updateState(MironSessionState.LISTENING, "Listening...")
-                        emitAmplitude(0f, 0f)
+                    try { socket.close() } catch (_: Exception) {}
+                    activeSocket = null
+                    activeOutput = null
+
+                    val canResume = !userRequestedStop &&
+                        !fatalApiError &&
+                        config.sessionResumptionEnabled &&
+                        !latestResumeHandle.isNullOrBlank() &&
+                        (shouldAutoResume || reconnectAttempts < 2)
+
+                    if (canResume) {
+                        shouldAutoResume = false
+                        reconnectAttempts++
+                        delay(280L)
+                    } else {
+                        break
                     }
                 }
-
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -478,7 +595,7 @@ class MironLiveEngine(
                 pcmChannel.close()
                 stopMicCapture()
                 restoreAudioRouting()
-                if (config.memoryEnabled && memoryManager != null) {
+                if (config.memoryEnabled && memoryManager != null && config.modelId != "gemini-4-live-translate") {
                     val keyCopy = lastLeasedGeminiKey
                     CoroutineScope(Dispatchers.IO).launch {
                         memoryManager.finalizeSessionSummary(config, keyCopy)
@@ -505,16 +622,40 @@ class MironLiveEngine(
             }
         }
     }
-
     fun sendVideoFrame(jpegBytes: ByteArray) {
         val out = activeOutput ?: return
-        if (activeToolCount.get() > 0 || jpegBytes.isEmpty()) return
+        if (jpegBytes.isEmpty()) return
         scope.launch(Dispatchers.IO) {
             try {
                 val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                 val json = """{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}"""
                 sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
             } catch (_: Exception) {}
+        }
+    }
+
+    fun sendContextUpdate(config: MironConfig) {
+        val out = activeOutput ?: return
+        if (config.modelId == "gemini-4-live-translate") return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val cu = JSONObject()
+                val fullInstruction = (config.systemInstruction + latestBootMemoryBlock).trim()
+                if (fullInstruction.isNotBlank()) {
+                    cu.put(
+                        "systemInstruction",
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", fullInstruction)))
+                    )
+                }
+                val toolsArr = toolRouter.buildGeminiToolsArray(config)
+                cu.put("tools", toolsArr)
+                val payload = JSONObject().put("contextUpdate", cu).toString()
+                sendFrame(out, 0x01, payload.toByteArray(Charsets.UTF_8))
+                MironLogBuffer.log(bridge, "WS_CTX_UPD", "Pushed live contextUpdate mid-session")
+                emitFeed(FeedItemType.SYSTEM, "Live Brain Updated", "Updated system instruction & tools without disconnecting.")
+            } catch (e: Exception) {
+                MironLogBuffer.log(bridge, "WS_ERR", "contextUpdate failed: ${e.message}")
+            }
         }
     }
 
@@ -542,15 +683,13 @@ class MironLiveEngine(
 
             try {
                 while (isActive && activeSocket?.isClosed == false && isScreenStreaming) {
-                    if (activeToolCount.get() == 0) {
-                        val jpeg = screenEngine.captureJpegBytes(quality = 60)
-                        if (jpeg != null && jpeg.isNotEmpty()) {
-                            val b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
-                            val out = activeOutput
-                            if (out != null && activeToolCount.get() == 0) {
-                                val json = """{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}"""
-                                sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
-                            }
+                    val jpeg = screenEngine.captureJpegBytes(quality = 60)
+                    if (jpeg != null && jpeg.isNotEmpty()) {
+                        val b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+                        val out = activeOutput
+                        if (out != null) {
+                            val json = """{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}"""
+                            sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
                         }
                     }
                     delay(1000L)
@@ -620,24 +759,27 @@ class MironLiveEngine(
             micCaptureJob = scope.launch(Dispatchers.IO) {
                 val chunkBuf = ByteArray(2048)
                 while (isActive && !sock.isClosed && !isMuted) {
+                    val currentOut = activeOutput ?: break
+                    val currentSock = activeSocket ?: break
+                    if (currentSock.isClosed) break
                     val read = rec.read(chunkBuf, 0, chunkBuf.size)
                     if (read > 0) {
                         val echoShieldActive = loudspeakerEnabled && (
                             currentState == MironSessionState.SPEAKING ||
-                                (System.currentTimeMillis() - lastSpeakerAudioMs < 480L)
+                                (System.currentTimeMillis() - lastSpeakerAudioMs < 420L)
                             )
-                        if (echoShieldActive || activeToolCount.get() > 0) {
+                        if (echoShieldActive) {
                             emitAmplitude(0f, 0f)
                             continue
                         }
                         val slice = if (read == chunkBuf.size) chunkBuf else chunkBuf.copyOf(read)
                         val amp = computeRmsAmplitude(slice)
-                        if (currentState == MironSessionState.LISTENING) {
+                        if (currentState == MironSessionState.LISTENING || currentState == MironSessionState.THINKING) {
                             emitAmplitude(amp, 0f)
                         }
                         val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
                         val json = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$MIC_SAMPLE_RATE"}}}"""
-                        sendFrame(out, 0x01, json.toByteArray(Charsets.UTF_8))
+                        sendFrame(currentOut, 0x01, json.toByteArray(Charsets.UTF_8))
                     }
                 }
             }
@@ -679,8 +821,16 @@ class MironLiveEngine(
         isMuted = next
         if (next) {
             stopMicCapture()
+            val out = activeOutput
+            if (out != null) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        sendFrame(out, 0x01, """{"realtimeInput":{"audioStreamEnd":true}}""".toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
             emitAmplitude(0f, 0f)
-            MironLogBuffer.log(bridge, "MIC", "Hardware mic stopped & released (green dot off)")
+            MironLogBuffer.log(bridge, "MIC", "Hardware mic stopped & audioStreamEnd sent")
         } else {
             if (currentState != MironSessionState.IDLE && currentState != MironSessionState.ERROR) {
                 startMicCapture()
@@ -691,6 +841,9 @@ class MironLiveEngine(
     }
 
     fun stopSession() {
+        userRequestedStop = true
+        latestResumeHandle = null
+        shouldAutoResume = false
         sessionJob?.cancel()
         sessionJob = null
         activeToolCount.set(0)
@@ -722,24 +875,61 @@ class MironLiveEngine(
         }
     }
 
-    private fun buildSetupPayload(config: MironConfig, bootMemoryBlock: String = ""): String {
+    private fun buildSetupPayload(
+        config: MironConfig,
+        bootMemoryBlock: String = "",
+        resumeHandle: String? = null
+    ): String {
+        val isTranslate = config.modelId == "gemini-4-live-translate"
+        val isGemini4 = config.modelId.startsWith("gemini-4-live")
+
         val genConfig = JSONObject().apply {
             put("responseModalities", JSONArray().put("AUDIO"))
-            if (config.voiceName.isNotBlank()) {
+
+            val hasVoice = config.voiceName.isNotBlank() && !(isTranslate && config.voiceName == "AUTO")
+            val hasLang = !isTranslate && config.languageCode.isNotBlank()
+            if (hasVoice || hasLang) {
                 put("speechConfig", JSONObject().apply {
-                    put("voiceConfig", JSONObject().apply {
-                        put("prebuiltVoiceConfig", JSONObject().apply {
-                            put("voiceName", config.voiceName)
+                    if (hasVoice) {
+                        put("voiceConfig", JSONObject().apply {
+                            put("prebuiltVoiceConfig", JSONObject().apply {
+                                put("voiceName", config.voiceName)
+                            })
                         })
-                    })
+                    }
+                    if (hasLang) {
+                        put("languageCode", config.languageCode)
+                    }
                 })
             }
-            // Only extended-thinking supports thinkingConfig; standard gemini-3.8-live rejects it
-            if (config.modelId.contains("extended-thinking")) {
-                put("thinkingConfig", JSONObject().apply {
-                    put("thinkingLevel", config.thinkingLevel)
-                    put("includeThoughts", true)
+
+            if (isTranslate) {
+                put("translationConfig", JSONObject().apply {
+                    put("targetLanguageCode", config.translateTargetLanguage.ifBlank { "en" })
+                    put("echoTargetLanguage", config.translateEchoTarget)
                 })
+            } else {
+                if (isGemini4 && config.mediaResolution.isNotBlank()) {
+                    put("mediaResolution", config.mediaResolution)
+                }
+
+                if (config.modelId == "gemini-4-live") {
+                    val lvl = config.thinkingLevel.uppercase()
+                    if (lvl in listOf("LOW", "MEDIUM", "HIGH")) {
+                        put("thinkingConfig", JSONObject().apply {
+                            put("thinkingLevel", lvl)
+                            put("includeThoughts", config.includeThoughts)
+                        })
+                    } else {
+                        put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                    }
+                } else if (config.modelId.contains("extended-thinking")) {
+                    val lvl = if (config.thinkingLevel == "MINIMAL") "LOW" else config.thinkingLevel
+                    put("thinkingConfig", JSONObject().apply {
+                        put("thinkingLevel", lvl)
+                        put("includeThoughts", config.includeThoughts)
+                    })
+                }
             }
         }
 
@@ -751,16 +941,90 @@ class MironLiveEngine(
             put("outputAudioTranscription", JSONObject())
             put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
 
-            val fullInstruction = (config.systemInstruction + bootMemoryBlock).trim()
+            if (config.sessionResumptionEnabled) {
+                put(
+                    "sessionResumption",
+                    if (!resumeHandle.isNullOrBlank()) JSONObject().put("handle", resumeHandle) else JSONObject()
+                )
+            }
+
+            if (!isTranslate) {
+                if (config.modelId == "gemini-4-live") {
+                    put("proactivity", JSONObject().apply {
+                        put("proactiveAudio", true)
+                        put("proactiveVideo", config.proactiveVideo)
+                    })
+                }
+
+                val vadStart: String
+                val vadEnd: String
+                val vadPad: Int
+                val vadSil: Int
+                val vadHandling: String
+                when (config.vadMode) {
+                    "SENSITIVE" -> {
+                        vadStart = "START_SENSITIVITY_HIGH"
+                        vadEnd = "END_SENSITIVITY_HIGH"
+                        vadPad = 120
+                        vadSil = 350
+                        vadHandling = "START_OF_ACTIVITY_INTERRUPTS"
+                    }
+                    "NOISY_ROOM" -> {
+                        vadStart = "START_SENSITIVITY_LOW"
+                        vadEnd = "END_SENSITIVITY_LOW"
+                        vadPad = 300
+                        vadSil = 850
+                        vadHandling = "START_OF_ACTIVITY_INTERRUPTS"
+                    }
+                    "NO_INTERRUPT" -> {
+                        vadStart = "START_SENSITIVITY_HIGH"
+                        vadEnd = "END_SENSITIVITY_HIGH"
+                        vadPad = 200
+                        vadSil = 600
+                        vadHandling = "NO_INTERRUPTION"
+                    }
+                    else -> {
+                        vadStart = "START_SENSITIVITY_HIGH"
+                        vadEnd = "END_SENSITIVITY_HIGH"
+                        vadPad = 200
+                        vadSil = 550
+                        vadHandling = "START_OF_ACTIVITY_INTERRUPTS"
+                    }
+                }
+                val coverage = if (config.proactiveVideo) {
+                    "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO"
+                } else {
+                    config.turnCoverage.ifBlank { "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO" }
+                }
+                put("realtimeInputConfig", JSONObject().apply {
+                    put("activityHandling", vadHandling)
+                    put("turnCoverage", coverage)
+                    put("automaticActivityDetection", JSONObject().apply {
+                        put("disabled", false)
+                        put("startOfSpeechSensitivity", vadStart)
+                        put("endOfSpeechSensitivity", vadEnd)
+                        put("prefixPaddingMs", vadPad)
+                        put("silenceDurationMs", vadSil)
+                    })
+                })
+            }
+
+            val fullInstruction = if (isTranslate) {
+                config.translateHint.trim()
+            } else {
+                (config.systemInstruction + bootMemoryBlock).trim()
+            }
             if (fullInstruction.isNotBlank()) {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().put("text", fullInstruction)))
                 })
             }
 
-            val toolsArr = toolRouter.buildGeminiToolsArray(config)
-            if (toolsArr.length() > 0) {
-                put("tools", toolsArr)
+            if (!isTranslate) {
+                val toolsArr = toolRouter.buildGeminiToolsArray(config)
+                if (toolsArr.length() > 0) {
+                    put("tools", toolsArr)
+                }
             }
         }
 
