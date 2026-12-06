@@ -61,14 +61,34 @@ object MironConfigStore {
                 )
             }
 
+            val savedVersion = obj.optInt("configVersion", 1)
+            val rawModel = obj.optString("modelId", "gemini-4-live")
+            val migratedModel = if (savedVersion < 2 && rawModel.startsWith("gemini-3.8-live")) {
+                "gemini-4-live"
+            } else {
+                rawModel.ifBlank { "gemini-4-live" }
+            }
+
             MironConfig(
+                configVersion = 2,
                 supabaseUrl = obj.optString("supabaseUrl", ""),
                 supabaseAnonKey = obj.optString("supabaseAnonKey", ""),
                 leaseRpcName = obj.optString("leaseRpcName", "lease_gemini_api_key").ifBlank { "lease_gemini_api_key" },
                 fallbackGeminiKey = obj.optString("fallbackGeminiKey", ""),
-                modelId = obj.optString("modelId", "gemini-3.8-live-extended-thinking"),
+                modelId = migratedModel,
                 thinkingLevel = obj.optString("thinkingLevel", "MEDIUM"),
+                includeThoughts = obj.optBoolean("includeThoughts", true),
                 voiceName = obj.optString("voiceName", "Fenrir"),
+                languageCode = obj.optString("languageCode", ""),
+                proactiveVideo = obj.optBoolean("proactiveVideo", true),
+                mediaResolution = obj.optString("mediaResolution", "MEDIA_RESOLUTION_MEDIUM").ifBlank { "MEDIA_RESOLUTION_MEDIUM" },
+                googleSearchEnabled = obj.optBoolean("googleSearchEnabled", true),
+                sessionResumptionEnabled = obj.optBoolean("sessionResumptionEnabled", true),
+                vadMode = obj.optString("vadMode", "BALANCED").ifBlank { "BALANCED" },
+                turnCoverage = obj.optString("turnCoverage", "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO").ifBlank { "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO" },
+                translateTargetLanguage = obj.optString("translateTargetLanguage", "en").ifBlank { "en" },
+                translateEchoTarget = obj.optBoolean("translateEchoTarget", false),
+                translateHint = obj.optString("translateHint", ""),
                 useLoudspeaker = obj.optBoolean("useLoudspeaker", true),
                 backgroundKeepAlive = obj.optBoolean("backgroundKeepAlive", true),
                 starkHudEnabled = obj.optBoolean("starkHudEnabled", true),
@@ -115,9 +135,21 @@ object MironConfigStore {
                 put("supabaseAnonKey", config.supabaseAnonKey.trim())
                 put("leaseRpcName", config.leaseRpcName.trim().ifBlank { "lease_gemini_api_key" })
                 put("fallbackGeminiKey", config.fallbackGeminiKey.trim())
+                put("configVersion", 2)
                 put("modelId", config.modelId)
                 put("thinkingLevel", config.thinkingLevel)
+                put("includeThoughts", config.includeThoughts)
                 put("voiceName", config.voiceName)
+                put("languageCode", config.languageCode)
+                put("proactiveVideo", config.proactiveVideo)
+                put("mediaResolution", config.mediaResolution)
+                put("googleSearchEnabled", config.googleSearchEnabled)
+                put("sessionResumptionEnabled", config.sessionResumptionEnabled)
+                put("vadMode", config.vadMode)
+                put("turnCoverage", config.turnCoverage)
+                put("translateTargetLanguage", config.translateTargetLanguage)
+                put("translateEchoTarget", config.translateEchoTarget)
+                put("translateHint", config.translateHint)
                 put("useLoudspeaker", config.useLoudspeaker)
                 put("backgroundKeepAlive", config.backgroundKeepAlive)
                 put("starkHudEnabled", config.starkHudEnabled)
