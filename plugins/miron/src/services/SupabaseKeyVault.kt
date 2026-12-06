@@ -16,6 +16,12 @@ data class LeasedKeyResult(
     val source: String = "Supabase RPC",
     val message: String = ""
 )
+data class VoiceCatalogPage(
+    val success: Boolean,
+    val voices: List<com.omni.plugin.miron.model.GeminiVoiceSpec> = emptyList(),
+    val nextPageToken: String = "",
+    val message: String = ""
+)
 
 object SupabaseKeyVault {
 
@@ -113,7 +119,65 @@ object SupabaseKeyVault {
         }
     }
 
-    fun executeQuery(
+        fun fetchPrebuiltVoices(
+        config: MironConfig,
+        search: String = "",
+        languageCode: String = "",
+        gender: String = "",
+        pageSize: Int = 60,
+        pageToken: String = ""
+    ): VoiceCatalogPage {
+        val lease = leaseGeminiKey(config)
+        if (!lease.success || lease.apiKey.isBlank()) {
+            return VoiceCatalogPage(false, message = lease.message.ifBlank { "No Gemini API key available" })
+        }
+
+        val params = mutableListOf("type=prebuilt", "page_size=${pageSize.coerceIn(10, 100)}")
+        if (search.isNotBlank()) params.add("search=${java.net.URLEncoder.encode(search.trim(), "UTF-8")}")
+        if (languageCode.isNotBlank()) params.add("language_code=${java.net.URLEncoder.encode(languageCode.trim(), "UTF-8")}")
+        if (gender.isNotBlank()) params.add("gender=${java.net.URLEncoder.encode(gender.trim().lowercase(), "UTF-8")}")
+        if (pageToken.isNotBlank()) params.add("page_token=${java.net.URLEncoder.encode(pageToken, "UTF-8")}")
+
+        val url = "https://generativelanguage.googleapis.com/v1beta/voices?${params.joinToString("&")}"
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .addHeader("x-goog-api-key", lease.apiKey.trim())
+            .build()
+
+        return try {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return VoiceCatalogPage(false, message = "HTTP ${resp.code}: ${raw.take(180)}")
+                }
+                val root = JSONObject(raw)
+                val arr = root.optJSONArray("voices") ?: JSONArray()
+                val list = mutableListOf<com.omni.plugin.miron.model.GeminiVoiceSpec>()
+                for (i in 0 until arr.length()) {
+                    val v = arr.optJSONObject(i) ?: continue
+                    val id = v.optString("id").ifBlank { v.optString("name") }.trim()
+                    if (id.isEmpty()) continue
+                    list.add(
+                        com.omni.plugin.miron.model.GeminiVoiceSpec(
+                            id = id,
+                            displayName = v.optString("displayName").ifBlank { v.optString("display_name") }.ifBlank { id },
+                            languageCode = v.optString("languageCode").ifBlank { v.optString("language_code") },
+                            accent = v.optString("accent"),
+                            gender = v.optString("gender"),
+                            pitch = v.optString("pitch"),
+                            description = v.optString("description")
+                        )
+                    )
+                }
+                val nextToken = root.optString("nextPageToken").ifBlank { root.optString("next_page_token") }
+                VoiceCatalogPage(true, list, nextToken, "Loaded ${list.size} voices")
+            }
+        } catch (e: Exception) {
+            VoiceCatalogPage(false, message = e.message ?: "Failed loading voices")
+        }
+    }
+fun executeQuery(
         config: MironConfig,
         table: String,
         select: String = "*",
