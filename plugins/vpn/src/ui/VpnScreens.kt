@@ -262,6 +262,7 @@ private fun ShieldOverviewTab(
     recentLogs: List<AccessLogItem>,
     onToggleVpn: () -> Unit,
     onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
+    onMuteHog: (String) -> Unit,
     onOpenPending: () -> Unit,
     onOpenActivity: () -> Unit
 ) {
@@ -320,17 +321,21 @@ private fun ShieldOverviewTab(
 
                     Spacer(Modifier.height(6.dp))
 
-                    // Live Apple-style Speedometer Gauge
+                    // Live Apple-style Speedometer Gauge (fixed-width halves prevent horizontal jitter)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (state.isRunning) VpnPalette.SurfaceElevated else Color.Transparent,
                         border = if (state.isRunning) BorderStroke(0.8.dp, VpnPalette.Hairline) else null,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        modifier = if (state.isRunning) {
+                            Modifier.width(248.dp).height(34.dp)
+                        } else {
+                            Modifier.padding(horizontal = 8.dp).defaultMinSize(minHeight = 34.dp)
+                        }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             if (state.isRunning) {
                                 Box(
@@ -339,97 +344,49 @@ private fun ShieldOverviewTab(
                                         .clip(CircleShape)
                                         .background(if (state.speedDownBps > 0 || state.speedUpBps > 0) VpnPalette.AppleGreen else VpnPalette.TextTertiary)
                                 )
-                                Text(
-                                    text = "↓ ${formatSpeed(state.speedDownBps)}",
-                                    color = if (state.speedDownBps > 0) VpnPalette.AppleGreen else VpnPalette.TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Spacer(Modifier.width(8.dp))
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                                    Text(
+                                        text = "↓ ${formatSpeed(state.speedDownBps)}",
+                                        color = if (state.speedDownBps > 0) VpnPalette.AppleGreen else VpnPalette.TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                                 Text(
                                     text = "•",
                                     color = VpnPalette.TextTertiary,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
                                 )
-                                Text(
-                                    text = "↑ ${formatSpeed(state.speedUpBps)}",
-                                    color = if (state.speedUpBps > 0) VpnPalette.AppleBlue else VpnPalette.TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    Text(
+                                        text = "↑ ${formatSpeed(state.speedUpBps)}",
+                                        color = if (state.speedUpBps > 0) VpnPalette.AppleBlue else VpnPalette.TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             } else {
                                 Text(
                                     text = "Tap shield to route & filter device traffic locally",
                                     color = VpnPalette.TextSecondary,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Emergency Data Hog Spotlight on Shield screen
-        val topHog = state.appUsageList.firstOrNull { it.liveSpeedTotalBps > 50_000L }
-        if (state.isRunning && topHog != null) {
-            val matchedApp = apps.find { it.packages.contains(topHog.pkgKey) || it.leaderPkg == topHog.pkgKey }
-            val activeAction = if (state.profile == NetworkProfile.WIFI) {
-                if (state.wifiAllowByDefault && (matchedApp?.wifiAction == RuleAction.NONE || matchedApp?.wifiAction == null)) RuleAction.ALLOW
-                else matchedApp?.wifiAction ?: RuleAction.NONE
-            } else {
-                matchedApp?.mobileAction ?: RuleAction.NONE
-            }
-
-            if (activeAction != RuleAction.DENY) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = VpnPalette.AppleRed.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, VpnPalette.AppleRed.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AppAvatar(matchedApp?.iconBitmap, topHog.appName, 36.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Data Hog Active",
-                                    color = VpnPalette.AppleRed,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${topHog.appName} • ${formatSpeed(topHog.liveSpeedTotalBps)}",
-                                    color = VpnPalette.TextPrimary,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (matchedApp != null) {
-                                Button(
-                                    onClick = {
-                                        onSetAppPolicy(matchedApp, state.profile, RuleAction.DENY)
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleRed),
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(34.dp)
-                                ) {
-                                    Text("CHOKE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
                         }
                     }
                 }
             }
         }
-
         // Pending Alert Banner (only shown when > 0)
         if (pendingCount > 0) {
             item {
@@ -500,6 +457,81 @@ private fun ShieldOverviewTab(
             }
         }
 
+        // Calm Cellular-only Data Hog Spotlight placed below steady metrics so top controls never jump
+        val topHog = state.activeHog
+        if (state.isRunning && state.profile == NetworkProfile.MOBILE && topHog != null) {
+            val matchedApp = apps.find { it.packages.contains(topHog.pkgKey) || it.leaderPkg == topHog.pkgKey }
+            val activeAction = matchedApp?.mobileAction ?: RuleAction.NONE
+
+            if (activeAction != RuleAction.DENY) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = VpnPalette.AppleRed.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, VpnPalette.AppleRed.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AppAvatar(matchedApp?.iconBitmap, matchedApp?.appName ?: topHog.appName, 36.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Cellular Data Hog",
+                                        color = VpnPalette.AppleRed,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = matchedApp?.appName ?: topHog.appName,
+                                        color = VpnPalette.TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = topHog.hogReason ?: formatSpeed(topHog.smoothedSpeedBps),
+                                        color = VpnPalette.TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onMuteHog(topHog.pkgKey) },
+                                    border = BorderStroke(1.dp, VpnPalette.Hairline),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(vertical = 6.dp),
+                                    modifier = Modifier.weight(1f).height(34.dp)
+                                ) {
+                                    Text("Mute 10m", color = VpnPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (matchedApp != null) {
+                                    Button(
+                                        onClick = { onSetAppPolicy(matchedApp, state.profile, RuleAction.DENY) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleRed),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(vertical = 6.dp),
+                                        modifier = Modifier.weight(1f).height(34.dp)
+                                    ) {
+                                        Text("CHOKE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Recent Activity Preview
         if (recentLogs.isNotEmpty()) {
             item {
