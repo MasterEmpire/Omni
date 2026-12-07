@@ -8,6 +8,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1471,7 +1473,7 @@ private fun VpnSettingsDialog(
     var importText by remember { mutableStateOf("") }
     var showImportBox by remember { mutableStateOf(false) }
 
-    val scrollState = androidx.compose.foundation.rememberScrollState()
+    val scrollState = rememberScrollState()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = VpnPalette.SurfaceElevated,
@@ -1481,7 +1483,7 @@ private fun VpnSettingsDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 440.dp)
-                    .androidx.compose.foundation.verticalScroll(scrollState),
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
