@@ -169,6 +169,9 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
     fun isAutoStart(): Boolean = prefs.getBoolean("auto_start", false)
     fun setAutoStart(enabled: Boolean) { prefs.edit().putBoolean("auto_start", enabled).apply() }
 
+    fun isWifiAllowByDefault(): Boolean = prefs.getBoolean("wifi_allow_default", true)
+    fun setWifiAllowByDefault(enabled: Boolean) { prefs.edit().putBoolean("wifi_allow_default", enabled).apply() }
+
     fun wasVpnWanted(): Boolean = prefs.getBoolean("vpn_wanted", false)
     fun setVpnWanted(wanted: Boolean) { prefs.edit().putBoolean("vpn_wanted", wanted).apply() }
 
@@ -509,6 +512,10 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
             }
         }
 
+        if (profile == NetworkProfile.WIFI && isWifiAllowByDefault()) {
+            return FilterDecision.ALLOW
+        }
+
         // No rule matched -> check pending table
         if (packages.isNotEmpty()) {
             val (inSql, inArgs) = buildPkgInClause(packages)
@@ -543,12 +550,33 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
                 put("priority", r.priority)
             })
         }
-        return JSONObject().put("version", 1).put("rules", arr).toString(2)
+        val settingsObj = JSONObject().apply {
+            put("denyMode", getDenyMode().name)
+            put("filterUdp", isFilterUdp())
+            put("blockIpv6", isBlockIpv6())
+            put("dnsSniffing", isDnsSniffing())
+            put("autoStart", isAutoStart())
+            put("wifiAllowByDefault", isWifiAllowByDefault())
+        }
+        return JSONObject()
+            .put("version", 2)
+            .put("settings", settingsObj)
+            .put("rules", arr)
+            .toString(2)
     }
 
     @Synchronized
     fun importRulesJson(rawJson: String): Int {
         val root = JSONObject(rawJson)
+        root.optJSONObject("settings")?.let { s ->
+            val dm = if (s.optString("denyMode") == "SILENT_DROP") DenyMode.SILENT_DROP else DenyMode.RST
+            setDenyMode(dm)
+            if (s.has("filterUdp")) setFilterUdp(s.optBoolean("filterUdp", true))
+            if (s.has("blockIpv6")) setBlockIpv6(s.optBoolean("blockIpv6", true))
+            if (s.has("dnsSniffing")) setDnsSniffing(s.optBoolean("dnsSniffing", true))
+            if (s.has("autoStart")) setAutoStart(s.optBoolean("autoStart", false))
+            if (s.has("wifiAllowByDefault")) setWifiAllowByDefault(s.optBoolean("wifiAllowByDefault", true))
+        }
         val arr = root.getJSONArray("rules")
         val db = helper.writableDatabase
         var count = 0
