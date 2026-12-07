@@ -58,6 +58,24 @@ class ProxyEngine(
     private val bytesInCounter = AtomicLong(0L)
     private val logIdSeq = AtomicLong(1L)
 
+    private val globalInSec = AtomicLong(0L)
+    private val globalOutSec = AtomicLong(0L)
+    private var lastSpeedCalcMs = System.currentTimeMillis()
+    private var lastDbUsageFlushMs = System.currentTimeMillis()
+
+    @Volatile private var curSpeedDownBps: Long = 0L
+    @Volatile private var curSpeedUpBps: Long = 0L
+
+    private val appInSec = ConcurrentHashMap<String, AtomicLong>()
+    private val appOutSec = ConcurrentHashMap<String, AtomicLong>()
+    private val appLiveDownSpeed = ConcurrentHashMap<String, Long>()
+    private val appLiveUpSpeed = ConcurrentHashMap<String, Long>()
+
+    private val appWifiBytes = ConcurrentHashMap<String, AtomicLong>()
+    private val appMobileBytes = ConcurrentHashMap<String, AtomicLong>()
+    private val appNameCache = ConcurrentHashMap<String, String>()
+    private val uncommittedDeltas = ConcurrentHashMap<String, Triple<String, AtomicLong, AtomicLong>>()
+
     @Volatile var currentProfile: NetworkProfile = attribution.resolveCurrentProfile()
         private set
 
@@ -150,6 +168,15 @@ class ProxyEngine(
         tunPfd = pfd
         currentProfile = attribution.resolveCurrentProfile()
 
+        // Load persisted usage totals into memory
+        try {
+            val historical = db.loadAppUsageTotals()
+            for ((pkg, pair) in historical) {
+                appWifiBytes.getOrPut(pkg) { AtomicLong() }.set(pair.first)
+                appMobileBytes.getOrPut(pkg) { AtomicLong() }.set(pair.second)
+            }
+        } catch (_: Exception) {}
+
         netCallback = attribution.registerNetworkCallback { newProfile ->
             if (newProfile != currentProfile) {
                 currentProfile = newProfile
@@ -190,6 +217,7 @@ class ProxyEngine(
         tunPfd = null
 
         vpnHandle = null
+        flushUsageToDatabase()
         emitState()
     }
 
@@ -248,6 +276,9 @@ class ProxyEngine(
                 pendingCount = db.getPendingConnections().size,
                 bytesOut = bytesOutCounter.get(),
                 bytesIn = bytesInCounter.get(),
+                speedDownBps = curSpeedDownBps,
+                speedUpBps = curSpeedUpBps,
+                appUsageList = buildAppUsageSnapshot(),
                 denyMode = db.getDenyMode(),
                 filterUdp = db.isFilterUdp(),
                 blockIpv6 = db.isBlockIpv6(),
@@ -270,7 +301,9 @@ class ProxyEngine(
                 if (n == 0) continue
                 val copy = buf.copyOf(n)
                 val pkt = PacketCodec.parse(copy, n) ?: continue
-                bytesOutCounter.addAndGet(pkt.payloadLength.toLong())
+                val len = pkt.payloadLength.toLong()
+                bytesOutCounter.addAndGet(len)
+                globalOutSec.addAndGet(len)
                 selectorQueue.offer { handleIncomingTunPacket(pkt) }
                 selector?.wakeup()
             } catch (e: Exception) {
@@ -554,6 +587,10 @@ class ProxyEngine(
 
         s.appWindow = pkt.windowSize.coerceAtLeast(1024)
 
+        if (pkt.payloadLength > 0) {
+            recordAppTraffic(s.appInfo, pkt.payloadLength.toLong(), isIncoming = false)
+        }
+
         if (pkt.isAck) {
             val ackDiff = (pkt.ackNum - s.sndUna) and 0xFFFFFFFFL
             if (ackDiff in 1L..0x7FFFFFFFL) {
@@ -700,7 +737,10 @@ class ProxyEngine(
         if (n <= 0) return
 
         s.lastActivityMs = System.currentTimeMillis()
-        bytesInCounter.addAndGet(n.toLong())
+        val nBytes = n.toLong()
+        bytesInCounter.addAndGet(nBytes)
+        globalInSec.addAndGet(nBytes)
+        recordAppTraffic(s.appInfo, nBytes, isIncoming = true)
         val raw = readBuf.array()
         var offset = 0
         val mss = 1400
@@ -846,6 +886,9 @@ class ProxyEngine(
             val bb = ByteBuffer.wrap(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
             val dest = InetSocketAddress(InetAddress.getByAddress(u.srvIp), u.srvPort)
             ch.send(bb, dest)
+            if (pkt.payloadLength > 0) {
+                recordAppTraffic(u.appInfo, pkt.payloadLength.toLong(), isIncoming = false)
+            }
         } catch (_: Exception) {
             closeUdpSession(u)
         }
@@ -862,7 +905,10 @@ class ProxyEngine(
             if (len <= 0) return
 
             u.lastActivityMs = System.currentTimeMillis()
-            bytesInCounter.addAndGet(len.toLong())
+            val nBytes = len.toLong()
+            bytesInCounter.addAndGet(nBytes)
+            globalInSec.addAndGet(nBytes)
+            recordAppTraffic(u.appInfo, nBytes, isIncoming = true)
 
             val payload = ByteArray(len)
             buf.get(payload)
@@ -897,7 +943,105 @@ class ProxyEngine(
 
     // ==================== HOUSEKEEPING & RETRANSMITS ====================
 
+    private fun recordAppTraffic(appInfo: UidAppInfo, bytes: Long, isIncoming: Boolean) {
+        if (bytes <= 0L) return
+        val pkg = appInfo.packages.firstOrNull() ?: appInfo.leaderAppName
+        appNameCache[pkg] = appInfo.leaderAppName
+
+        if (isIncoming) {
+            appInSec.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
+        } else {
+            appOutSec.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
+        }
+
+        val deltaEntry = uncommittedDeltas.getOrPut(pkg) {
+            Triple(appInfo.leaderAppName, AtomicLong(0L), AtomicLong(0L))
+        }
+
+        if (currentProfile == NetworkProfile.WIFI) {
+            appWifiBytes.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
+            deltaEntry.second.addAndGet(bytes)
+        } else {
+            appMobileBytes.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
+            deltaEntry.third.addAndGet(bytes)
+        }
+    }
+
+    private fun flushUsageToDatabase() {
+        if (uncommittedDeltas.isEmpty()) return
+        val snapshot = HashMap<String, Triple<String, Long, Long>>()
+        for ((pkg, t) in uncommittedDeltas) {
+            val wifi = t.second.getAndSet(0L)
+            val mob = t.third.getAndSet(0L)
+            if (wifi > 0L || mob > 0L) {
+                snapshot[pkg] = Triple(t.first, wifi, mob)
+            }
+        }
+        if (snapshot.isNotEmpty()) {
+            try {
+                db.saveAppUsageTotals(snapshot)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun buildAppUsageSnapshot(): List<com.omni.plugin.vpn.model.AppUsageStats> {
+        val allPkgs = HashSet<String>().apply {
+            addAll(appNameCache.keys)
+            addAll(appWifiBytes.keys)
+            addAll(appMobileBytes.keys)
+            addAll(appLiveDownSpeed.keys)
+            addAll(appLiveUpSpeed.keys)
+        }
+
+        val list = ArrayList<com.omni.plugin.vpn.model.AppUsageStats>(allPkgs.size)
+        for (pkg in allPkgs) {
+            val name = appNameCache[pkg] ?: pkg
+            val down = appLiveDownSpeed[pkg] ?: 0L
+            val up = appLiveUpSpeed[pkg] ?: 0L
+            val wifi = appWifiBytes[pkg]?.get() ?: 0L
+            val mob = appMobileBytes[pkg]?.get() ?: 0L
+            list.add(
+                com.omni.plugin.vpn.model.AppUsageStats(
+                    pkgKey = pkg,
+                    appName = name,
+                    liveSpeedDownBps = down,
+                    liveSpeedUpBps = up,
+                    totalWifiBytes = wifi,
+                    totalMobileBytes = mob
+                )
+            )
+        }
+        return list.sortedWith(
+            compareByDescending<com.omni.plugin.vpn.model.AppUsageStats> { it.liveSpeedTotalBps }
+                .thenByDescending { it.totalBytes }
+        )
+    }
     private fun runHousekeeping(now: Long) {
+        if (now - lastSpeedCalcMs >= 1000L) {
+            lastSpeedCalcMs = now
+            curSpeedDownBps = globalInSec.getAndSet(0L)
+            curSpeedUpBps = globalOutSec.getAndSet(0L)
+
+            appLiveDownSpeed.clear()
+            for ((pkg, counter) in appInSec) {
+                val speed = counter.getAndSet(0L)
+                if (speed > 0L) appLiveDownSpeed[pkg] = speed
+            }
+
+            appLiveUpSpeed.clear()
+            for ((pkg, counter) in appOutSec) {
+                val speed = counter.getAndSet(0L)
+                if (speed > 0L) appLiveUpSpeed[pkg] = speed
+            }
+
+            emitState()
+        }
+
+        if (now - lastDbUsageFlushMs >= 30_000L) {
+            lastDbUsageFlushMs = now
+            flushUsageToDatabase()
+        }
+
         val tcpIter = tcpSessions.values.iterator()
         while (tcpIter.hasNext()) {
             val s = tcpIter.next()
