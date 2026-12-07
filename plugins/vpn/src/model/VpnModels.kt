@@ -102,7 +102,12 @@ data class AppUsageStats(
     val liveSpeedDownBps: Long = 0L,
     val liveSpeedUpBps: Long = 0L,
     val totalWifiBytes: Long = 0L,
-    val totalMobileBytes: Long = 0L
+    val totalMobileBytes: Long = 0L,
+    val smoothedSpeedBps: Long = 0L,
+    val rolling30sBytes: Long = 0L,
+    val isHog: Boolean = false,
+    val hogScore: Int = 0,
+    val hogReason: String? = null
 ) {
     val totalBytes: Long get() = totalWifiBytes + totalMobileBytes
     val liveSpeedTotalBps: Long get() = liveSpeedDownBps + liveSpeedUpBps
@@ -123,6 +128,7 @@ data class VpnRuntimeState(
     val speedDownBps: Long = 0L,
     val speedUpBps: Long = 0L,
     val appUsageList: List<AppUsageStats> = emptyList(),
+    val activeHog: AppUsageStats? = null,
     val denyMode: DenyMode = DenyMode.RST,
     val filterUdp: Boolean = true,
     val blockIpv6: Boolean = true,
