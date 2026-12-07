@@ -155,7 +155,16 @@ interface HostBridge {
         onInputRequested: (prompt: String, provideInput: (String) -> Unit) -> Unit = { _, _ -> },
         onComplete: (success: Boolean, output: String) -> Unit
     )
-    // --- Global Cross-Plugin IPC Bridge ---
+        // --- VPN & Firewall Bridge ---
+    fun isVpnPrepared(): Boolean
+    fun prepareVpn(onResult: (Boolean) -> Unit)
+    fun isVpnServiceRunning(): Boolean
+    fun startVpnService(onReady: (VpnServiceHandle?) -> Unit)
+    fun stopVpnService()
+    fun protectSocket(socket: java.net.Socket): Boolean
+    fun protectDatagram(socket: java.net.DatagramSocket): Boolean
+    fun protectFd(fd: Int): Boolean
+// --- Global Cross-Plugin IPC Bridge ---
     fun isPluginAvailable(pluginId: String): Boolean
     fun dispatchPluginEvent(
         targetPluginId: String,
@@ -1526,7 +1535,28 @@ class HostBridgeImpl(
         }
     }
 
-    override fun dispatchPluginEvent(
+        override fun isVpnPrepared(): Boolean = VpnDispatcher.isPrepared(context)
+
+    override fun prepareVpn(onResult: (Boolean) -> Unit) {
+        VpnDispatcher.prepare(context, onResult)
+    }
+
+    override fun isVpnServiceRunning(): Boolean = VpnDispatcher.isServiceRunning()
+
+    override fun startVpnService(onReady: (VpnServiceHandle?) -> Unit) {
+        VpnDispatcher.startService(context, onReady)
+    }
+
+    override fun stopVpnService() {
+        VpnDispatcher.stopService(context)
+    }
+
+    override fun protectSocket(socket: java.net.Socket): Boolean = VpnDispatcher.protectSocket(socket)
+
+    override fun protectDatagram(socket: java.net.DatagramSocket): Boolean = VpnDispatcher.protectDatagram(socket)
+
+    override fun protectFd(fd: Int): Boolean = VpnDispatcher.protectFd(fd)
+override fun dispatchPluginEvent(
         targetPluginId: String,
         event: String,
         payload: Map<String, Any>
