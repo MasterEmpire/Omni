@@ -315,6 +315,42 @@ class VpnPlugin : PluginEntry() {
                         }
                     },
                     onMuteHog = { pkgKey -> engine?.muteHog(pkgKey) },
+                    onUnmuteHog = { pkgKey -> engine?.unmuteHog(pkgKey) },
+                    onUnmuteAllHogs = { engine?.unmuteAllHogs() },
+                    onResetUsageStats = {
+                        ioExecutor.execute {
+                            val eng = engine
+                            if (eng != null) {
+                                eng.resetUsageStats()
+                            } else {
+                                db?.clearAppUsageHistory()
+                                db?.setMobileCycleBytes(0L)
+                            }
+                            mainHandler.post {
+                                syncCountsIntoRuntimeState()
+                                bridge.showToast("Usage stats reset")
+                            }
+                        }
+                    },
+                    onClearAccessLogs = {
+                        engine?.clearAccessLogs()
+                        logsState.clear()
+                    },
+                    onToggleCellularLockdown = { enabled ->
+                        db?.setCellularLockdown(enabled)
+                        runtimeState = runtimeState.copy(cellularLockdown = enabled)
+                        engine?.setCellularLockdown(enabled)
+                    },
+                    onUpdateMobileCapMb = { mb ->
+                        db?.setMobileCapMb(mb)
+                        runtimeState = runtimeState.copy(mobileCapMb = mb)
+                        engine?.emitState()
+                    },
+                    onUpdateAutoLockdownOnCap = { enabled ->
+                        db?.setAutoLockdownOnCap(enabled)
+                        runtimeState = runtimeState.copy(autoLockdownOnCap = enabled)
+                        engine?.emitState()
+                    },
                     onClose = { bridge.close() }
                 )
             }
