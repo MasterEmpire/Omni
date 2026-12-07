@@ -187,6 +187,9 @@ class VpnPlugin : PluginEntry() {
                         if (action != RuleAction.NONE) {
                             pendingState.removeAll { p -> p.pkgsList().any { app.packages.contains(it) } }
                         }
+                        if (action == RuleAction.DENY) {
+                            engine?.dismissHogForPackages(app.packages)
+                        }
                         syncCountsIntoRuntimeState()
 
                         ioExecutor.execute {
@@ -311,6 +314,7 @@ class VpnPlugin : PluginEntry() {
                             }
                         }
                     },
+                    onMuteHog = { pkgKey -> engine?.muteHog(pkgKey) },
                     onClose = { bridge.close() }
                 )
             }
