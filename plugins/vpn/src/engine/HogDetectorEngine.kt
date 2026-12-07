@@ -257,6 +257,27 @@ class HogDetectorEngine {
         )
     }
 
+    fun unmute(pkgKey: String) {
+        mutedUntilMs.remove(pkgKey)
+    }
+
+    fun unmuteAll() {
+        mutedUntilMs.clear()
+    }
+
+    fun getMutedPackages(nowMs: Long = System.currentTimeMillis()): List<String> {
+        val out = ArrayList<String>()
+        val iter = mutedUntilMs.entries.iterator()
+        while (iter.hasNext()) {
+            val e = iter.next()
+            if (nowMs < e.value) {
+                out.add(e.key)
+            } else {
+                iter.remove()
+            }
+        }
+        return out
+    }
     companion object {
         private const val WINDOW_SECONDS = 30
         private const val DEFAULT_MUTE_MS = 10 * 60_000L
