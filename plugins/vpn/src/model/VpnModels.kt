@@ -33,6 +33,32 @@ enum class DenyMode(val label: String) {
     RST("Instant Reset"),
     SILENT_DROP("Silent Drop")
 }
+enum class BundleCycleMode(val label: String) {
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    MANUAL("Manual")
+}
+
+enum class UsageTimeframe(val label: String) {
+    TODAY("Today"),
+    WEEK("7 Days"),
+    MONTH("30 Days"),
+    ALL_TIME("All Time"),
+    HISTORY("History")
+}
+
+data class UsageHistoryCycle(
+    val id: Long,
+    val label: String,
+    val cycleType: String,
+    val startedAt: Long,
+    val endedAt: Long,
+    val wifiBytes: Long,
+    val mobileBytes: Long,
+    val topAppsSummary: String
+) {
+    val totalBytes: Long get() = wifiBytes + mobileBytes
+}
 
 data class FirewallRule(
     val id: Long,
@@ -93,7 +119,8 @@ data class AppPolicyItem(
     val wifiAction: RuleAction,
     val mobileAction: RuleAction,
     val customRules: List<FirewallRule>,
-    val iconBitmap: Bitmap? = null
+    val iconBitmap: Bitmap? = null,
+    val isVip: Boolean = false
 )
 
 data class AppUsageStats(
@@ -139,5 +166,9 @@ data class VpnRuntimeState(
     val cellularLockdown: Boolean = false,
     val mobileCapMb: Int = 0,
     val mobileCycleBytes: Long = 0L,
-    val autoLockdownOnCap: Boolean = false
+    val autoLockdownOnCap: Boolean = false,
+    val vipCount: Int = 0,
+    val cycleMode: BundleCycleMode = BundleCycleMode.DAILY,
+    val historyCycles: List<UsageHistoryCycle> = emptyList(),
+    val todayBytes: Long = 0L
 )
