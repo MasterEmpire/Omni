@@ -103,6 +103,8 @@ data class VpnRuntimeState(
     val activeFlows: Int = 0,
     val allowedCount: Long = 0L,
     val blockedCount: Long = 0L,
+    val allowedAppsCount: Int = 0,
+    val blockedAppsCount: Int = 0,
     val pendingCount: Int = 0,
     val bytesOut: Long = 0L,
     val bytesIn: Long = 0L,
@@ -110,5 +112,6 @@ data class VpnRuntimeState(
     val filterUdp: Boolean = true,
     val blockIpv6: Boolean = true,
     val dnsSniffing: Boolean = true,
-    val autoStartVpn: Boolean = false
+    val autoStartVpn: Boolean = false,
+    val wifiAllowByDefault: Boolean = true
 )
