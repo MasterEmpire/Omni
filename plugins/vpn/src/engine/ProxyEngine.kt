@@ -75,7 +75,9 @@ class ProxyEngine(
     private val appMobileBytes = ConcurrentHashMap<String, AtomicLong>()
     private val appNameCache = ConcurrentHashMap<String, String>()
     private val uncommittedDeltas = ConcurrentHashMap<String, Triple<String, AtomicLong, AtomicLong>>()
+    private val mobileCycleCounter = AtomicLong(0L)
     private val hogDetector = HogDetectorEngine()
+    @Volatile private var requeryScheduled = false
 
     @Volatile var currentProfile: NetworkProfile = attribution.resolveCurrentProfile()
         private set
@@ -85,8 +87,12 @@ class ProxyEngine(
     val dnsSniffer = DnsSniffer { ip, hostname ->
         if (!hostname.isNullOrBlank()) {
             db.updatePendingHostname(ip, hostname)
+            updateLogsHostname(ip, hostname)
         }
-        requeryRules()
+        val hasPendingTcp = tcpSessions.values.any { it.state == TcpState.PENDING }
+        if (hasPendingTcp || db.hasHostnameRules()) {
+            scheduleRequeryRules()
+        }
     }
 
     private enum class TcpState { PENDING, CONNECTING, ESTABLISHED, CLOSING }
@@ -126,6 +132,7 @@ class ProxyEngine(
         var unackedBytes: Int = 0
         var lastActivityMs: Long = System.currentTimeMillis()
         var synAckSentAtMs: Long = 0L
+        var sniInspected: Boolean = false
     }
 
     private inner class UdpSession(
@@ -169,13 +176,18 @@ class ProxyEngine(
         tunPfd = pfd
         currentProfile = attribution.resolveCurrentProfile()
 
-        // Load persisted usage totals into memory
+        // Load persisted usage totals & names into memory
         try {
+            val historicalNames = db.loadAppUsageNames()
+            for ((pkg, name) in historicalNames) {
+                if (name.isNotBlank()) appNameCache[pkg] = name
+            }
             val historical = db.loadAppUsageTotals()
             for ((pkg, pair) in historical) {
                 appWifiBytes.getOrPut(pkg) { AtomicLong() }.set(pair.first)
                 appMobileBytes.getOrPut(pkg) { AtomicLong() }.set(pair.second)
             }
+            mobileCycleCounter.set(db.getMobileCycleBytes())
         } catch (_: Exception) {}
 
         netCallback = attribution.registerNetworkCallback { newProfile ->
@@ -225,46 +237,56 @@ class ProxyEngine(
     }
 
     fun requeryRules() {
-        if (!running.get()) return
-        selectorQueue.offer {
-            val profile = currentProfile
-            val tcpIter = tcpSessions.values.iterator()
-            while (tcpIter.hasNext()) {
-                val s = tcpIter.next()
-                val decision = db.evaluateRule(profile, s.appInfo.packages, s.key.dstIpStr, s.srvPort, 6, dnsSniffer)
-                when (s.state) {
-                    TcpState.PENDING -> {
-                        if (decision == FilterDecision.ALLOW) {
-                            connectTcpSession(s)
-                        } else if (decision == FilterDecision.DENY) {
-                            sendTcpRst(s)
-                            closeTcpSession(s)
-                        }
-                    }
-                    TcpState.CONNECTING, TcpState.ESTABLISHED -> {
-                        if (decision == FilterDecision.DENY || decision == FilterDecision.PENDING_NEW || decision == FilterDecision.PENDING_DUP) {
-                            sendTcpRst(s)
-                            closeTcpSession(s)
-                        }
-                    }
-                    TcpState.CLOSING -> {}
-                }
-            }
+        scheduleRequeryRules()
+    }
 
-            if (db.isFilterUdp()) {
-                val udpIter = udpSessions.values.iterator()
-                while (udpIter.hasNext()) {
-                    val u = udpIter.next()
-                    if (u.srvPort == 53 && db.isDnsSniffing()) continue
-                    val decision = db.evaluateRule(profile, u.appInfo.packages, u.key.dstIpStr, u.srvPort, 17, dnsSniffer)
-                    if (decision != FilterDecision.ALLOW) {
-                        closeUdpSession(u)
-                    }
-                }
-            }
-            emitState()
+    private fun scheduleRequeryRules() {
+        if (!running.get() || requeryScheduled) return
+        requeryScheduled = true
+        selectorQueue.offer {
+            requeryScheduled = false
+            executeRequeryRules()
         }
         try { selector?.wakeup() } catch (_: Exception) {}
+    }
+
+    private fun executeRequeryRules() {
+        val profile = currentProfile
+        val tcpIter = tcpSessions.values.iterator()
+        while (tcpIter.hasNext()) {
+            val s = tcpIter.next()
+            val decision = db.evaluateRule(profile, s.appInfo.packages, s.key.dstIpStr, s.srvPort, 6, dnsSniffer)
+            when (s.state) {
+                TcpState.PENDING -> {
+                    if (decision == FilterDecision.ALLOW) {
+                        connectTcpSession(s)
+                    } else if (decision == FilterDecision.DENY) {
+                        sendTcpRst(s)
+                        closeTcpSession(s)
+                    }
+                }
+                TcpState.CONNECTING, TcpState.ESTABLISHED -> {
+                    if (decision == FilterDecision.DENY || decision == FilterDecision.PENDING_NEW || decision == FilterDecision.PENDING_DUP) {
+                        sendTcpRst(s)
+                        closeTcpSession(s)
+                    }
+                }
+                TcpState.CLOSING -> {}
+            }
+        }
+
+        if (db.isFilterUdp()) {
+            val udpIter = udpSessions.values.iterator()
+            while (udpIter.hasNext()) {
+                val u = udpIter.next()
+                if (u.srvPort == 53 && db.isDnsSniffing()) continue
+                val decision = db.evaluateRule(profile, u.appInfo.packages, u.key.dstIpStr, u.srvPort, 17, dnsSniffer)
+                if (decision != FilterDecision.ALLOW) {
+                    closeUdpSession(u)
+                }
+            }
+        }
+        emitState()
     }
 
     fun muteHog(pkgKey: String) {
@@ -272,8 +294,49 @@ class ProxyEngine(
         emitState()
     }
 
+    fun unmuteHog(pkgKey: String) {
+        hogDetector.unmute(pkgKey)
+        emitState()
+    }
+
+    fun unmuteAllHogs() {
+        hogDetector.unmuteAll()
+        emitState()
+    }
+
     fun dismissHogForPackages(packages: List<String>) {
         hogDetector.dismissPackages(packages)
+        emitState()
+    }
+
+    fun clearAccessLogs() {
+        synchronized(accessLogs) {
+            accessLogs.clear()
+        }
+        emitState()
+    }
+
+    fun resetUsageStats() {
+        appWifiBytes.clear()
+        appMobileBytes.clear()
+        uncommittedDeltas.clear()
+        bytesOutCounter.set(0L)
+        bytesInCounter.set(0L)
+        mobileCycleCounter.set(0L)
+        db.setMobileCycleBytes(0L)
+        db.clearAppUsageHistory()
+        emitState()
+    }
+
+    fun getMobileCycleBytes(): Long {
+        return if (running.get()) mobileCycleCounter.get() else db.getMobileCycleBytes()
+    }
+
+    fun setCellularLockdown(enabled: Boolean) {
+        db.setCellularLockdown(enabled)
+        if (running.get()) {
+            requeryRules()
+        }
         emitState()
     }
 
@@ -298,7 +361,12 @@ class ProxyEngine(
                 blockIpv6 = db.isBlockIpv6(),
                 dnsSniffing = db.isDnsSniffing(),
                 autoStartVpn = db.isAutoStart(),
-                wifiAllowByDefault = db.isWifiAllowByDefault()
+                wifiAllowByDefault = db.isWifiAllowByDefault(),
+                mutedHogs = hogDetector.getMutedPackages(),
+                cellularLockdown = db.isCellularLockdown(),
+                mobileCapMb = db.getMobileCapMb(),
+                mobileCycleBytes = getMobileCycleBytes(),
+                autoLockdownOnCap = db.isAutoLockdownOnCap()
             )
         )
     }
@@ -978,10 +1046,14 @@ class ProxyEngine(
         } else {
             appMobileBytes.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
             deltaEntry.third.addAndGet(bytes)
+            mobileCycleCounter.addAndGet(bytes)
         }
     }
 
     private fun flushUsageToDatabase() {
+        try {
+            db.setMobileCycleBytes(mobileCycleCounter.get())
+        } catch (_: Exception) {}
         if (uncommittedDeltas.isEmpty()) return
         val snapshot = HashMap<String, Triple<String, Long, Long>>()
         for ((pkg, t) in uncommittedDeltas) {
@@ -1055,6 +1127,16 @@ class ProxyEngine(
             }
 
             hogDetector.onTick(now, currentProfile, appLiveDownSpeed, appLiveUpSpeed)
+
+            val capMb = db.getMobileCapMb()
+            if (capMb > 0 && currentProfile == NetworkProfile.MOBILE && db.isAutoLockdownOnCap() && !db.isCellularLockdown()) {
+                val capBytes = capMb.toLong() * 1024L * 1024L
+                if (mobileCycleCounter.get() >= capBytes) {
+                    db.setCellularLockdown(true)
+                    executeRequeryRules()
+                }
+            }
+
             emitState()
         }
 
@@ -1114,6 +1196,19 @@ class ProxyEngine(
         }
     }
 
+    private fun updateLogsHostname(serverIp: String, hostname: String) {
+        var updated = false
+        synchronized(accessLogs) {
+            for (i in accessLogs.indices) {
+                val item = accessLogs[i]
+                if (item.serverIp == serverIp && item.serverHost.isNullOrBlank()) {
+                    accessLogs[i] = item.copy(serverHost = hostname)
+                    updated = true
+                }
+            }
+        }
+        if (updated) emitState()
+    }
     private fun recordLog(appInfo: UidAppInfo, pkt: ParsedPacket, decision: FilterDecision) {
         val host = dnsSniffer.peek(pkt.dstIpStr)?.hostname
         val item = AccessLogItem(
