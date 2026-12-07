@@ -252,7 +252,8 @@ class ProxyEngine(
                 filterUdp = db.isFilterUdp(),
                 blockIpv6 = db.isBlockIpv6(),
                 dnsSniffing = db.isDnsSniffing(),
-                autoStartVpn = db.isAutoStart()
+                autoStartVpn = db.isAutoStart(),
+                wifiAllowByDefault = db.isWifiAllowByDefault()
             )
         )
     }
