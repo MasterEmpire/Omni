@@ -74,7 +74,6 @@ private object VpnPalette {
 enum class VpnTab(val title: String) {
     SHIELD("Shield"),
     APPS("Apps"),
-    PENDING("Pending"),
     ACTIVITY("Activity")
 }
 
@@ -105,6 +104,7 @@ fun VpnRootScreen(
     var selectedTab by remember { mutableStateOf(VpnTab.SHIELD) }
     var selectedAppDetail by remember { mutableStateOf<AppPolicyItem?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var appFilterMode by remember { mutableIntStateOf(0) }
 
     // Keep detail view synced when app list refreshes
     val syncedApp = remember(apps, selectedAppDetail) {
@@ -178,21 +178,24 @@ fun VpnRootScreen(
                             pendingCount = pending.size,
                             recentLogs = logs.take(4),
                             onToggleVpn = onToggleVpn,
-                            onOpenPending = { selectedTab = VpnTab.PENDING },
+                            onOpenPending = {
+                                appFilterMode = 1
+                                selectedTab = VpnTab.APPS
+                            },
                             onOpenActivity = { selectedTab = VpnTab.ACTIVITY }
                         )
                         VpnTab.APPS -> AppsTab(
                             apps = apps,
+                            pending = pending,
                             currentProfile = state.profile,
                             wifiAllowByDefault = state.wifiAllowByDefault,
+                            filterMode = appFilterMode,
+                            onFilterModeChange = { appFilterMode = it },
                             onRefresh = onRefreshApps,
                             onSetAppPolicy = onSetAppPolicy,
+                            onResolvePending = onResolvePending,
+                            onClearAllPending = onClearPending,
                             onOpenApp = { selectedAppDetail = it }
-                        )
-                        VpnTab.PENDING -> PendingTab(
-                            pending = pending,
-                            onResolve = onResolvePending,
-                            onClearAll = onClearPending
                         )
                         VpnTab.ACTIVITY -> ActivityAndRulesTab(
                             logs = logs,
@@ -431,17 +434,29 @@ private fun ShieldOverviewTab(
 @Composable
 private fun AppsTab(
     apps: List<AppPolicyItem>,
+    pending: List<PendingConnection>,
     currentProfile: NetworkProfile,
     wifiAllowByDefault: Boolean,
+    filterMode: Int,
+    onFilterModeChange: (Int) -> Unit,
     onRefresh: () -> Unit,
     onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
+    onResolvePending: (PendingConnection, Boolean, Boolean) -> Unit,
+    onClearAllPending: () -> Unit,
     onOpenApp: (AppPolicyItem) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    var filterMode by remember { mutableStateOf(0) } // 0=All, 1=Allowed, 2=Blocked, 3=System
-
     val appsSnapshot = apps.toList()
-    val filtered = remember(appsSnapshot, query, filterMode, currentProfile, wifiAllowByDefault) {
+    val pendingSnapshot = pending.toList()
+
+    val pendingPkgSet = remember(pendingSnapshot) {
+        pendingSnapshot.map { it.pkgKey }.toSet()
+    }
+    val pendingAppCount = remember(pendingSnapshot) {
+        pendingSnapshot.groupBy { it.pkgKey }.size
+    }
+
+    val filtered = remember(appsSnapshot, query, filterMode, currentProfile, wifiAllowByDefault, pendingPkgSet) {
         val q = query.trim()
         appsSnapshot.filter { app ->
             val matchesQuery = q.isEmpty() || app.appName.contains(q, true) || app.leaderPkg.contains(q, true)
@@ -452,9 +467,10 @@ private fun AppsTab(
                 rawAct
             }
             val matchesFilter = when (filterMode) {
-                1 -> effectiveAct == RuleAction.ALLOW
-                2 -> effectiveAct == RuleAction.DENY
-                3 -> app.isSystem
+                1 -> app.packages.any { pendingPkgSet.contains(it) } || pendingPkgSet.contains(app.leaderPkg)
+                2 -> effectiveAct == RuleAction.ALLOW
+                3 -> effectiveAct == RuleAction.DENY
+                4 -> app.isSystem
                 else -> !app.isSystem || app.wifiAction != RuleAction.NONE || app.mobileAction != RuleAction.NONE || app.customRules.isNotEmpty()
             }
             matchesQuery && matchesFilter
@@ -517,34 +533,70 @@ private fun AppsTab(
             }
         }
 
-        // Segmented Filter Pills
+        // Segmented Filter Pills with Pending badge
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("Apps", "Allowed", "Blocked", "System").forEachIndexed { idx, label ->
+            val pendingLabel = if (pendingAppCount > 0) "Pending ($pendingAppCount)" else "Pending"
+            listOf("Apps", pendingLabel, "Allowed", "Blocked", "System").forEachIndexed { idx, label ->
                 val selected = filterMode == idx
+                val isPendingPill = idx == 1
+                val pillColor = if (selected) {
+                    if (isPendingPill && pendingAppCount > 0) VpnPalette.AppleAmber else VpnPalette.AppleBlue
+                } else {
+                    VpnPalette.SurfaceCard
+                }
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = if (selected) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                    color = pillColor,
                     border = if (selected) null else BorderStroke(1.dp, VpnPalette.Hairline),
                     modifier = Modifier
                         .weight(1f)
                         .height(34.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .clickable { filterMode = idx }
+                        .clickable { onFilterModeChange(idx) }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = label,
-                            color = if (selected) Color.White else VpnPalette.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            color = if (selected) {
+                                if (isPendingPill && pendingAppCount > 0) Color.Black else Color.White
+                            } else {
+                                if (isPendingPill && pendingAppCount > 0) VpnPalette.AppleAmber else VpnPalette.TextSecondary
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+            }
+        }
+
+        if (filterMode == 1 && pendingSnapshot.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${pendingSnapshot.size} connection request${if (pendingSnapshot.size == 1) "" else "s"}",
+                    color = VpnPalette.TextTertiary,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = "Clear All",
+                    color = VpnPalette.AppleRed,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onClearAllPending() }
+                )
             }
         }
 
@@ -631,6 +683,13 @@ private fun AppPolicyRow(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 ActionToggleChip(label = "Wi-Fi", action = effectiveWifiAction, onClick = onToggleWifi)
                 ActionToggleChip(label = "Cell", action = app.mobileAction, onClick = onToggleMobile)
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    Icons.Default.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = VpnPalette.TextTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
@@ -1259,7 +1318,7 @@ private fun BottomNavBar(
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 24.dp, vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1284,16 +1343,16 @@ private fun BottomNavBar(
                         Text(
                             text = tab.title,
                             color = if (selected) VpnPalette.AppleBlue else VpnPalette.TextSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         )
-                        if (tab == VpnTab.PENDING && pendingCount > 0) {
-                            Spacer(Modifier.width(5.dp))
+                        if (tab == VpnTab.APPS && pendingCount > 0) {
+                            Spacer(Modifier.width(6.dp))
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(VpnPalette.AppleAmber)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -1412,12 +1471,19 @@ private fun VpnSettingsDialog(
     var importText by remember { mutableStateOf("") }
     var showImportBox by remember { mutableStateOf(false) }
 
+    val scrollState = androidx.compose.foundation.rememberScrollState()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = VpnPalette.SurfaceElevated,
         title = { Text("Engine Settings", color = VpnPalette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .androidx.compose.foundation.verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
