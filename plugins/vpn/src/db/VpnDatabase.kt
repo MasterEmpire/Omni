@@ -140,6 +140,17 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
                 )
                 """.trimIndent()
             )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS app_usage (
+                    pkg_key TEXT PRIMARY KEY,
+                    app_name TEXT NOT NULL,
+                    wifi_bytes INTEGER NOT NULL DEFAULT 0,
+                    mobile_bytes INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
             db.execSQL("CREATE INDEX idx_rules_pkg1 ON rules(pkg_key)")
             db.execSQL("CREATE INDEX idx_rules_pkg2 ON rules(pkg2)")
             db.execSQL("CREATE INDEX idx_rules_pkg3 ON rules(pkg3)")
@@ -530,6 +541,56 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
         return FilterDecision.PENDING_NEW
     }
 
+    // --- Bandwidth Usage Totals ---
+    @Synchronized
+    fun loadAppUsageTotals(): Map<String, Pair<Long, Long>> {
+        val out = HashMap<String, Pair<Long, Long>>()
+        helper.readableDatabase.rawQuery(
+            "SELECT pkg_key, wifi_bytes, mobile_bytes FROM app_usage",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out[c.getString(0)] = c.getLong(1) to c.getLong(2)
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun saveAppUsageTotals(usageDeltas: Map<String, Triple<String, Long, Long>>) {
+        if (usageDeltas.isEmpty()) return
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            for ((pkg, triple) in usageDeltas) {
+                val appName = triple.first
+                val wifiDelta = triple.second
+                val mobDelta = triple.third
+                if (wifiDelta == 0L && mobDelta == 0L) continue
+
+                db.execSQL(
+                    """
+                    INSERT INTO app_usage (pkg_key, app_name, wifi_bytes, mobile_bytes, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(pkg_key) DO UPDATE SET
+                        wifi_bytes = wifi_bytes + excluded.wifi_bytes,
+                        mobile_bytes = mobile_bytes + excluded.mobile_bytes,
+                        updated_at = excluded.updated_at
+                    """.trimIndent(),
+                    arrayOf(pkg, appName, wifiDelta, mobDelta, now)
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun clearAppUsageHistory() {
+        helper.writableDatabase.delete("app_usage", null, null)
+    }
     // --- Export / Import ---
     @Synchronized
     fun exportRulesJson(): String {
