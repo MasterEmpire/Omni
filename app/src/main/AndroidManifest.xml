@@ -365,6 +365,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <activity-alias
+            android:name=".launcher.VpnAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:label="VPN"
+            android:icon="@drawable/ic_drawer_vpn"
+            android:roundIcon="@drawable/ic_drawer_vpn"
+            android:targetActivity=".container.PluginLauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity android:name=".container.PluginSlot0Activity" android:exported="false" android:launchMode="singleTask" android:taskAffinity="com.omni.hub.slot0" android:autoRemoveFromRecents="false" android:maxRecents="50" android:supportsPictureInPicture="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity android:name=".container.PluginSlot1Activity" android:exported="false" android:launchMode="singleTask" android:taskAffinity="com.omni.hub.slot1" android:autoRemoveFromRecents="false" android:maxRecents="50" android:supportsPictureInPicture="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
@@ -438,6 +451,26 @@
             android:name=".services.ScrollLockTileService"
             android:label="ScrollLock Focus"
             android:icon="@drawable/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".services.OmniVpnService"
+            android:label="VPN"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".services.VpnTileService"
+            android:label="VPN"
+            android:icon="@drawable/ic_drawer_vpn"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:exported="true">
             <intent-filter>
