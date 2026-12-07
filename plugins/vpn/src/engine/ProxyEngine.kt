@@ -75,6 +75,7 @@ class ProxyEngine(
     private val appMobileBytes = ConcurrentHashMap<String, AtomicLong>()
     private val appNameCache = ConcurrentHashMap<String, String>()
     private val uncommittedDeltas = ConcurrentHashMap<String, Triple<String, AtomicLong, AtomicLong>>()
+    private val hogDetector = HogDetectorEngine()
 
     @Volatile var currentProfile: NetworkProfile = attribution.resolveCurrentProfile()
         private set
@@ -180,6 +181,7 @@ class ProxyEngine(
         netCallback = attribution.registerNetworkCallback { newProfile ->
             if (newProfile != currentProfile) {
                 currentProfile = newProfile
+                hogDetector.onTick(System.currentTimeMillis(), newProfile, emptyMap(), emptyMap())
                 OmniLogger.log("VPN_ENGINE", "Network profile switched -> ${newProfile.label}")
                 requeryRules()
                 emitState()
@@ -217,6 +219,7 @@ class ProxyEngine(
         tunPfd = null
 
         vpnHandle = null
+        hogDetector.reset()
         flushUsageToDatabase()
         emitState()
     }
@@ -264,6 +267,16 @@ class ProxyEngine(
         try { selector?.wakeup() } catch (_: Exception) {}
     }
 
+    fun muteHog(pkgKey: String) {
+        hogDetector.mute(pkgKey)
+        emitState()
+    }
+
+    fun dismissHogForPackages(packages: List<String>) {
+        hogDetector.dismissPackages(packages)
+        emitState()
+    }
+
     fun emitState() {
         onStateUpdate(
             VpnRuntimeState(
@@ -279,6 +292,7 @@ class ProxyEngine(
                 speedDownBps = curSpeedDownBps,
                 speedUpBps = curSpeedUpBps,
                 appUsageList = buildAppUsageSnapshot(),
+                activeHog = hogDetector.getCurrentTopHog(appNameCache, appWifiBytes, appMobileBytes),
                 denyMode = db.getDenyMode(),
                 filterUdp = db.isFilterUdp(),
                 blockIpv6 = db.isBlockIpv6(),
@@ -1000,6 +1014,7 @@ class ProxyEngine(
             val up = appLiveUpSpeed[pkg] ?: 0L
             val wifi = appWifiBytes[pkg]?.get() ?: 0L
             val mob = appMobileBytes[pkg]?.get() ?: 0L
+            val verdict = hogDetector.getVerdict(pkg)
             list.add(
                 com.omni.plugin.vpn.model.AppUsageStats(
                     pkgKey = pkg,
@@ -1007,7 +1022,12 @@ class ProxyEngine(
                     liveSpeedDownBps = down,
                     liveSpeedUpBps = up,
                     totalWifiBytes = wifi,
-                    totalMobileBytes = mob
+                    totalMobileBytes = mob,
+                    smoothedSpeedBps = verdict.smoothedSpeedBps,
+                    rolling30sBytes = verdict.rolling30sBytes,
+                    isHog = verdict.isHog,
+                    hogScore = verdict.score,
+                    hogReason = verdict.reason
                 )
             )
         }
@@ -1034,6 +1054,7 @@ class ProxyEngine(
                 if (speed > 0L) appLiveUpSpeed[pkg] = speed
             }
 
+            hogDetector.onTick(now, currentProfile, appLiveDownSpeed, appLiveUpSpeed)
             emitState()
         }
 
