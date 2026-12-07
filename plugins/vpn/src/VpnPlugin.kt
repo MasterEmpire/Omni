@@ -48,6 +48,12 @@ class VpnPlugin : PluginEntry() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var notifReceiverRegistered = false
 
+    @Volatile private var carouselPkgKey: String? = null
+    @Volatile private var carouselLockTimeMs: Long = 0L
+    private val carouselRunnable = Runnable {
+        advanceCarouselNotification()
+    }
+
     private var runtimeState by mutableStateOf(VpnRuntimeState())
     private val appsState = mutableStateListOf<AppPolicyItem>()
     private val pendingState = mutableStateListOf<PendingConnection>()
@@ -63,6 +69,11 @@ class VpnPlugin : PluginEntry() {
             val allow = action == ACTION_NOTIF_ALLOW
             val ruleAct = if (allow) RuleAction.ALLOW else RuleAction.DENY
             val activeProfile = engine?.currentProfile ?: attribution?.resolveCurrentProfile() ?: NetworkProfile.WIFI
+
+            // Clear locked carousel target so next pending app takes over immediately
+            carouselPkgKey = null
+            carouselLockTimeMs = 0L
+            mainHandler.removeCallbacks(carouselRunnable)
 
             // Optimistic UI update immediately
             applyOptimisticAppPolicy(pkgs, activeProfile, ruleAct)
@@ -456,6 +467,26 @@ class VpnPlugin : PluginEntry() {
         syncCountsIntoRuntimeState()
     }
 
+    private fun advanceCarouselNotification() {
+        val ctx = appContext ?: return
+        val currentItems = pendingState.toList()
+        if (currentItems.isEmpty()) {
+            clearPendingNotification()
+            return
+        }
+        val distinctKeys = currentItems.map { it.pkgKey }.distinct()
+        val curKey = carouselPkgKey
+        val nextKey = if (curKey != null && distinctKeys.contains(curKey)) {
+            val idx = distinctKeys.indexOf(curKey)
+            distinctKeys[(idx + 1) % distinctKeys.size]
+        } else {
+            distinctKeys.firstOrNull()
+        }
+        carouselPkgKey = nextKey
+        carouselLockTimeMs = System.currentTimeMillis()
+        showPendingNotification(ctx, currentItems)
+    }
+
     private fun showPendingNotification(ctx: Context, items: List<PendingConnection>) {
         if (items.isEmpty()) {
             clearPendingNotification()
@@ -477,11 +508,28 @@ class VpnPlugin : PluginEntry() {
                 nm.createNotificationChannel(ch)
             }
 
-            val top = items.first()
-            val pkgs = top.pkgsList().toTypedArray()
-            val distinctAppCount = items.map { it.pkgKey }.distinct().size
+            val distinctKeys = items.map { it.pkgKey }.distinct()
+            val now = System.currentTimeMillis()
+            var curKey = carouselPkgKey
+
+            // Keep current app locked for at least 5 seconds before rotating to the next waiting app
+            if (curKey == null || !distinctKeys.contains(curKey)) {
+                curKey = distinctKeys.first()
+                carouselPkgKey = curKey
+                carouselLockTimeMs = now
+            } else if (now - carouselLockTimeMs >= 5000L && distinctKeys.size > 1) {
+                val idx = distinctKeys.indexOf(curKey)
+                curKey = distinctKeys[(idx + 1) % distinctKeys.size]
+                carouselPkgKey = curKey
+                carouselLockTimeMs = now
+            }
+
+            val appItems = items.filter { it.pkgKey == curKey }
+            val target = appItems.firstOrNull() ?: items.first()
+            val pkgs = target.pkgsList().toTypedArray()
+            val otherAppsCount = distinctKeys.size - 1
             val profileLabel = (engine?.currentProfile ?: NetworkProfile.MOBILE).label
-            val dest = top.serverHost?.takeIf { it.isNotBlank() } ?: top.serverIp
+            val dest = target.serverHost?.takeIf { it.isNotBlank() } ?: target.serverIp
 
             val openIntent = Intent().apply {
                 setClassName(ctx.packageName, "com.omni.hub.MainActivity")
@@ -498,7 +546,7 @@ class VpnPlugin : PluginEntry() {
             val allowIntent = Intent(ACTION_NOTIF_ALLOW).apply {
                 setPackage(ctx.packageName)
                 putExtra(EXTRA_PKGS, pkgs)
-                putExtra(EXTRA_APP_NAME, top.appName)
+                putExtra(EXTRA_APP_NAME, target.appName)
             }
             val allowPi = PendingIntent.getBroadcast(
                 ctx,
@@ -510,7 +558,7 @@ class VpnPlugin : PluginEntry() {
             val denyIntent = Intent(ACTION_NOTIF_DENY).apply {
                 setPackage(ctx.packageName)
                 putExtra(EXTRA_PKGS, pkgs)
-                putExtra(EXTRA_APP_NAME, top.appName)
+                putExtra(EXTRA_APP_NAME, target.appName)
             }
             val denyPi = PendingIntent.getBroadcast(
                 ctx,
@@ -519,16 +567,16 @@ class VpnPlugin : PluginEntry() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val title = if (distinctAppCount > 1) {
-                "VPN • ${top.appName} (+${distinctAppCount - 1} more)"
+            val title = if (otherAppsCount > 0) {
+                "VPN • ${target.appName} (+${otherAppsCount} more waiting)"
             } else {
-                "VPN • ${top.appName}"
+                "VPN • ${target.appName}"
             }
 
             val notif = NotificationCompat.Builder(ctx, PENDING_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
                 .setContentTitle(title)
-                .setContentText("$profileLabel request → $dest:${top.serverPort}")
+                .setContentText("$profileLabel request → $dest:${target.serverPort}")
                 .setSilent(true)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(false)
@@ -539,11 +587,21 @@ class VpnPlugin : PluginEntry() {
                 .build()
 
             nm.notify(8850, notif)
+
+            // Re-arm timer so carousel rotates every 5s if multiple distinct apps are waiting
+            mainHandler.removeCallbacks(carouselRunnable)
+            if (distinctKeys.size > 1) {
+                val remainingMs = (5000L - (now - carouselLockTimeMs)).coerceAtLeast(500L)
+                mainHandler.postDelayed(carouselRunnable, remainingMs)
+            }
         } catch (_: Exception) {}
     }
 
     private fun clearPendingNotification() {
         try {
+            carouselPkgKey = null
+            carouselLockTimeMs = 0L
+            mainHandler.removeCallbacks(carouselRunnable)
             val nm = appContext?.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(8850)
         } catch (_: Exception) {}
