@@ -1,0 +1,114 @@
+package com.omni.plugin.vpn.model
+
+import android.graphics.Bitmap
+
+enum class NetworkProfile(val label: String) {
+    WIFI("Wi-Fi"),
+    MOBILE("Cellular")
+}
+
+enum class RuleAction(val code: Int) {
+    NONE(0),
+    ALLOW(1),
+    DENY(2);
+
+    companion object {
+        fun fromCode(code: Int): RuleAction = when (code) {
+            1 -> ALLOW
+            2 -> DENY
+            else -> NONE
+        }
+    }
+}
+
+enum class FilterDecision {
+    ALLOW,
+    DENY,
+    PENDING_NEW,
+    PENDING_DUP,
+    WAIT_DNS
+}
+
+enum class DenyMode(val label: String) {
+    RST("Instant Reset"),
+    SILENT_DROP("Silent Drop")
+}
+
+data class FirewallRule(
+    val id: Long,
+    val pkgKey: String,
+    val pkg2: String?,
+    val pkg3: String?,
+    val appName: String,
+    val hostPattern: String,
+    val hostType: Int, // 0 = IP / wildcard, 1 = hostname / wildcard
+    val port: Int,     // -1 = any port
+    val protocol: Int, // 0 = any, 6 = TCP, 17 = UDP
+    val wifiAction: RuleAction,
+    val mobileAction: RuleAction,
+    val isPolicy: Boolean,
+    val priority: Int, // -10 = global pre, 0 = per-app, +10 = global post
+    val createdAt: Long
+)
+
+data class PendingConnection(
+    val id: Long,
+    val pkgKey: String,
+    val pkg2: String?,
+    val pkg3: String?,
+    val appName: String,
+    val allAppNames: String,
+    val uid: Int,
+    val serverIp: String,
+    val serverHost: String?,
+    val serverPort: Int,
+    val localIp: String,
+    val localPort: Int,
+    val protocol: Int,
+    val createdAt: Long
+) {
+    fun pkgsList(): List<String> = listOfNotNull(pkgKey, pkg2, pkg3).filter { it.isNotBlank() }
+}
+
+data class AccessLogItem(
+    val id: Long,
+    val timestamp: Long,
+    val appName: String,
+    val pkgKey: String,
+    val uid: Int,
+    val serverIp: String,
+    val serverHost: String?,
+    val serverPort: Int,
+    val protocol: Int,
+    val decision: FilterDecision,
+    val profile: NetworkProfile
+)
+
+data class AppPolicyItem(
+    val uid: Int,
+    val appName: String,
+    val leaderPkg: String,
+    val packages: List<String>,
+    val isSystem: Boolean,
+    val wifiAction: RuleAction,
+    val mobileAction: RuleAction,
+    val customRules: List<FirewallRule>,
+    val iconBitmap: Bitmap? = null
+)
+
+data class VpnRuntimeState(
+    val isRunning: Boolean = false,
+    val isStarting: Boolean = false,
+    val profile: NetworkProfile = NetworkProfile.WIFI,
+    val activeFlows: Int = 0,
+    val allowedCount: Long = 0L,
+    val blockedCount: Long = 0L,
+    val pendingCount: Int = 0,
+    val bytesOut: Long = 0L,
+    val bytesIn: Long = 0L,
+    val denyMode: DenyMode = DenyMode.RST,
+    val filterUdp: Boolean = true,
+    val blockIpv6: Boolean = true,
+    val dnsSniffing: Boolean = true,
+    val autoStartVpn: Boolean = false
+)
