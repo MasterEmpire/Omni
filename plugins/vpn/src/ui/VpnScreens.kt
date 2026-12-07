@@ -103,6 +103,13 @@ fun VpnRootScreen(
     onExportJson: () -> Unit,
     onImportJson: (String) -> Unit,
     onMuteHog: (String) -> Unit,
+    onUnmuteHog: (String) -> Unit,
+    onUnmuteAllHogs: () -> Unit,
+    onResetUsageStats: () -> Unit,
+    onClearAccessLogs: () -> Unit,
+    onToggleCellularLockdown: (Boolean) -> Unit,
+    onUpdateMobileCapMb: (Int) -> Unit,
+    onUpdateAutoLockdownOnCap: (Boolean) -> Unit,
     onClose: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(VpnTab.SHIELD) }
@@ -152,6 +159,21 @@ fun VpnRootScreen(
                             letterSpacing = (-0.5).sp
                         )
                         ProfileBadge(profile = state.profile, isRunning = state.isRunning)
+                        if (state.cellularLockdown && state.profile == NetworkProfile.MOBILE) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = VpnPalette.AppleAmber.copy(alpha = 0.16f),
+                                border = BorderStroke(0.8.dp, VpnPalette.AppleAmber.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "LOCKDOWN",
+                                    color = VpnPalette.AppleAmber,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -185,10 +207,20 @@ fun VpnRootScreen(
                             onToggleVpn = onToggleVpn,
                             onSetAppPolicy = onSetAppPolicy,
                             onMuteHog = onMuteHog,
+                            onToggleCellularLockdown = onToggleCellularLockdown,
                             onOpenPending = {
                                 appFilterMode = 1
                                 selectedTab = VpnTab.APPS
                             },
+                            onOpenAllowed = {
+                                appFilterMode = 2
+                                selectedTab = VpnTab.APPS
+                            },
+                            onOpenBlocked = {
+                                appFilterMode = 3
+                                selectedTab = VpnTab.APPS
+                            },
+                            onOpenUsage = { selectedTab = VpnTab.USAGE },
                             onOpenActivity = { selectedTab = VpnTab.ACTIVITY }
                         )
                         VpnTab.USAGE -> UsageTab(
@@ -196,6 +228,9 @@ fun VpnRootScreen(
                             apps = apps,
                             onSetAppPolicy = onSetAppPolicy,
                             onMuteHog = onMuteHog,
+                            onUnmuteHog = onUnmuteHog,
+                            onUnmuteAllHogs = onUnmuteAllHogs,
+                            onResetUsageStats = onResetUsageStats,
                             onOpenApp = { selectedAppDetail = it }
                         )
                         VpnTab.APPS -> AppsTab(
@@ -220,6 +255,7 @@ fun VpnRootScreen(
                                 val act = if (allow) RuleAction.ALLOW else RuleAction.DENY
                                 onAddCustomRule(pkgs, log.appName, host, log.serverPort, log.protocol, act, act, 0)
                             },
+                            onClearLogs = onClearAccessLogs,
                             onAddGlobalRule = { host, port, proto, wifi, mobile, isPre ->
                                 onAddCustomRule(listOf("*"), "Global", host, port, proto, wifi, mobile, if (isPre) -10 else 10)
                             },
@@ -248,6 +284,10 @@ fun VpnRootScreen(
             onUpdateDnsSniffing = onUpdateDnsSniffing,
             onUpdateAutoStart = onUpdateAutoStart,
             onUpdateWifiAllowByDefault = onUpdateWifiAllowByDefault,
+            onToggleCellularLockdown = onToggleCellularLockdown,
+            onUpdateMobileCapMb = onUpdateMobileCapMb,
+            onUpdateAutoLockdownOnCap = onUpdateAutoLockdownOnCap,
+            onResetUsageStats = onResetUsageStats,
             onExportJson = onExportJson,
             onImportJson = onImportJson
         )
@@ -263,7 +303,11 @@ private fun ShieldOverviewTab(
     onToggleVpn: () -> Unit,
     onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
     onMuteHog: (String) -> Unit,
+    onToggleCellularLockdown: (Boolean) -> Unit,
     onOpenPending: () -> Unit,
+    onOpenAllowed: () -> Unit,
+    onOpenBlocked: () -> Unit,
+    onOpenUsage: () -> Unit,
     onOpenActivity: () -> Unit
 ) {
     val ringColor by animateColorAsState(
@@ -387,6 +431,47 @@ private fun ShieldOverviewTab(
                 }
             }
         }
+        // One-Tap Cellular Lockdown ("Bundle Saver") Card
+        if (state.profile == NetworkProfile.MOBILE || state.cellularLockdown) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (state.cellularLockdown) VpnPalette.AppleAmber.copy(alpha = 0.12f) else VpnPalette.SurfaceCard,
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.cellularLockdown) VpnPalette.AppleAmber.copy(alpha = 0.45f) else VpnPalette.Hairline
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cellular Lockdown",
+                                color = if (state.cellularLockdown) VpnPalette.AppleAmber else VpnPalette.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (state.cellularLockdown) "Only Allowed VIP apps get mobile data" else "Block all except Allowed apps on Cellular",
+                                color = VpnPalette.TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = state.cellularLockdown,
+                            onCheckedChange = onToggleCellularLockdown,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = VpnPalette.AppleAmber
+                            )
+                        )
+                    }
+                }
+            }
+        }
         // Pending Alert Banner (only shown when > 0)
         if (pendingCount > 0) {
             item {
@@ -427,7 +512,7 @@ private fun ShieldOverviewTab(
             }
         }
 
-        // Clean 3-Metric Row
+        // Clickable 3-Metric Row
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -438,21 +523,24 @@ private fun ShieldOverviewTab(
                     value = state.allowedAppsCount.toString(),
                     subtitle = "${state.allowedCount} flows",
                     accent = VpnPalette.AppleGreen,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenAllowed
                 )
                 MetricCard(
                     title = "Blocked",
                     value = state.blockedAppsCount.toString(),
                     subtitle = "${state.blockedCount} hits",
                     accent = VpnPalette.AppleRed,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenBlocked
                 )
                 MetricCard(
                     title = "Traffic",
                     value = formatBytes(state.bytesOut + state.bytesIn),
                     subtitle = "${state.activeFlows} active",
                     accent = VpnPalette.AppleBlue,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenUsage
                 )
             }
         }
@@ -582,8 +670,13 @@ private fun UsageTab(
     apps: List<AppPolicyItem>,
     onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
     onMuteHog: (String) -> Unit,
+    onUnmuteHog: (String) -> Unit,
+    onUnmuteAllHogs: () -> Unit,
+    onResetUsageStats: () -> Unit,
     onOpenApp: (AppPolicyItem) -> Unit
 ) {
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var showMutedSheet by remember { mutableStateOf(false) }
     val usageList = state.appUsageList
     val nonZeroUsage = remember(usageList) {
         usageList.filter { it.totalBytes > 0L }
@@ -880,6 +973,97 @@ private fun UsageTab(
             }
         }
 
+        // Cellular Bundle Cap Progress Bar (only shown when a cap is configured)
+        if (state.mobileCapMb > 0) {
+            item {
+                val capBytes = state.mobileCapMb.toLong() * 1024L * 1024L
+                val ratio = (state.mobileCycleBytes.toFloat() / capBytes.toFloat()).coerceIn(0f, 1f)
+                val pct = ((state.mobileCycleBytes.toDouble() / capBytes.toDouble()) * 100.0).toInt()
+                val capColor = when {
+                    pct >= 100 -> VpnPalette.AppleRed
+                    pct >= 80 -> VpnPalette.AppleAmber
+                    else -> VpnPalette.AppleBlue
+                }
+                val capLabel = when {
+                    pct >= 100 && state.cellularLockdown -> "Cap reached • Auto-Lockdown active"
+                    pct >= 100 -> "Cellular bundle cap reached (${pct}%)"
+                    pct >= 80 -> "Approaching cellular cap (${pct}%)"
+                    else -> "Cellular bundle • ${pct}% used"
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (pct >= 80) capColor.copy(alpha = 0.10f) else VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, if (pct >= 80) capColor.copy(alpha = 0.45f) else VpnPalette.Hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(capLabel, color = capColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${formatBytes(state.mobileCycleBytes)} / ${state.mobileCapMb} MB",
+                                color = VpnPalette.TextSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(VpnPalette.SurfaceElevated)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(ratio)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(capColor)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Muted Hogs Pill (lets user unmute early)
+        if (state.mutedHogs.isNotEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, VpnPalette.AppleAmber.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showMutedSheet = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${state.mutedHogs.size} hog alert${if (state.mutedHogs.size == 1) "" else "s"} muted",
+                            color = VpnPalette.AppleAmber,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Tap to unmute",
+                            color = VpnPalette.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+
         // Total Consumption Leaderboard (strictly sorted by totalBytes so rows stay steady)
         item {
             Row(
@@ -893,13 +1077,31 @@ private fun UsageTab(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = formatBytes(state.bytesOut + state.bytesIn),
-                    color = VpnPalette.AppleBlue,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = formatBytes(state.bytesOut + state.bytesIn),
+                        color = VpnPalette.AppleBlue,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = VpnPalette.SurfaceCard,
+                        border = BorderStroke(0.8.dp, VpnPalette.Hairline),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showResetConfirm = true }
+                    ) {
+                        Text(
+                            text = "Reset",
+                            color = VpnPalette.TextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -1032,6 +1234,90 @@ private fun UsageTab(
             }
         }
         item { Spacer(Modifier.height(14.dp)) }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = VpnPalette.SurfaceElevated,
+            title = { Text("Reset Usage Stats?", color = VpnPalette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
+            text = {
+                Text(
+                    "This clears all recorded Wi-Fi & Cellular app totals and resets your Cellular Bundle counter to 0.",
+                    color = VpnPalette.TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirm = false
+                        onResetUsageStats()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleRed)
+                ) { Text("Reset", color = Color.White, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel", color = VpnPalette.TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showMutedSheet) {
+        AlertDialog(
+            onDismissRequest = { showMutedSheet = false },
+            containerColor = VpnPalette.SurfaceElevated,
+            title = { Text("Muted Hog Alerts", color = VpnPalette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.mutedHogs.forEach { pkg ->
+                        val name = apps.find { it.packages.contains(pkg) || it.leaderPkg == pkg }?.appName ?: pkg
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VpnPalette.SurfaceCard)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = name,
+                                color = VpnPalette.TextPrimary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Unmute",
+                                color = VpnPalette.AppleBlue,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .clickable {
+                                        onUnmuteHog(pkg)
+                                        if (state.mutedHogs.size <= 1) showMutedSheet = false
+                                    }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onUnmuteAllHogs(); showMutedSheet = false }) {
+                    Text("Unmute All", color = VpnPalette.AppleAmber, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMutedSheet = false }) {
+                    Text("Close", color = VpnPalette.TextSecondary)
+                }
+            }
+        )
     }
 }
 @Composable
@@ -1760,12 +2046,31 @@ private fun ActivityAndRulesTab(
     logs: List<AccessLogItem>,
     globalRules: List<FirewallRule>,
     onQuickRule: (AccessLogItem, Boolean) -> Unit,
+    onClearLogs: () -> Unit,
     onAddGlobalRule: (host: String, port: Int, proto: Int, wifi: RuleAction, mobile: RuleAction, isPre: Boolean) -> Unit,
     onDeleteRule: (Long) -> Unit
 ) {
     var mode by remember { mutableStateOf(0) } // 0 = Live Feed, 1 = Global Rules
+    var feedQuery by remember { mutableStateOf("") }
+    var feedFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Blocked, 2 = Allowed
     var selectedLog by remember { mutableStateOf<AccessLogItem?>(null) }
     var showAddGlobal by remember { mutableStateOf(false) }
+
+    val filteredLogs = remember(logs.toList(), feedQuery, feedFilter) {
+        val q = feedQuery.trim()
+        logs.filter { log ->
+            val matchesFilter = when (feedFilter) {
+                1 -> log.decision == FilterDecision.DENY
+                2 -> log.decision == FilterDecision.ALLOW
+                else -> true
+            }
+            val matchesQuery = q.isEmpty() ||
+                log.appName.contains(q, true) ||
+                (log.serverHost?.contains(q, true) == true) ||
+                log.serverIp.contains(q, true)
+            matchesFilter && matchesQuery
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1807,9 +2112,103 @@ private fun ActivityAndRulesTab(
         }
 
         if (mode == 0) {
-            if (logs.isEmpty()) {
+            // Search + Clear row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, VpnPalette.Hairline),
+                    modifier = Modifier.weight(1f).height(40.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = VpnPalette.TextTertiary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = feedQuery,
+                            onValueChange = { feedQuery = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(color = VpnPalette.TextPrimary, fontSize = 13.sp),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(VpnPalette.AppleBlue),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                if (feedQuery.isEmpty()) Text("Search app, domain, or IP", color = VpnPalette.TextTertiary, fontSize = 13.sp)
+                                inner()
+                            }
+                        )
+                        if (feedQuery.isNotEmpty()) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Clear",
+                                tint = VpnPalette.TextSecondary,
+                                modifier = Modifier.size(15.dp).clickable { feedQuery = "" }
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, VpnPalette.Hairline),
+                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).clickable { onClearLogs() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Delete, contentDescription = "Clear Feed", tint = VpnPalette.TextSecondary, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+
+            // All / Blocked / Allowed Filter Pills
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("All", "Blocked", "Allowed").forEachIndexed { idx, lbl ->
+                    val sel = feedFilter == idx
+                    val activeColor = when (idx) {
+                        1 -> VpnPalette.AppleRed
+                        2 -> VpnPalette.AppleGreen
+                        else -> VpnPalette.AppleBlue
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (sel) activeColor.copy(alpha = 0.22f) else VpnPalette.SurfaceCard,
+                        border = BorderStroke(1.dp, if (sel) activeColor else VpnPalette.Hairline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { feedFilter = idx }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = lbl,
+                                color = if (sel) activeColor else VpnPalette.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filteredLogs.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No traffic logged yet", color = VpnPalette.TextTertiary, fontSize = 14.sp)
+                    Text(
+                        text = if (logs.isEmpty()) "No traffic logged yet" else "No matching connections",
+                        color = VpnPalette.TextTertiary,
+                        fontSize = 14.sp
+                    )
                 }
             } else {
                 LazyColumn(
@@ -1817,7 +2216,7 @@ private fun ActivityAndRulesTab(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(logs, key = { it.id }) { log ->
+                    items(filteredLogs, key = { it.id }) { log ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = VpnPalette.SurfaceCard,
@@ -1851,7 +2250,6 @@ private fun ActivityAndRulesTab(
             }
         }
     }
-
     selectedLog?.let { log ->
         AlertDialog(
             onDismissRequest = { selectedLog = null },
@@ -2133,11 +2531,19 @@ private fun VpnSettingsDialog(
     onUpdateDnsSniffing: (Boolean) -> Unit,
     onUpdateAutoStart: (Boolean) -> Unit,
     onUpdateWifiAllowByDefault: (Boolean) -> Unit,
+    onToggleCellularLockdown: (Boolean) -> Unit,
+    onUpdateMobileCapMb: (Int) -> Unit,
+    onUpdateAutoLockdownOnCap: (Boolean) -> Unit,
+    onResetUsageStats: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: (String) -> Unit
 ) {
     var importText by remember { mutableStateOf("") }
     var showImportBox by remember { mutableStateOf(false) }
+    var showCustomCapBox by remember { mutableStateOf(false) }
+    var customCapText by remember(state.mobileCapMb) {
+        mutableStateOf(if (state.mobileCapMb > 0) state.mobileCapMb.toString() else "")
+    }
 
     val scrollState = rememberScrollState()
     AlertDialog(
@@ -2148,7 +2554,7 @@ private fun VpnSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 440.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -2171,6 +2577,63 @@ private fun VpnSettingsDialog(
                         }
                     }
                 }
+                SettingSwitchRow("Cellular Lockdown (VIPs Only)", state.cellularLockdown, onToggleCellularLockdown)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Cellular Bundle Cap", color = VpnPalette.TextPrimary, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(0 to "Off", 100 to "100M", 500 to "500M", 1024 to "1G", 2048 to "2G").forEach { (mb, lbl) ->
+                            val sel = state.mobileCapMb == mb && !showCustomCapBox
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable {
+                                    showCustomCapBox = false
+                                    onUpdateMobileCapMb(mb)
+                                }
+                            ) {
+                                Box(Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                    Text(lbl, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                        val isCustom = state.mobileCapMb !in listOf(0, 100, 500, 1024, 2048) || showCustomCapBox
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isCustom) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { showCustomCapBox = !showCustomCapBox }
+                        ) {
+                            Box(Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                Text("Edit", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    if (showCustomCapBox) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = customCapText,
+                                onValueChange = { raw -> customCapText = raw.filter { it.isDigit() }.take(6) },
+                                label = { Text("Cap in MB") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = VpnPalette.TextPrimary, unfocusedTextColor = VpnPalette.TextPrimary)
+                            )
+                            Button(
+                                onClick = {
+                                    val mb = customCapText.toIntOrNull() ?: 0
+                                    onUpdateMobileCapMb(mb)
+                                    showCustomCapBox = false
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleBlue)
+                            ) { Text("Set", color = Color.White) }
+                        }
+                    }
+                }
+
+                if (state.mobileCapMb > 0) {
+                    SettingSwitchRow("Auto-Lockdown at 100% Cap", state.autoLockdownOnCap, onUpdateAutoLockdownOnCap)
+                }
+
                 SettingSwitchRow("Allow Wi-Fi by Default", state.wifiAllowByDefault, onUpdateWifiAllowByDefault)
                 SettingSwitchRow("Filter UDP Traffic", state.filterUdp, onUpdateFilterUdp)
                 SettingSwitchRow("Capture & Filter IPv6", state.blockIpv6, onUpdateBlockIpv6)
@@ -2186,6 +2649,12 @@ private fun VpnSettingsDialog(
                     OutlinedButton(onClick = { showImportBox = !showImportBox }, modifier = Modifier.weight(1f)) {
                         Text("Import JSON", color = VpnPalette.AppleBlue, fontSize = 12.sp)
                     }
+                }
+                OutlinedButton(
+                    onClick = { onResetUsageStats(); onDismiss() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Reset Usage & Bundle Stats", color = VpnPalette.AppleRed, fontSize = 12.sp)
                 }
                 if (showImportBox) {
                     OutlinedTextField(
@@ -2208,7 +2677,6 @@ private fun VpnSettingsDialog(
         }
     )
 }
-
 @Composable
 private fun SettingSwitchRow(label: String, checked: Boolean, onChanged: (Boolean) -> Unit) {
     Row(
@@ -2250,13 +2718,19 @@ private fun MetricCard(
     value: String,
     subtitle: String? = null,
     accent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
+    val cardModifier = if (onClick != null) {
+        modifier.clip(RoundedCornerShape(18.dp)).clickable { onClick() }
+    } else {
+        modifier
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = VpnPalette.SurfaceCard,
         border = BorderStroke(1.dp, VpnPalette.Hairline),
-        modifier = modifier
+        modifier = cardModifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Text(title, color = VpnPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
