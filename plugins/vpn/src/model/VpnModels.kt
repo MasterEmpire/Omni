@@ -134,5 +134,10 @@ data class VpnRuntimeState(
     val blockIpv6: Boolean = true,
     val dnsSniffing: Boolean = true,
     val autoStartVpn: Boolean = false,
-    val wifiAllowByDefault: Boolean = true
+    val wifiAllowByDefault: Boolean = true,
+    val mutedHogs: List<String> = emptyList(),
+    val cellularLockdown: Boolean = false,
+    val mobileCapMb: Int = 0,
+    val mobileCycleBytes: Long = 0L,
+    val autoLockdownOnCap: Boolean = false
 )
