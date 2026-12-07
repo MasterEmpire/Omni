@@ -323,6 +323,64 @@ object PacketCodec {
         return (sum.inv() and 0xFFFFL).toInt()
     }
 
+    /**
+     * Extracts the Server Name Indication (SNI) hostname from a TLS ClientHello payload.
+     */
+    fun extractTlsSni(buf: ByteArray, offset: Int, length: Int): String? {
+        val end = minOf(buf.size, offset + length)
+        if (offset < 0 || end - offset < 43) return null
+        // TLS Record: ContentType=0x16 (Handshake), MajorVersion=0x03
+        if (u8(buf, offset) != 0x16 || u8(buf, offset + 1) != 0x03) return null
+        val recordLen = u16(buf, offset + 3)
+        val recordEnd = minOf(end, offset + 5 + recordLen)
+        val hsPos = offset + 5
+        if (hsPos + 4 > recordEnd || u8(buf, hsPos) != 0x01) return null // ClientHello
+
+        var p = hsPos + 4 + 2 + 32 // HandshakeHdr(4) + ClientVer(2) + Random(32)
+        if (p + 1 > recordEnd) return null
+        val sidLen = u8(buf, p)
+        p += 1 + sidLen
+
+        if (p + 2 > recordEnd) return null
+        val csLen = u16(buf, p)
+        p += 2 + csLen
+
+        if (p + 1 > recordEnd) return null
+        val compLen = u8(buf, p)
+        p += 1 + compLen
+
+        if (p + 2 > recordEnd) return null
+        val extTotalLen = u16(buf, p)
+        p += 2
+        val extEnd = minOf(recordEnd, p + extTotalLen)
+
+        while (p + 4 <= extEnd) {
+            val extType = u16(buf, p)
+            val extLen = u16(buf, p + 2)
+            p += 4
+            if (p + extLen > extEnd) break
+            if (extType == 0x0000 && extLen >= 5) {
+                val listLen = u16(buf, p)
+                var sp = p + 2
+                val sEnd = minOf(p + extLen, sp + listLen)
+                while (sp + 3 <= sEnd) {
+                    val nameType = u8(buf, sp)
+                    val nameLen = u16(buf, sp + 1)
+                    sp += 3
+                    if (sp + nameLen > sEnd) break
+                    if (nameType == 0 && nameLen in 1..253) {
+                        val host = String(buf, sp, nameLen, Charsets.US_ASCII).trim().lowercase()
+                        if (host.contains('.') && !host.any { it.isWhitespace() }) {
+                            return host
+                        }
+                    }
+                    sp += nameLen
+                }
+            }
+            p += extLen
+        }
+        return null
+    }
     private fun u8(b: ByteArray, i: Int): Int = b[i].toInt() and 0xFF
     private fun u16(b: ByteArray, i: Int): Int = ((b[i].toInt() and 0xFF) shl 8) or (b[i + 1].toInt() and 0xFF)
     private fun u32(b: ByteArray, i: Int): Long =
