@@ -178,9 +178,11 @@ fun VpnRootScreen(
                     when (selectedTab) {
                         VpnTab.SHIELD -> ShieldOverviewTab(
                             state = state,
+                            apps = apps,
                             pendingCount = pending.size,
                             recentLogs = logs.take(4),
                             onToggleVpn = onToggleVpn,
+                            onSetAppPolicy = onSetAppPolicy,
                             onOpenPending = {
                                 appFilterMode = 1
                                 selectedTab = VpnTab.APPS
@@ -252,9 +254,11 @@ fun VpnRootScreen(
 @Composable
 private fun ShieldOverviewTab(
     state: VpnRuntimeState,
+    apps: List<AppPolicyItem>,
     pendingCount: Int,
     recentLogs: List<AccessLogItem>,
     onToggleVpn: () -> Unit,
+    onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
     onOpenPending: () -> Unit,
     onOpenActivity: () -> Unit
 ) {
@@ -357,6 +361,65 @@ private fun ShieldOverviewTab(
                                     color = VpnPalette.TextSecondary,
                                     fontSize = 13.sp
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Emergency Data Hog Spotlight on Shield screen
+        val topHog = state.appUsageList.firstOrNull { it.liveSpeedTotalBps > 50_000L }
+        if (state.isRunning && topHog != null) {
+            val matchedApp = apps.find { it.packages.contains(topHog.pkgKey) || it.leaderPkg == topHog.pkgKey }
+            val activeAction = if (state.profile == NetworkProfile.WIFI) {
+                if (state.wifiAllowByDefault && (matchedApp?.wifiAction == RuleAction.NONE || matchedApp?.wifiAction == null)) RuleAction.ALLOW
+                else matchedApp?.wifiAction ?: RuleAction.NONE
+            } else {
+                matchedApp?.mobileAction ?: RuleAction.NONE
+            }
+
+            if (activeAction != RuleAction.DENY) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = VpnPalette.AppleRed.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, VpnPalette.AppleRed.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppAvatar(matchedApp?.iconBitmap, topHog.appName, 36.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Data Hog Active",
+                                    color = VpnPalette.AppleRed,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${topHog.appName} • ${formatSpeed(topHog.liveSpeedTotalBps)}",
+                                    color = VpnPalette.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (matchedApp != null) {
+                                Button(
+                                    onClick = {
+                                        onSetAppPolicy(matchedApp, state.profile, RuleAction.DENY)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleRed),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("CHOKE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -629,14 +692,33 @@ private fun UsageTab(
                             )
                         }
                         if (matchedApp != null) {
-                            ActionToggleChip(
-                                label = "Cell",
-                                action = matchedApp.mobileAction,
-                                onClick = {
-                                    val next = cycleAction(matchedApp.mobileAction)
-                                    onSetAppPolicy(matchedApp, NetworkProfile.MOBILE, next)
-                                }
-                            )
+                            val activeAction = if (state.profile == NetworkProfile.WIFI) {
+                                if (state.wifiAllowByDefault && matchedApp.wifiAction == RuleAction.NONE) RuleAction.ALLOW
+                                else matchedApp.wifiAction
+                            } else {
+                                matchedApp.mobileAction
+                            }
+                            val isBlocked = activeAction == RuleAction.DENY
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isBlocked) VpnPalette.AppleGreen.copy(alpha = 0.16f) else VpnPalette.AppleRed.copy(alpha = 0.16f),
+                                border = BorderStroke(0.8.dp, if (isBlocked) VpnPalette.AppleGreen else VpnPalette.AppleRed),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val next = if (isBlocked) RuleAction.ALLOW else RuleAction.DENY
+                                        onSetAppPolicy(matchedApp, state.profile, next)
+                                    }
+                            ) {
+                                Text(
+                                    text = if (isBlocked) "ALLOW" else "CHOKE",
+                                    color = if (isBlocked) VpnPalette.AppleGreen else VpnPalette.AppleRed,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -719,13 +801,45 @@ private fun UsageTab(
                                     fontSize = 11.sp
                                 )
                             }
-                            Text(
-                                text = formatBytes(usage.totalBytes),
-                                color = VpnPalette.TextPrimary,
-                                fontSize = 13.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = formatBytes(usage.totalBytes),
+                                    color = VpnPalette.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                if (matchedApp != null) {
+                                    val activeAction = if (state.profile == NetworkProfile.WIFI) {
+                                        if (state.wifiAllowByDefault && matchedApp.wifiAction == RuleAction.NONE) RuleAction.ALLOW
+                                        else matchedApp.wifiAction
+                                    } else {
+                                        matchedApp.mobileAction
+                                    }
+                                    val isBlocked = activeAction == RuleAction.DENY
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isBlocked) VpnPalette.AppleGreen.copy(alpha = 0.16f) else VpnPalette.AppleRed.copy(alpha = 0.16f),
+                                        border = BorderStroke(0.8.dp, if (isBlocked) VpnPalette.AppleGreen else VpnPalette.AppleRed),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val next = if (isBlocked) RuleAction.ALLOW else RuleAction.DENY
+                                                onSetAppPolicy(matchedApp, state.profile, next)
+                                            }
+                                    ) {
+                                        Text(
+                                            text = if (isBlocked) "ALLOW" else "CHOKE",
+                                            color = if (isBlocked) VpnPalette.AppleGreen else VpnPalette.AppleRed,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Progress Bar
@@ -1120,6 +1234,15 @@ private fun AppDetailScreen(
 ) {
     var showAddRuleDialog by remember { mutableStateOf(false) }
 
+    var liveWifiAction by remember(app.wifiAction, wifiAllowByDefault) {
+        mutableStateOf(
+            if (wifiAllowByDefault && app.wifiAction == RuleAction.NONE) RuleAction.ALLOW else app.wifiAction
+        )
+    }
+    var liveMobileAction by remember(app.mobileAction) {
+        mutableStateOf(app.mobileAction)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -1158,15 +1281,21 @@ private fun AppDetailScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         PolicySelectorRow(
-                            title = if (wifiAllowByDefault && app.wifiAction == RuleAction.NONE) "Wi-Fi (Default Allow)" else "Wi-Fi",
-                            action = if (wifiAllowByDefault && app.wifiAction == RuleAction.NONE) RuleAction.ALLOW else app.wifiAction,
-                            onSelect = { onSetPolicy(NetworkProfile.WIFI, it) }
+                            title = if (wifiAllowByDefault && liveWifiAction == RuleAction.ALLOW && app.wifiAction == RuleAction.NONE) "Wi-Fi (Default Allow)" else "Wi-Fi",
+                            action = liveWifiAction,
+                            onSelect = { act ->
+                                liveWifiAction = act
+                                onSetPolicy(NetworkProfile.WIFI, act)
+                            }
                         )
                         HorizontalDivider(color = VpnPalette.Hairline, thickness = 0.5.dp)
                         PolicySelectorRow(
                             title = "Cellular",
-                            action = app.mobileAction,
-                            onSelect = { onSetPolicy(NetworkProfile.MOBILE, it) }
+                            action = liveMobileAction,
+                            onSelect = { act ->
+                                liveMobileAction = act
+                                onSetPolicy(NetworkProfile.MOBILE, act)
+                            }
                         )
                     }
                 }
