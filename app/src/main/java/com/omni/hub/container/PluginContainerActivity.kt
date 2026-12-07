@@ -59,6 +59,7 @@ open class PluginContainerActivity : ComponentActivity() {
     private var activePermissionCallback: ((Map<String, Boolean>) -> Unit)? = null
     private var activeFilePickerCallback: ((List<android.net.Uri>) -> Unit)? = null
     private var activeProjectionCallback: ((Int, Intent?) -> Unit)? = null
+    private var activeVpnConsentCallback: ((Int) -> Unit)? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -86,6 +87,12 @@ open class PluginContainerActivity : ComponentActivity() {
     ) { result ->
         activeProjectionCallback?.invoke(result.resultCode, result.data)
         activeProjectionCallback = null
+    }
+    private val vpnConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        activeVpnConsentCallback?.invoke(result.resultCode)
+        activeVpnConsentCallback = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -123,6 +130,7 @@ open class PluginContainerActivity : ComponentActivity() {
         PermissionDispatcher.setActiveOwner(this)
         FilePickerDispatcher.setActiveOwner(this)
         ScreenCaptureDispatcher.setActiveOwner(this)
+        com.omni.hub.api.VpnConsentDispatcher.setActiveOwner(this)
         currentPluginId?.let { OmniTaskManager.onStandaloneActivityResumed(it, this) }
     }
 
@@ -136,6 +144,7 @@ open class PluginContainerActivity : ComponentActivity() {
         PermissionDispatcher.unregisterLauncher(this)
         FilePickerDispatcher.unregisterLauncher(this)
         ScreenCaptureDispatcher.unregisterLauncher(this)
+        com.omni.hub.api.VpnConsentDispatcher.unregisterLauncher(this)
         activityScope.cancel()
 
         if (isFinishing) {
@@ -161,6 +170,10 @@ open class PluginContainerActivity : ComponentActivity() {
         ScreenCaptureDispatcher.registerLauncher(this) { cb ->
             activeProjectionCallback = cb
             projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        }
+        com.omni.hub.api.VpnConsentDispatcher.registerLauncher(this) { intent, cb ->
+            activeVpnConsentCallback = cb
+            vpnConsentLauncher.launch(intent)
         }
     }
 
