@@ -116,12 +116,14 @@ class MainActivity : ComponentActivity() {
         PermissionDispatcher.setActiveOwner(this)
         FilePickerDispatcher.setActiveOwner(this)
         com.omni.hub.api.ScreenCaptureDispatcher.setActiveOwner(this)
+        com.omni.hub.api.VpnConsentDispatcher.setActiveOwner(this)
     }
 
     override fun onDestroy() {
         PermissionDispatcher.unregisterLauncher(this)
         FilePickerDispatcher.unregisterLauncher(this)
         com.omni.hub.api.ScreenCaptureDispatcher.unregisterLauncher(this)
+        com.omni.hub.api.VpnConsentDispatcher.unregisterLauncher(this)
         super.onDestroy()
     }
 
@@ -322,6 +324,13 @@ fun DashboardScreen(context: Context, openDiagnosticsSignal: Int = 0) {
         activeProjectionCallback?.invoke(result.resultCode, result.data)
         activeProjectionCallback = null
     }
+    var activeVpnConsentCallback by remember { mutableStateOf<((Int) -> Unit)?>(null) }
+    val vpnConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        activeVpnConsentCallback?.invoke(result.resultCode)
+        activeVpnConsentCallback = null
+    }
 
     LaunchedEffect(openDiagnosticsSignal) {
         if (openDiagnosticsSignal > 0) {
@@ -345,6 +354,10 @@ fun DashboardScreen(context: Context, openDiagnosticsSignal: Int = 0) {
         com.omni.hub.api.ScreenCaptureDispatcher.registerLauncher(context) { cb ->
             activeProjectionCallback = cb
             projectionLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
+        }
+        com.omni.hub.api.VpnConsentDispatcher.registerLauncher(context) { intent, cb ->
+            activeVpnConsentCallback = cb
+            vpnConsentLauncher.launch(intent)
         }
         com.omni.hub.api.RecentsDispatcher.registerLauncher {
             OmniTaskManager.openRecents()
