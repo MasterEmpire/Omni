@@ -33,6 +33,9 @@ import com.omni.plugin.vpn.model.NetworkProfile
 import com.omni.plugin.vpn.model.PendingConnection
 import com.omni.plugin.vpn.model.RuleAction
 import com.omni.plugin.vpn.model.VpnRuntimeState
+import com.omni.plugin.vpn.model.AppUsageStats
+import com.omni.plugin.vpn.model.BundleCycleMode
+import com.omni.plugin.vpn.model.UsageTimeframe
 import com.omni.plugin.vpn.policy.AppAttribution
 import com.omni.plugin.vpn.ui.VpnRootScreen
 import java.util.concurrent.Executors
@@ -60,6 +63,9 @@ class VpnPlugin : PluginEntry() {
     private val pendingState = mutableStateListOf<PendingConnection>()
     private val logsState = mutableStateListOf<AccessLogItem>()
     private val globalRulesState = mutableStateListOf<FirewallRule>()
+    private var selectedTimeframe by mutableStateOf(UsageTimeframe.TODAY)
+    private val timeframeUsageState = mutableStateListOf<AppUsageStats>()
+    private var lastTimeframeSyncMs: Long = 0L
 
     private val notifActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -123,6 +129,14 @@ class VpnPlugin : PluginEntry() {
                             blockedAppsCount = blockedApps
                         )
                         refreshPendingAndLogs()
+                        val now = System.currentTimeMillis()
+                        if (selectedTimeframe != UsageTimeframe.ALL_TIME &&
+                            selectedTimeframe != UsageTimeframe.HISTORY &&
+                            now - lastTimeframeSyncMs >= 5_000L
+                        ) {
+                            lastTimeframeSyncMs = now
+                            refreshTimeframeUsage(selectedTimeframe, flushFirst = false)
+                        }
                     }
                 },
                 onPendingAdded = { _ ->
@@ -321,6 +335,57 @@ class VpnPlugin : PluginEntry() {
                     onMuteHog = { pkgKey -> engine?.muteHog(pkgKey) },
                     onUnmuteHog = { pkgKey -> engine?.unmuteHog(pkgKey) },
                     onUnmuteAllHogs = { engine?.unmuteAllHogs() },
+                    selectedTimeframe = selectedTimeframe,
+                    timeframeUsage = timeframeUsageState,
+                    onSelectTimeframe = { tf ->
+                        selectedTimeframe = tf
+                        refreshTimeframeUsage(tf, flushFirst = true)
+                    },
+                    onToggleAppVip = { app ->
+                        val nextVip = !app.isVip
+                        for (i in appsState.indices) {
+                            if (appsState[i].packages.any { app.packages.contains(it) }) {
+                                appsState[i] = appsState[i].copy(isVip = nextVip)
+                            }
+                        }
+                        ioExecutor.execute {
+                            db?.setAppVip(app.packages, app.appName, nextVip)
+                            engine?.requeryRules()
+                            mainHandler.post {
+                                syncCountsIntoRuntimeState()
+                                engine?.emitState()
+                            }
+                        }
+                    },
+                    onUpdateCycleMode = { mode ->
+                        db?.setBundleCycleMode(mode)
+                        runtimeState = runtimeState.copy(cycleMode = mode)
+                        engine?.emitState()
+                    },
+                    onArchiveCycle = {
+                        ioExecutor.execute {
+                            val eng = engine
+                            if (eng != null) {
+                                eng.archiveCycleAndReset()
+                            } else {
+                                db?.archiveAndResetCycle(manual = true)
+                            }
+                            mainHandler.post {
+                                syncCountsIntoRuntimeState()
+                                refreshTimeframeUsage(selectedTimeframe, flushFirst = false)
+                                bridge.showToast("Cycle saved to History")
+                            }
+                        }
+                    },
+                    onDeleteHistoryCycle = { id ->
+                        ioExecutor.execute {
+                            db?.deleteHistoryCycle(id)
+                            mainHandler.post {
+                                syncCountsIntoRuntimeState()
+                                engine?.emitState()
+                            }
+                        }
+                    },
                     onResetUsageStats = {
                         ioExecutor.execute {
                             val eng = engine
@@ -331,8 +396,9 @@ class VpnPlugin : PluginEntry() {
                                 db?.setMobileCycleBytes(0L)
                             }
                             mainHandler.post {
+                                timeframeUsageState.clear()
                                 syncCountsIntoRuntimeState()
-                                bridge.showToast("Usage stats reset")
+                                bridge.showToast("All usage history wiped")
                             }
                         }
                     },
@@ -509,7 +575,25 @@ class VpnPlugin : PluginEntry() {
                     runtimeState = runtimeState.copy(appUsageList = savedUsage)
                 }
                 syncCountsIntoRuntimeState()
+                refreshTimeframeUsage(selectedTimeframe, flushFirst = false)
                 engine?.emitState()
+            }
+        }
+    }
+
+    private fun refreshTimeframeUsage(tf: UsageTimeframe, flushFirst: Boolean) {
+        val database = db ?: return
+        if (tf == UsageTimeframe.HISTORY) return
+        ioExecutor.execute {
+            if (flushFirst && runtimeState.isRunning) {
+                engine?.flushUsageNow()
+            }
+            val list = database.getUsageByTimeframe(tf)
+            mainHandler.post {
+                if (selectedTimeframe == tf) {
+                    timeframeUsageState.clear()
+                    timeframeUsageState.addAll(list)
+                }
             }
         }
     }
