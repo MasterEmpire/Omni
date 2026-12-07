@@ -1,0 +1,14 @@
+{
+  "id": "vpn",
+  "name": "VPN",
+  "version": "1.0.0",
+  "entryClass": "com.omni.plugin.vpn.VpnPlugin",
+  "description": "Local No-Root Firewall & Traffic Control",
+  "icon": "🛡️",
+  "permissions": [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.QUERY_ALL_PACKAGES",
+    "android.permission.POST_NOTIFICATIONS"
+  ]
+}
