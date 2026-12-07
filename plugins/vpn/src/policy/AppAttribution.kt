@@ -177,6 +177,7 @@ class AppAttribution(private val context: Context, private val db: VpnDatabase) 
 
     fun loadAllAppItems(): List<AppPolicyItem> {
         val rules = db.getAllRules().filter { it.pkgKey != "*" }
+        val vipSet = db.getVipPackages()
         val installed = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
@@ -229,7 +230,8 @@ class AppAttribution(private val context: Context, private val db: VpnDatabase) 
                     wifiAction = policy?.wifiAction ?: RuleAction.NONE,
                     mobileAction = policy?.mobileAction ?: RuleAction.NONE,
                     customRules = customs,
-                    iconBitmap = getAppIcon(pkgs.first())
+                    iconBitmap = getAppIcon(pkgs.first()),
+                    isVip = pkgs.any { vipSet.contains(it) }
                 )
             )
         }
@@ -255,7 +257,8 @@ class AppAttribution(private val context: Context, private val db: VpnDatabase) 
                     wifiAction = policy?.wifiAction ?: RuleAction.NONE,
                     mobileAction = policy?.mobileAction ?: RuleAction.NONE,
                     customRules = customs,
-                    iconBitmap = null
+                    iconBitmap = null,
+                    isVip = vipSet.contains(np.pkgKey)
                 )
             )
         }
