@@ -188,6 +188,17 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
         private fun createV2Tables(db: SQLiteDatabase) {
             db.execSQL(
                 """
+                CREATE TABLE IF NOT EXISTS app_usage (
+                    pkg_key TEXT PRIMARY KEY,
+                    app_name TEXT NOT NULL,
+                    wifi_bytes INTEGER NOT NULL DEFAULT 0,
+                    mobile_bytes INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
                 CREATE TABLE IF NOT EXISTS vip_apps (
                     pkg_key TEXT PRIMARY KEY,
                     app_name TEXT NOT NULL,
