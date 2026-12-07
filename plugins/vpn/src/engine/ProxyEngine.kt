@@ -76,6 +76,8 @@ class ProxyEngine(
     private val appNameCache = ConcurrentHashMap<String, String>()
     private val uncommittedDeltas = ConcurrentHashMap<String, Triple<String, AtomicLong, AtomicLong>>()
     private val mobileCycleCounter = AtomicLong(0L)
+    private val wifiCycleCounter = AtomicLong(0L)
+    private var lastCycleRolloverCheckMs = 0L
     private val hogDetector = HogDetectorEngine()
     @Volatile private var requeryScheduled = false
 
@@ -176,8 +178,9 @@ class ProxyEngine(
         tunPfd = pfd
         currentProfile = attribution.resolveCurrentProfile()
 
-        // Load persisted usage totals & names into memory
+        // Rollover check on startup + load persisted usage totals & names into memory
         try {
+            db.checkAndRolloverCycle()
             val historicalNames = db.loadAppUsageNames()
             for ((pkg, name) in historicalNames) {
                 if (name.isNotBlank()) appNameCache[pkg] = name
@@ -188,6 +191,7 @@ class ProxyEngine(
                 appMobileBytes.getOrPut(pkg) { AtomicLong() }.set(pair.second)
             }
             mobileCycleCounter.set(db.getMobileCycleBytes())
+            wifiCycleCounter.set(db.getWifiCycleBytes())
         } catch (_: Exception) {}
 
         netCallback = attribution.registerNetworkCallback { newProfile ->
@@ -316,6 +320,21 @@ class ProxyEngine(
         emitState()
     }
 
+    fun flushUsageNow() {
+        flushUsageToDatabase()
+    }
+
+    fun archiveCycleAndReset() {
+        flushUsageToDatabase()
+        db.archiveAndResetCycle(manual = true)
+        mobileCycleCounter.set(0L)
+        wifiCycleCounter.set(0L)
+        if (running.get()) {
+            requeryRules()
+        }
+        emitState()
+    }
+
     fun resetUsageStats() {
         appWifiBytes.clear()
         appMobileBytes.clear()
@@ -323,7 +342,7 @@ class ProxyEngine(
         bytesOutCounter.set(0L)
         bytesInCounter.set(0L)
         mobileCycleCounter.set(0L)
-        db.setMobileCycleBytes(0L)
+        wifiCycleCounter.set(0L)
         db.clearAppUsageHistory()
         emitState()
     }
@@ -334,6 +353,9 @@ class ProxyEngine(
 
     fun setCellularLockdown(enabled: Boolean) {
         db.setCellularLockdown(enabled)
+        if (!enabled) {
+            db.setAutoLockdownTriggered(false)
+        }
         if (running.get()) {
             requeryRules()
         }
@@ -341,6 +363,7 @@ class ProxyEngine(
     }
 
     fun emitState() {
+        val snap = buildAppUsageSnapshot()
         onStateUpdate(
             VpnRuntimeState(
                 isRunning = running.get(),
@@ -354,7 +377,7 @@ class ProxyEngine(
                 bytesIn = bytesInCounter.get(),
                 speedDownBps = curSpeedDownBps,
                 speedUpBps = curSpeedUpBps,
-                appUsageList = buildAppUsageSnapshot(),
+                appUsageList = snap,
                 activeHog = hogDetector.getCurrentTopHog(appNameCache, appWifiBytes, appMobileBytes),
                 denyMode = db.getDenyMode(),
                 filterUdp = db.isFilterUdp(),
@@ -366,7 +389,11 @@ class ProxyEngine(
                 cellularLockdown = db.isCellularLockdown(),
                 mobileCapMb = db.getMobileCapMb(),
                 mobileCycleBytes = getMobileCycleBytes(),
-                autoLockdownOnCap = db.isAutoLockdownOnCap()
+                autoLockdownOnCap = db.isAutoLockdownOnCap(),
+                vipCount = db.getVipCount(),
+                cycleMode = db.getBundleCycleMode(),
+                historyCycles = db.getHistoryCycles(),
+                todayBytes = db.getTodayTotalBytes()
             )
         )
     }
@@ -1043,6 +1070,7 @@ class ProxyEngine(
         if (currentProfile == NetworkProfile.WIFI) {
             appWifiBytes.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
             deltaEntry.second.addAndGet(bytes)
+            wifiCycleCounter.addAndGet(bytes)
         } else {
             appMobileBytes.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
             deltaEntry.third.addAndGet(bytes)
@@ -1053,6 +1081,7 @@ class ProxyEngine(
     private fun flushUsageToDatabase() {
         try {
             db.setMobileCycleBytes(mobileCycleCounter.get())
+            db.setWifiCycleBytes(wifiCycleCounter.get())
         } catch (_: Exception) {}
         if (uncommittedDeltas.isEmpty()) return
         val snapshot = HashMap<String, Triple<String, Long, Long>>()
@@ -1133,14 +1162,25 @@ class ProxyEngine(
                 val capBytes = capMb.toLong() * 1024L * 1024L
                 if (mobileCycleCounter.get() >= capBytes) {
                     db.setCellularLockdown(true)
+                    db.setAutoLockdownTriggered(true)
                     executeRequeryRules()
+                }
+            }
+
+            if (now - lastCycleRolloverCheckMs >= 15_000L) {
+                lastCycleRolloverCheckMs = now
+                val (rolledOver, unlocked) = db.checkAndRolloverCycle()
+                if (rolledOver) {
+                    mobileCycleCounter.set(0L)
+                    wifiCycleCounter.set(0L)
+                    if (unlocked) executeRequeryRules()
                 }
             }
 
             emitState()
         }
 
-        if (now - lastDbUsageFlushMs >= 30_000L) {
+        if (now - lastDbUsageFlushMs >= 5_000L) {
             lastDbUsageFlushMs = now
             flushUsageToDatabase()
         }
