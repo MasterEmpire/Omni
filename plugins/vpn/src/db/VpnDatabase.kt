@@ -87,6 +87,7 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
     private val prefs = context.applicationContext.getSharedPreferences("omni_vpn_prefs", Context.MODE_PRIVATE)
     private val dbFile = File(dataDirPath, "vpn_firewall.db").apply { parentFile?.mkdirs() }
     private val helper = DbHelper(context.applicationContext, dbFile.absolutePath)
+    @Volatile private var hostnameRulePresentCache: Boolean? = null
 
     private class DbHelper(ctx: Context, path: String) : SQLiteOpenHelper(ctx, path, null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
@@ -185,6 +186,28 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
 
     fun wasVpnWanted(): Boolean = prefs.getBoolean("vpn_wanted", false)
     fun setVpnWanted(wanted: Boolean) { prefs.edit().putBoolean("vpn_wanted", wanted).apply() }
+    fun isCellularLockdown(): Boolean = prefs.getBoolean("cellular_lockdown", false)
+    fun setCellularLockdown(enabled: Boolean) { prefs.edit().putBoolean("cellular_lockdown", enabled).apply() }
+
+    fun getMobileCapMb(): Int = prefs.getInt("mobile_cap_mb", 0)
+    fun setMobileCapMb(mb: Int) { prefs.edit().putInt("mobile_cap_mb", mb.coerceAtLeast(0)).apply() }
+
+    fun getMobileCycleBytes(): Long = prefs.getLong("mobile_cycle_bytes", 0L)
+    fun setMobileCycleBytes(bytes: Long) { prefs.edit().putLong("mobile_cycle_bytes", bytes.coerceAtLeast(0L)).apply() }
+
+    fun isAutoLockdownOnCap(): Boolean = prefs.getBoolean("auto_lockdown_cap", false)
+    fun setAutoLockdownOnCap(enabled: Boolean) { prefs.edit().putBoolean("auto_lockdown_cap", enabled).apply() }
+
+    @Synchronized
+    fun hasHostnameRules(): Boolean {
+        hostnameRulePresentCache?.let { return it }
+        val exists = helper.readableDatabase.rawQuery(
+            "SELECT 1 FROM rules WHERE host_type=1 LIMIT 1",
+            null
+        ).use { it.moveToFirst() }
+        hostnameRulePresentCache = exists
+        return exists
+    }
 
     // --- Non-Package Daemon Registry ---
     @Synchronized
@@ -300,6 +323,7 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
             put("priority", priority)
             put("created_at", System.currentTimeMillis())
         }
+        hostnameRulePresentCache = null
         return helper.writableDatabase.insert("rules", null, cv)
     }
 
@@ -314,6 +338,7 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
 
     @Synchronized
     fun deleteRule(ruleId: Long) {
+        hostnameRulePresentCache = null
         helper.writableDatabase.delete("rules", "_id=?", arrayOf(ruleId.toString()))
     }
 
@@ -527,6 +552,10 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
             return FilterDecision.ALLOW
         }
 
+        if (profile == NetworkProfile.MOBILE && isCellularLockdown()) {
+            return FilterDecision.DENY
+        }
+
         // No rule matched -> check pending table
         if (packages.isNotEmpty()) {
             val (inSql, inArgs) = buildPkgInClause(packages)
@@ -551,6 +580,19 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
         ).use { c ->
             while (c.moveToNext()) {
                 out[c.getString(0)] = c.getLong(1) to c.getLong(2)
+            }
+        }
+        return out
+    }
+    @Synchronized
+    fun loadAppUsageNames(): Map<String, String> {
+        val out = HashMap<String, String>()
+        helper.readableDatabase.rawQuery(
+            "SELECT pkg_key, app_name FROM app_usage",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out[c.getString(0)] = c.getString(1)
             }
         }
         return out
@@ -669,6 +711,7 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
         } finally {
             db.endTransaction()
         }
+        hostnameRulePresentCache = null
         return count
     }
 
