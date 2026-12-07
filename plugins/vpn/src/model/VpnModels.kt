@@ -96,6 +96,18 @@ data class AppPolicyItem(
     val iconBitmap: Bitmap? = null
 )
 
+data class AppUsageStats(
+    val pkgKey: String,
+    val appName: String,
+    val liveSpeedDownBps: Long = 0L,
+    val liveSpeedUpBps: Long = 0L,
+    val totalWifiBytes: Long = 0L,
+    val totalMobileBytes: Long = 0L
+) {
+    val totalBytes: Long get() = totalWifiBytes + totalMobileBytes
+    val liveSpeedTotalBps: Long get() = liveSpeedDownBps + liveSpeedUpBps
+}
+
 data class VpnRuntimeState(
     val isRunning: Boolean = false,
     val isStarting: Boolean = false,
@@ -108,6 +120,9 @@ data class VpnRuntimeState(
     val pendingCount: Int = 0,
     val bytesOut: Long = 0L,
     val bytesIn: Long = 0L,
+    val speedDownBps: Long = 0L,
+    val speedUpBps: Long = 0L,
+    val appUsageList: List<AppUsageStats> = emptyList(),
     val denyMode: DenyMode = DenyMode.RST,
     val filterUdp: Boolean = true,
     val blockIpv6: Boolean = true,
