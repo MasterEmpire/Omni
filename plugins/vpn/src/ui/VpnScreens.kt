@@ -1,0 +1,1480 @@
+package com.omni.plugin.vpn.ui
+
+import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omni.plugin.vpn.model.AccessLogItem
+import com.omni.plugin.vpn.model.AppPolicyItem
+import com.omni.plugin.vpn.model.DenyMode
+import com.omni.plugin.vpn.model.FilterDecision
+import com.omni.plugin.vpn.model.FirewallRule
+import com.omni.plugin.vpn.model.NetworkProfile
+import com.omni.plugin.vpn.model.PendingConnection
+import com.omni.plugin.vpn.model.RuleAction
+import com.omni.plugin.vpn.model.VpnRuntimeState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private object VpnPalette {
+    val BgCanvas = Color(0xFF000000)
+    val SurfaceCard = Color(0xFF131418)
+    val SurfaceElevated = Color(0xFF1C1D24)
+    val Hairline = Color(0xFF282A34)
+    val TextPrimary = Color(0xFFF5F5F7)
+    val TextSecondary = Color(0xFF8E8E93)
+    val TextTertiary = Color(0xFF5C5C62)
+    val AppleBlue = Color(0xFF0A84FF)
+    val AppleGreen = Color(0xFF30D158)
+    val AppleRed = Color(0xFFFF453A)
+    val AppleAmber = Color(0xFFFF9F0A)
+}
+
+enum class VpnTab(val title: String) {
+    SHIELD("Shield"),
+    APPS("Apps"),
+    PENDING("Pending"),
+    ACTIVITY("Activity")
+}
+
+@Composable
+fun VpnRootScreen(
+    state: VpnRuntimeState,
+    apps: List<AppPolicyItem>,
+    pending: List<PendingConnection>,
+    logs: List<AccessLogItem>,
+    globalRules: List<FirewallRule>,
+    onToggleVpn: () -> Unit,
+    onRefreshApps: () -> Unit,
+    onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
+    onAddCustomRule: (packages: List<String>, appName: String, host: String, port: Int, proto: Int, wifi: RuleAction, mobile: RuleAction, priority: Int) -> Unit,
+    onDeleteRule: (Long) -> Unit,
+    onResolvePending: (PendingConnection, Boolean, Boolean) -> Unit, // item, allow, wholeApp
+    onClearPending: () -> Unit,
+    onUpdateDenyMode: (DenyMode) -> Unit,
+    onUpdateFilterUdp: (Boolean) -> Unit,
+    onUpdateBlockIpv6: (Boolean) -> Unit,
+    onUpdateDnsSniffing: (Boolean) -> Unit,
+    onUpdateAutoStart: (Boolean) -> Unit,
+    onExportJson: () -> Unit,
+    onImportJson: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    var selectedTab by remember { mutableStateOf(VpnTab.SHIELD) }
+    var selectedAppDetail by remember { mutableStateOf<AppPolicyItem?>(null) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+
+    // Keep detail view synced when app list refreshes
+    val syncedApp = remember(apps, selectedAppDetail) {
+        selectedAppDetail?.let { sel -> apps.find { it.leaderPkg == sel.leaderPkg } ?: sel }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VpnPalette.BgCanvas)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        if (syncedApp != null) {
+            AppDetailScreen(
+                app = syncedApp,
+                onBack = { selectedAppDetail = null },
+                onSetPolicy = { prof, act -> onSetAppPolicy(syncedApp, prof, act) },
+                onAddRule = { host, port, proto, wifi, mobile ->
+                    onAddCustomRule(syncedApp.packages, syncedApp.appName, host, port, proto, wifi, mobile, 0)
+                },
+                onDeleteRule = onDeleteRule
+            )
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Sleek Minimal Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "VPN",
+                            color = VpnPalette.TextPrimary,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp
+                        )
+                        ProfileBadge(profile = state.profile, isRunning = state.isRunning)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showSettingsSheet = true }) {
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "Settings",
+                                tint = VpnPalette.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = VpnPalette.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Main Content
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (selectedTab) {
+                        VpnTab.SHIELD -> ShieldOverviewTab(
+                            state = state,
+                            pendingCount = pending.size,
+                            recentLogs = logs.take(4),
+                            onToggleVpn = onToggleVpn,
+                            onOpenPending = { selectedTab = VpnTab.PENDING },
+                            onOpenActivity = { selectedTab = VpnTab.ACTIVITY }
+                        )
+                        VpnTab.APPS -> AppsTab(
+                            apps = apps,
+                            currentProfile = state.profile,
+                            onRefresh = onRefreshApps,
+                            onSetAppPolicy = onSetAppPolicy,
+                            onOpenApp = { selectedAppDetail = it }
+                        )
+                        VpnTab.PENDING -> PendingTab(
+                            pending = pending,
+                            onResolve = onResolvePending,
+                            onClearAll = onClearPending
+                        )
+                        VpnTab.ACTIVITY -> ActivityAndRulesTab(
+                            logs = logs,
+                            globalRules = globalRules,
+                            onQuickRule = { log, allow ->
+                                val host = log.serverHost ?: log.serverIp
+                                val pkgs = listOf(log.pkgKey)
+                                val act = if (allow) RuleAction.ALLOW else RuleAction.DENY
+                                onAddCustomRule(pkgs, log.appName, host, log.serverPort, log.protocol, act, act, 0)
+                            },
+                            onAddGlobalRule = { host, port, proto, wifi, mobile, isPre ->
+                                onAddCustomRule(listOf("*"), "Global", host, port, proto, wifi, mobile, if (isPre) -10 else 10)
+                            },
+                            onDeleteRule = onDeleteRule
+                        )
+                    }
+                }
+
+                // Sleek Apple-Style Bottom Pill Bar
+                BottomNavBar(
+                    selectedTab = selectedTab,
+                    pendingCount = pending.size,
+                    onSelect = { selectedTab = it }
+                )
+            }
+        }
+    }
+
+    if (showSettingsSheet) {
+        VpnSettingsDialog(
+            state = state,
+            onDismiss = { showSettingsSheet = false },
+            onUpdateDenyMode = onUpdateDenyMode,
+            onUpdateFilterUdp = onUpdateFilterUdp,
+            onUpdateBlockIpv6 = onUpdateBlockIpv6,
+            onUpdateDnsSniffing = onUpdateDnsSniffing,
+            onUpdateAutoStart = onUpdateAutoStart,
+            onExportJson = onExportJson,
+            onImportJson = onImportJson
+        )
+    }
+}
+
+@Composable
+private fun ShieldOverviewTab(
+    state: VpnRuntimeState,
+    pendingCount: Int,
+    recentLogs: List<AccessLogItem>,
+    onToggleVpn: () -> Unit,
+    onOpenPending: () -> Unit,
+    onOpenActivity: () -> Unit
+) {
+    val ringColor by animateColorAsState(
+        targetValue = if (state.isRunning) VpnPalette.AppleGreen else VpnPalette.TextTertiary,
+        label = "ring"
+    )
+    val btnBg by animateColorAsState(
+        targetValue = if (state.isRunning) VpnPalette.AppleGreen.copy(alpha = 0.14f) else VpnPalette.SurfaceElevated,
+        label = "bg"
+    )
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Hero Power Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = VpnPalette.SurfaceCard,
+                border = BorderStroke(1.dp, if (state.isRunning) VpnPalette.AppleGreen.copy(alpha = 0.3f) else VpnPalette.Hairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp, horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(CircleShape)
+                            .background(btnBg)
+                            .border(2.dp, ringColor, CircleShape)
+                            .clickable { onToggleVpn() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ShieldVectorIcon(
+                            tint = if (state.isRunning) VpnPalette.AppleGreen else VpnPalette.TextSecondary,
+                            checked = state.isRunning,
+                            size = 46.dp
+                        )
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+
+                    Text(
+                        text = if (state.isRunning) "Protection Active" else if (state.isStarting) "Starting..." else "Protection Off",
+                        color = VpnPalette.TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Text(
+                        text = if (state.isRunning) {
+                            "${state.activeFlows} active flows • ${state.profile.label} ruleset"
+                        } else {
+                            "Tap shield to route & filter device traffic locally"
+                        },
+                        color = VpnPalette.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        // Pending Alert Banner (only shown when > 0)
+        if (pendingCount > 0) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = VpnPalette.AppleAmber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, VpnPalette.AppleAmber.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onOpenPending() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$pendingCount Connection${if (pendingCount == 1) "" else "s"} Waiting",
+                                color = VpnPalette.AppleAmber,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Tap to allow or block unknown requests",
+                                color = VpnPalette.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Icon(
+                            Icons.Default.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = VpnPalette.AppleAmber
+                        )
+                    }
+                }
+            }
+        }
+
+        // Clean 3-Metric Row
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MetricCard(
+                    title = "Allowed",
+                    value = state.allowedCount.toString(),
+                    accent = VpnPalette.AppleGreen,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricCard(
+                    title = "Blocked",
+                    value = state.blockedCount.toString(),
+                    accent = VpnPalette.AppleRed,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricCard(
+                    title = "Traffic",
+                    value = formatBytes(state.bytesOut + state.bytesIn),
+                    accent = VpnPalette.AppleBlue,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Recent Activity Preview
+        if (recentLogs.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Recent Activity",
+                        color = VpnPalette.TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "See All",
+                        color = VpnPalette.AppleBlue,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { onOpenActivity() }
+                    )
+                }
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, VpnPalette.Hairline)
+                ) {
+                    Column {
+                        recentLogs.forEachIndexed { idx, log ->
+                            AccessLogCompactRow(log)
+                            if (idx < recentLogs.lastIndex) {
+                                HorizontalDivider(color = VpnPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppsTab(
+    apps: List<AppPolicyItem>,
+    currentProfile: NetworkProfile,
+    onRefresh: () -> Unit,
+    onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
+    onOpenApp: (AppPolicyItem) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var filterMode by remember { mutableStateOf(0) } // 0=All, 1=Allowed, 2=Blocked, 3=System
+
+    val filtered = remember(apps, query, filterMode, currentProfile) {
+        val q = query.trim()
+        apps.filter { app ->
+            val matchesQuery = q.isEmpty() || app.appName.contains(q, true) || app.leaderPkg.contains(q, true)
+            val activeAct = if (currentProfile == NetworkProfile.WIFI) app.wifiAction else app.mobileAction
+            val matchesFilter = when (filterMode) {
+                1 -> activeAct == RuleAction.ALLOW
+                2 -> activeAct == RuleAction.DENY
+                3 -> app.isSystem
+                else -> !app.isSystem || app.wifiAction != RuleAction.NONE || app.mobileAction != RuleAction.NONE || app.customRules.isNotEmpty()
+            }
+            matchesQuery && matchesFilter
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Search Pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = VpnPalette.SurfaceCard,
+                border = BorderStroke(1.dp, VpnPalette.Hairline),
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = VpnPalette.TextTertiary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = VpnPalette.TextPrimary, fontSize = 14.sp),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(VpnPalette.AppleBlue),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (query.isEmpty()) Text("Search apps", color = VpnPalette.TextTertiary, fontSize = 14.sp)
+                            inner()
+                        }
+                    )
+                    if (query.isNotEmpty()) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Clear",
+                            tint = VpnPalette.TextSecondary,
+                            modifier = Modifier.size(16.dp).clickable { query = "" }
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = VpnPalette.SurfaceCard,
+                border = BorderStroke(1.dp, VpnPalette.Hairline),
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).clickable { onRefresh() }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = VpnPalette.TextSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        // Segmented Filter Pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("Apps", "Allowed", "Blocked", "System").forEachIndexed { idx, label ->
+                val selected = filterMode == idx
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (selected) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                    border = if (selected) null else BorderStroke(1.dp, VpnPalette.Hairline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { filterMode = idx }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else VpnPalette.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(filtered, key = { "${it.uid}_${it.leaderPkg}" }) { app ->
+                AppPolicyRow(
+                    app = app,
+                    onToggleWifi = {
+                        val next = cycleAction(app.wifiAction)
+                        onSetAppPolicy(app, NetworkProfile.WIFI, next)
+                    },
+                    onToggleMobile = {
+                        val next = cycleAction(app.mobileAction)
+                        onSetAppPolicy(app, NetworkProfile.MOBILE, next)
+                    },
+                    onClick = { onOpenApp(app) }
+                )
+            }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun AppPolicyRow(
+    app: AppPolicyItem,
+    onToggleWifi: () -> Unit,
+    onToggleMobile: () -> Unit,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = VpnPalette.SurfaceCard,
+        border = BorderStroke(1.dp, VpnPalette.Hairline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppAvatar(app.iconBitmap, app.appName, 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = app.appName,
+                    color = VpnPalette.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val sub = if (app.customRules.isNotEmpty()) {
+                    "${app.customRules.size} custom rule${if (app.customRules.size == 1) "" else "s"}"
+                } else {
+                    app.leaderPkg
+                }
+                Text(
+                    text = sub,
+                    color = if (app.customRules.isNotEmpty()) VpnPalette.AppleBlue else VpnPalette.TextTertiary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                ActionToggleChip(label = "Wi-Fi", action = app.wifiAction, onClick = onToggleWifi)
+                ActionToggleChip(label = "Cell", action = app.mobileAction, onClick = onToggleMobile)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionToggleChip(label: String, action: RuleAction, onClick: () -> Unit) {
+    val bg = when (action) {
+        RuleAction.ALLOW -> VpnPalette.AppleGreen.copy(alpha = 0.16f)
+        RuleAction.DENY -> VpnPalette.AppleRed.copy(alpha = 0.16f)
+        RuleAction.NONE -> VpnPalette.SurfaceElevated
+    }
+    val fg = when (action) {
+        RuleAction.ALLOW -> VpnPalette.AppleGreen
+        RuleAction.DENY -> VpnPalette.AppleRed
+        RuleAction.NONE -> VpnPalette.TextTertiary
+    }
+    val iconTxt = when (action) {
+        RuleAction.ALLOW -> "✓"
+        RuleAction.DENY -> "✕"
+        RuleAction.NONE -> "•"
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(0.8.dp, fg.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(iconTxt, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = fg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun AppDetailScreen(
+    app: AppPolicyItem,
+    onBack: () -> Unit,
+    onSetPolicy: (NetworkProfile?, RuleAction) -> Unit,
+    onAddRule: (host: String, port: Int, proto: Int, wifi: RuleAction, mobile: RuleAction) -> Unit,
+    onDeleteRule: (Long) -> Unit
+) {
+    var showAddRuleDialog by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = VpnPalette.AppleBlue)
+            }
+            AppAvatar(app.iconBitmap, app.appName, 36.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(app.appName, color = VpnPalette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(app.leaderPkg, color = VpnPalette.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = { showAddRuleDialog = true }) {
+                Icon(Icons.Default.Add, contentDescription = "Add Rule", tint = VpnPalette.AppleBlue)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Text("Default Policy", color = VpnPalette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, VpnPalette.Hairline)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        PolicySelectorRow(
+                            title = "Wi-Fi",
+                            action = app.wifiAction,
+                            onSelect = { onSetPolicy(NetworkProfile.WIFI, it) }
+                        )
+                        HorizontalDivider(color = VpnPalette.Hairline, thickness = 0.5.dp)
+                        PolicySelectorRow(
+                            title = "Cellular",
+                            action = app.mobileAction,
+                            onSelect = { onSetPolicy(NetworkProfile.MOBILE, it) }
+                        )
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Custom Exceptions", color = VpnPalette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "+ Add Rule",
+                        color = VpnPalette.AppleBlue,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { showAddRuleDialog = true }
+                    )
+                }
+            }
+
+            if (app.customRules.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = VpnPalette.SurfaceCard,
+                        border = BorderStroke(1.dp, VpnPalette.Hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "No per-host or port rules yet. Custom rules override the app's default policy.",
+                            color = VpnPalette.TextTertiary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                items(app.customRules, key = { it.id }) { rule ->
+                    RuleCard(rule = rule, onDelete = { onDeleteRule(rule.id) })
+                }
+            }
+        }
+    }
+
+    if (showAddRuleDialog) {
+        AddRuleDialog(
+            title = "Rule for ${app.appName}",
+            showPrePostChoice = false,
+            onDismiss = { showAddRuleDialog = false },
+            onConfirm = { host, port, proto, wifi, mobile, _ ->
+                onAddRule(host, port, proto, wifi, mobile)
+                showAddRuleDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun PolicySelectorRow(title: String, action: RuleAction, onSelect: (RuleAction) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = VpnPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                Triple(RuleAction.NONE, "Ask", VpnPalette.TextSecondary),
+                Triple(RuleAction.ALLOW, "Allow", VpnPalette.AppleGreen),
+                Triple(RuleAction.DENY, "Block", VpnPalette.AppleRed)
+            ).forEach { (act, lbl, tint) ->
+                val sel = action == act
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (sel) tint.copy(alpha = 0.2f) else VpnPalette.SurfaceElevated,
+                    border = BorderStroke(1.dp, if (sel) tint else VpnPalette.Hairline),
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onSelect(act) }
+                ) {
+                    Text(
+                        text = lbl,
+                        color = if (sel) tint else VpnPalette.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingTab(
+    pending: List<PendingConnection>,
+    onResolve: (PendingConnection, Boolean, Boolean) -> Unit,
+    onClearAll: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${pending.size} Pending Request${if (pending.size == 1) "" else "s"}",
+                color = VpnPalette.TextSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (pending.isNotEmpty()) {
+                Text(
+                    "Clear All",
+                    color = VpnPalette.AppleRed,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable { onClearAll() }
+                )
+            }
+        }
+
+        if (pending.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ShieldVectorIcon(tint = VpnPalette.TextTertiary, checked = true, size = 40.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text("No Pending Requests", color = VpnPalette.TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("New unconfigured connections appear here", color = VpnPalette.TextTertiary, fontSize = 12.sp)
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(pending, key = { it.id }) { item ->
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = VpnPalette.SurfaceCard,
+                        border = BorderStroke(1.dp, VpnPalette.Hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.appName, color = VpnPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val dest = if (!item.serverHost.isNullOrBlank()) "${item.serverHost}:${item.serverPort}" else "${item.serverIp}:${item.serverPort}"
+                                    Text(
+                                        text = "${if (item.protocol == 17) "UDP" else "TCP"} • $dest",
+                                        color = VpnPalette.AppleBlue,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!item.serverHost.isNullOrBlank()) {
+                                        Text(item.serverIp, color = VpnPalette.TextTertiary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onResolve(item, false, false) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleRed.copy(alpha = 0.16f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(vertical = 8.dp),
+                                    modifier = Modifier.weight(1f).height(36.dp)
+                                ) {
+                                    Text("Block", color = VpnPalette.AppleRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Button(
+                                    onClick = { onResolve(item, true, false) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleGreen.copy(alpha = 0.16f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(vertical = 8.dp),
+                                    modifier = Modifier.weight(1f).height(36.dp)
+                                ) {
+                                    Text("Allow Host", color = VpnPalette.AppleGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Button(
+                                    onClick = { onResolve(item, true, true) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleBlue.copy(alpha = 0.18f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(vertical = 8.dp),
+                                    modifier = Modifier.weight(1f).height(36.dp)
+                                ) {
+                                    Text("Allow App", color = VpnPalette.AppleBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityAndRulesTab(
+    logs: List<AccessLogItem>,
+    globalRules: List<FirewallRule>,
+    onQuickRule: (AccessLogItem, Boolean) -> Unit,
+    onAddGlobalRule: (host: String, port: Int, proto: Int, wifi: RuleAction, mobile: RuleAction, isPre: Boolean) -> Unit,
+    onDeleteRule: (Long) -> Unit
+) {
+    var mode by remember { mutableStateOf(0) } // 0 = Live Feed, 1 = Global Rules
+    var selectedLog by remember { mutableStateOf<AccessLogItem?>(null) }
+    var showAddGlobal by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("Live Feed", "Global Rules").forEachIndexed { idx, lbl ->
+                val sel = mode == idx
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (sel) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                    border = if (sel) null else BorderStroke(1.dp, VpnPalette.Hairline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { mode = idx }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(lbl, color = if (sel) Color.White else VpnPalette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            if (mode == 1) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, VpnPalette.Hairline),
+                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).clickable { showAddGlobal = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Add, contentDescription = "Add Global", tint = VpnPalette.AppleBlue, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        if (mode == 0) {
+            if (logs.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No traffic logged yet", color = VpnPalette.TextTertiary, fontSize = 14.sp)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(logs, key = { it.id }) { log ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = VpnPalette.SurfaceCard,
+                            border = BorderStroke(1.dp, VpnPalette.Hairline),
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { selectedLog = log }
+                        ) {
+                            AccessLogCompactRow(log)
+                        }
+                    }
+                }
+            }
+        } else {
+            if (globalRules.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("No Global Pre/Post Rules", color = VpnPalette.TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Tap + to block domains or IPs across all apps", color = VpnPalette.TextTertiary, fontSize = 12.sp)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(globalRules, key = { it.id }) { rule ->
+                        RuleCard(rule = rule, onDelete = { onDeleteRule(rule.id) })
+                    }
+                }
+            }
+        }
+    }
+
+    selectedLog?.let { log ->
+        AlertDialog(
+            onDismissRequest = { selectedLog = null },
+            containerColor = VpnPalette.SurfaceElevated,
+            title = { Text(log.appName, color = VpnPalette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(log.serverHost ?: log.serverIp, color = VpnPalette.AppleBlue, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                    Text("${if (log.protocol == 17) "UDP" else "TCP"} • ${log.serverIp}:${log.serverPort}", color = VpnPalette.TextSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { onQuickRule(log, false); selectedLog = null }) {
+                        Text("Block Host", color = VpnPalette.AppleRed, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = { onQuickRule(log, true); selectedLog = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleGreen)
+                    ) {
+                        Text("Allow Host", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedLog = null }) {
+                    Text("Close", color = VpnPalette.TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showAddGlobal) {
+        AddRuleDialog(
+            title = "Global Rule (All Apps)",
+            showPrePostChoice = true,
+            onDismiss = { showAddGlobal = false },
+            onConfirm = { host, port, proto, wifi, mobile, isPre ->
+                onAddGlobalRule(host, port, proto, wifi, mobile, isPre)
+                showAddGlobal = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun RuleCard(rule: FirewallRule, onDelete: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = VpnPalette.SurfaceCard,
+        border = BorderStroke(1.dp, VpnPalette.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (rule.pkgKey == "*") {
+                        val badge = if (rule.priority < 0) "PRE" else "POST"
+                        Surface(shape = RoundedCornerShape(6.dp), color = VpnPalette.AppleBlue.copy(alpha = 0.16f)) {
+                            Text(badge, color = VpnPalette.AppleBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
+                    Text(
+                        text = rule.hostPattern,
+                        color = VpnPalette.TextPrimary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val portStr = if (rule.port == -1) "Any port" else "Port ${rule.port}"
+                val protoStr = when (rule.protocol) {
+                    6 -> "TCP"
+                    17 -> "UDP"
+                    else -> "TCP/UDP"
+                }
+                Text(
+                    text = "$protoStr • $portStr • Wi-Fi: ${rule.wifiAction.name} • Cell: ${rule.mobileAction.name}",
+                    color = VpnPalette.TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = VpnPalette.AppleRed, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessLogCompactRow(log: AccessLogItem) {
+    val timeStr = remember(log.timestamp) {
+        SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(log.timestamp))
+    }
+    val dotColor = when (log.decision) {
+        FilterDecision.ALLOW -> VpnPalette.AppleGreen
+        FilterDecision.DENY -> VpnPalette.AppleRed
+        else -> VpnPalette.AppleAmber
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(log.appName, color = VpnPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val dest = if (!log.serverHost.isNullOrBlank()) "${log.serverHost}:${log.serverPort}" else "${log.serverIp}:${log.serverPort}"
+            Text(dest, color = VpnPalette.TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(timeStr, color = VpnPalette.TextTertiary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Text(if (log.protocol == 17) "UDP" else "TCP", color = VpnPalette.TextTertiary, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun BottomNavBar(
+    selectedTab: VpnTab,
+    pendingCount: Int,
+    onSelect: (VpnTab) -> Unit
+) {
+    Surface(
+        color = VpnPalette.SurfaceCard,
+        border = BorderStroke(0.8.dp, VpnPalette.Hairline),
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VpnTab.values().forEach { tab ->
+                val selected = selectedTab == tab
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (selected) VpnPalette.SurfaceElevated else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSelect(tab) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tab.title,
+                            color = if (selected) VpnPalette.AppleBlue else VpnPalette.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                        if (tab == VpnTab.PENDING && pendingCount > 0) {
+                            Spacer(Modifier.width(5.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(VpnPalette.AppleAmber)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (pendingCount > 99) "99+" else pendingCount.toString(),
+                                    color = Color.Black,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddRuleDialog(
+    title: String,
+    showPrePostChoice: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (host: String, port: Int, proto: Int, wifi: RuleAction, mobile: RuleAction, isPre: Boolean) -> Unit
+) {
+    var host by remember { mutableStateOf("*") }
+    var portStr by remember { mutableStateOf("*") }
+    var proto by remember { mutableStateOf(0) } // 0=All, 6=TCP, 17=UDP
+    var wifiAct by remember { mutableStateOf(RuleAction.DENY) }
+    var mobileAct by remember { mutableStateOf(RuleAction.DENY) }
+    var isPre by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = VpnPalette.SurfaceElevated,
+        title = { Text(title, color = VpnPalette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("Host / IP / Wildcard (e.g. *.ads.com, *)") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = VpnPalette.TextPrimary, unfocusedTextColor = VpnPalette.TextPrimary)
+                )
+                OutlinedTextField(
+                    value = portStr,
+                    onValueChange = { portStr = it },
+                    label = { Text("Port (* for any, or e.g. 443)") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = VpnPalette.TextPrimary, unfocusedTextColor = VpnPalette.TextPrimary)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "Any", 6 to "TCP", 17 to "UDP").forEach { (p, lbl) ->
+                        val sel = proto == p
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (sel) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { proto = p }
+                        ) {
+                            Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                Text(lbl, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+                PolicySelectorRow("Wi-Fi", wifiAct) { wifiAct = it }
+                PolicySelectorRow("Cellular", mobileAct) { mobileAct = it }
+                if (showPrePostChoice) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(true to "Pre-Filter (Priority)", false to "Post-Filter (Fallback)").forEach { (pre, lbl) ->
+                            val sel = isPre == pre
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { isPre = pre }
+                            ) {
+                                Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    Text(lbl, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val p = if (portStr.trim() == "*" || portStr.isBlank()) -1 else portStr.trim().toIntOrNull() ?: -1
+                    onConfirm(host.trim().ifEmpty { "*" }, p, proto, wifiAct, mobileAct, isPre)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleBlue)
+            ) {
+                Text("Save Rule", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = VpnPalette.TextSecondary) }
+        }
+    )
+}
+
+@Composable
+private fun VpnSettingsDialog(
+    state: VpnRuntimeState,
+    onDismiss: () -> Unit,
+    onUpdateDenyMode: (DenyMode) -> Unit,
+    onUpdateFilterUdp: (Boolean) -> Unit,
+    onUpdateBlockIpv6: (Boolean) -> Unit,
+    onUpdateDnsSniffing: (Boolean) -> Unit,
+    onUpdateAutoStart: (Boolean) -> Unit,
+    onExportJson: () -> Unit,
+    onImportJson: (String) -> Unit
+) {
+    var importText by remember { mutableStateOf("") }
+    var showImportBox by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = VpnPalette.SurfaceElevated,
+        title = { Text("Engine Settings", color = VpnPalette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Deny Behavior", color = VpnPalette.TextPrimary, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DenyMode.values().forEach { m ->
+                            val sel = state.denyMode == m
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) VpnPalette.AppleBlue else VpnPalette.SurfaceCard,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onUpdateDenyMode(m) }
+                            ) {
+                                Text(m.label, color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                            }
+                        }
+                    }
+                }
+                SettingSwitchRow("Filter UDP Traffic", state.filterUdp, onUpdateFilterUdp)
+                SettingSwitchRow("Capture & Filter IPv6", state.blockIpv6, onUpdateBlockIpv6)
+                SettingSwitchRow("Live DNS Domain Sniffing", state.dnsSniffing, onUpdateDnsSniffing)
+                SettingSwitchRow("Auto-Start with Omni", state.autoStartVpn, onUpdateAutoStart)
+
+                HorizontalDivider(color = VpnPalette.Hairline)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
+                        Text("Copy Rules", color = VpnPalette.AppleBlue, fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = { showImportBox = !showImportBox }, modifier = Modifier.weight(1f)) {
+                        Text("Import JSON", color = VpnPalette.AppleBlue, fontSize = 12.sp)
+                    }
+                }
+                if (showImportBox) {
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it },
+                        label = { Text("Paste exported JSON") },
+                        maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = VpnPalette.TextPrimary, unfocusedTextColor = VpnPalette.TextPrimary)
+                    )
+                    Button(
+                        onClick = { if (importText.isNotBlank()) { onImportJson(importText); showImportBox = false } },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleBlue)
+                    ) { Text("Apply Imported Rules") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done", color = VpnPalette.AppleBlue, fontWeight = FontWeight.SemiBold) }
+        }
+    )
+}
+
+@Composable
+private fun SettingSwitchRow(label: String, checked: Boolean, onChanged: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = VpnPalette.TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChanged,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = VpnPalette.AppleGreen)
+        )
+    }
+}
+
+@Composable
+private fun ProfileBadge(profile: NetworkProfile, isRunning: Boolean) {
+    val dotColor = if (!isRunning) VpnPalette.TextTertiary else if (profile == NetworkProfile.WIFI) VpnPalette.AppleBlue else VpnPalette.AppleGreen
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = VpnPalette.SurfaceCard,
+        border = BorderStroke(1.dp, VpnPalette.Hairline)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+            Text(profile.label, color = VpnPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun MetricCard(title: String, value: String, accent: Color, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = VpnPalette.SurfaceCard,
+        border = BorderStroke(1.dp, VpnPalette.Hairline),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(title, color = VpnPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(4.dp))
+            Text(value, color = accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun AppAvatar(bitmap: Bitmap?, name: String, size: Dp) {
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size).clip(RoundedCornerShape(11.dp))
+        )
+    } else {
+        val letter = name.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Brush.linearGradient(listOf(VpnPalette.SurfaceElevated, Color(0xFF282B36)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(letter, color = VpnPalette.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun ShieldVectorIcon(tint: Color, checked: Boolean, size: Dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val shield = Path().apply {
+            moveTo(w * 0.50f, h * 0.08f)
+            lineTo(w * 0.86f, h * 0.22f)
+            lineTo(w * 0.86f, h * 0.48f)
+            cubicTo(w * 0.86f, h * 0.72f, w * 0.68f, h * 0.87f, w * 0.50f, h * 0.94f)
+            cubicTo(w * 0.32f, h * 0.87f, w * 0.14f, h * 0.72f, w * 0.14f, h * 0.48f)
+            lineTo(w * 0.14f, h * 0.22f)
+            close()
+        }
+        drawPath(
+            path = shield,
+            color = tint,
+            style = Stroke(width = w * 0.075f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        if (checked) {
+            val tick = Path().apply {
+                moveTo(w * 0.34f, h * 0.51f)
+                lineTo(w * 0.46f, h * 0.63f)
+                lineTo(w * 0.68f, h * 0.39f)
+            }
+            drawPath(
+                path = tick,
+                color = tint,
+                style = Stroke(width = w * 0.08f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+private fun cycleAction(cur: RuleAction): RuleAction = when (cur) {
+    RuleAction.NONE -> RuleAction.ALLOW
+    RuleAction.ALLOW -> RuleAction.DENY
+    RuleAction.DENY -> RuleAction.NONE
+}
+
+private fun formatBytes(bytes: Long): String {
+    return when {
+        bytes < 1024L -> "${bytes}B"
+        bytes < 1024L * 1024L -> "${bytes / 1024L}KB"
+        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1fMB", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.2fGB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+}
