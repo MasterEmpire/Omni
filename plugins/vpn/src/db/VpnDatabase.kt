@@ -5,15 +5,23 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.omni.plugin.vpn.engine.DnsSniffer
+import com.omni.plugin.vpn.model.AppUsageStats
+import com.omni.plugin.vpn.model.BundleCycleMode
 import com.omni.plugin.vpn.model.DenyMode
 import com.omni.plugin.vpn.model.FilterDecision
 import com.omni.plugin.vpn.model.FirewallRule
 import com.omni.plugin.vpn.model.NetworkProfile
 import com.omni.plugin.vpn.model.PendingConnection
 import com.omni.plugin.vpn.model.RuleAction
+import com.omni.plugin.vpn.model.UsageHistoryCycle
+import com.omni.plugin.vpn.model.UsageTimeframe
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class NonPkgEntry(val pkgKey: String, val appName: String, val uid: Int)
 
@@ -85,11 +93,29 @@ object ServerPatternUtil {
 class VpnDatabase(private val context: Context, dataDirPath: String) {
 
     private val prefs = context.applicationContext.getSharedPreferences("omni_vpn_prefs", Context.MODE_PRIVATE)
-    private val dbFile = File(dataDirPath, "vpn_firewall.db").apply { parentFile?.mkdirs() }
+    private val dbFile = resolvePersistentDbFile(context.applicationContext, dataDirPath)
     private val helper = DbHelper(context.applicationContext, dbFile.absolutePath)
     @Volatile private var hostnameRulePresentCache: Boolean? = null
+    @Volatile private var vipCache: Set<String>? = null
 
-    private class DbHelper(ctx: Context, path: String) : SQLiteOpenHelper(ctx, path, null, 1) {
+    private fun resolvePersistentDbFile(appCtx: Context, legacyDirPath: String): File {
+        val protectedDb = appCtx.getDatabasePath("vpn_firewall.db").apply { parentFile?.mkdirs() }
+        val legacyDb = File(legacyDirPath, "vpn_firewall.db")
+        if (!protectedDb.exists() && legacyDb.exists()) {
+            try {
+                legacyDb.copyTo(protectedDb, overwrite = false)
+                for (suffix in listOf("-wal", "-shm", "-journal")) {
+                    val side = File(legacyDirPath, "vpn_firewall.db$suffix")
+                    if (side.exists()) {
+                        side.copyTo(File(protectedDb.absolutePath + suffix), overwrite = true)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        return protectedDb
+    }
+
+    private class DbHelper(ctx: Context, path: String) : SQLiteOpenHelper(ctx, path, null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 """
@@ -152,13 +178,67 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
                 )
                 """.trimIndent()
             )
+            createV2Tables(db)
             db.execSQL("CREATE INDEX idx_rules_pkg1 ON rules(pkg_key)")
             db.execSQL("CREATE INDEX idx_rules_pkg2 ON rules(pkg2)")
             db.execSQL("CREATE INDEX idx_rules_pkg3 ON rules(pkg3)")
             db.execSQL("CREATE INDEX idx_pend_pkg1 ON pending(pkg_key)")
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        private fun createV2Tables(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS vip_apps (
+                    pkg_key TEXT PRIMARY KEY,
+                    app_name TEXT NOT NULL,
+                    added_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS daily_usage (
+                    date_key TEXT NOT NULL,
+                    pkg_key TEXT NOT NULL,
+                    app_name TEXT NOT NULL,
+                    wifi_bytes INTEGER NOT NULL DEFAULT 0,
+                    mobile_bytes INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (date_key, pkg_key)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS usage_cycles (
+                    _id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    label TEXT NOT NULL,
+                    cycle_type TEXT NOT NULL,
+                    started_at INTEGER NOT NULL,
+                    ended_at INTEGER NOT NULL,
+                    wifi_bytes INTEGER NOT NULL,
+                    mobile_bytes INTEGER NOT NULL,
+                    top_apps_summary TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_usage(date_key)")
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) {
+                createV2Tables(db)
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val now = System.currentTimeMillis()
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO daily_usage (date_key, pkg_key, app_name, wifi_bytes, mobile_bytes, updated_at)
+                    SELECT ?, pkg_key, app_name, wifi_bytes, mobile_bytes, ? FROM app_usage
+                    """.trimIndent(),
+                    arrayOf(today, now)
+                )
+            }
+        }
     }
 
     // --- Settings ---
@@ -197,6 +277,111 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
 
     fun isAutoLockdownOnCap(): Boolean = prefs.getBoolean("auto_lockdown_cap", false)
     fun setAutoLockdownOnCap(enabled: Boolean) { prefs.edit().putBoolean("auto_lockdown_cap", enabled).apply() }
+    fun isAutoLockdownTriggered(): Boolean = prefs.getBoolean("auto_lockdown_triggered", false)
+    fun setAutoLockdownTriggered(triggered: Boolean) { prefs.edit().putBoolean("auto_lockdown_triggered", triggered).apply() }
+
+    fun getWifiCycleBytes(): Long = prefs.getLong("wifi_cycle_bytes", 0L)
+    fun setWifiCycleBytes(bytes: Long) { prefs.edit().putLong("wifi_cycle_bytes", bytes.coerceAtLeast(0L)).apply() }
+
+    fun getBundleCycleMode(): BundleCycleMode {
+        val raw = prefs.getString("bundle_cycle_mode", BundleCycleMode.DAILY.name)
+        return BundleCycleMode.values().firstOrNull { it.name == raw } ?: BundleCycleMode.DAILY
+    }
+
+    fun setBundleCycleMode(mode: BundleCycleMode) {
+        val prev = getBundleCycleMode()
+        prefs.edit().putString("bundle_cycle_mode", mode.name).apply()
+        if (prev != mode) {
+            prefs.edit()
+                .putString("active_cycle_key", currentCycleKey(mode))
+                .putLong("active_cycle_started_at", System.currentTimeMillis())
+                .apply()
+        }
+    }
+
+    private fun todayDateKey(timeMs: Long = System.currentTimeMillis()): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timeMs))
+    }
+
+    private fun daysAgoDateKey(daysAgo: Int): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -daysAgo)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    private fun currentCycleKey(mode: BundleCycleMode, timeMs: Long = System.currentTimeMillis()): String {
+        return when (mode) {
+            BundleCycleMode.DAILY -> todayDateKey(timeMs)
+            BundleCycleMode.WEEKLY -> {
+                val cal = Calendar.getInstance().apply {
+                    timeInMillis = timeMs
+                    firstDayOfWeek = Calendar.MONDAY
+                    set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+                }
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            }
+            BundleCycleMode.MANUAL -> "manual"
+        }
+    }
+
+    private fun formatCycleLabel(mode: BundleCycleMode, startedAt: Long, endedAt: Long): String {
+        val fmt = SimpleDateFormat("MMM d", Locale.US)
+        return when (mode) {
+            BundleCycleMode.DAILY -> SimpleDateFormat("EEE, MMM d", Locale.US).format(Date(startedAt))
+            BundleCycleMode.WEEKLY -> "Week of ${fmt.format(Date(startedAt))}"
+            BundleCycleMode.MANUAL -> "${fmt.format(Date(startedAt))} – ${fmt.format(Date(endedAt))}"
+        }
+    }
+
+    // --- VIP Emergency List ---
+    @Synchronized
+    fun getVipPackages(): Set<String> {
+        vipCache?.let { return it }
+        val set = HashSet<String>()
+        helper.readableDatabase.rawQuery("SELECT pkg_key FROM vip_apps", null).use { c ->
+            while (c.moveToNext()) {
+                set.add(c.getString(0))
+            }
+        }
+        vipCache = set
+        return set
+    }
+
+    @Synchronized
+    fun getVipCount(): Int = getVipPackages().size
+
+    fun isAnyPackageVip(packages: List<String>): Boolean {
+        if (packages.isEmpty()) return false
+        val set = getVipPackages()
+        return packages.any { set.contains(it) }
+    }
+
+    @Synchronized
+    fun setAppVip(packages: List<String>, appName: String, isVip: Boolean) {
+        val db = helper.writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            if (isVip) {
+                for (pkg in packages) {
+                    val cv = ContentValues().apply {
+                        put("pkg_key", pkg)
+                        put("app_name", appName)
+                        put("added_at", now)
+                    }
+                    db.insertWithOnConflict("vip_apps", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            } else {
+                for (pkg in packages) {
+                    db.delete("vip_apps", "pkg_key=?", arrayOf(pkg))
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        vipCache = null
+    }
 
     @Synchronized
     fun hasHostnameRules(): Boolean {
@@ -475,6 +660,11 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
         protocol: Int,
         dnsSniffer: DnsSniffer
     ): FilterDecision {
+        val lockdownActive = (profile == NetworkProfile.MOBILE && isCellularLockdown())
+        if (lockdownActive && !isAnyPackageVip(packages)) {
+            return FilterDecision.DENY
+        }
+
         val dnsEntry = dnsSniffer.peek(serverIp)
         val ipWildcards = ServerPatternUtil.expandIpWildcards(serverIp)
         val hostWildcards = if (dnsEntry?.state == DnsSniffer.State.VALID && !dnsEntry.hostname.isNullOrBlank()) {
@@ -552,8 +742,8 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
             return FilterDecision.ALLOW
         }
 
-        if (profile == NetworkProfile.MOBILE && isCellularLockdown()) {
-            return FilterDecision.DENY
+        if (lockdownActive) {
+            return if (isAnyPackageVip(packages)) FilterDecision.ALLOW else FilterDecision.DENY
         }
 
         // No rule matched -> check pending table
@@ -605,6 +795,7 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
         db.beginTransaction()
         try {
             val now = System.currentTimeMillis()
+            val today = todayDateKey(now)
             for ((pkg, triple) in usageDeltas) {
                 val appName = triple.first
                 val wifiDelta = triple.second
@@ -616,11 +807,25 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
                     INSERT INTO app_usage (pkg_key, app_name, wifi_bytes, mobile_bytes, updated_at)
                     VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT(pkg_key) DO UPDATE SET
+                        app_name = excluded.app_name,
                         wifi_bytes = wifi_bytes + excluded.wifi_bytes,
                         mobile_bytes = mobile_bytes + excluded.mobile_bytes,
                         updated_at = excluded.updated_at
                     """.trimIndent(),
                     arrayOf(pkg, appName, wifiDelta, mobDelta, now)
+                )
+
+                db.execSQL(
+                    """
+                    INSERT INTO daily_usage (date_key, pkg_key, app_name, wifi_bytes, mobile_bytes, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(date_key, pkg_key) DO UPDATE SET
+                        app_name = excluded.app_name,
+                        wifi_bytes = wifi_bytes + excluded.wifi_bytes,
+                        mobile_bytes = mobile_bytes + excluded.mobile_bytes,
+                        updated_at = excluded.updated_at
+                    """.trimIndent(),
+                    arrayOf(today, pkg, appName, wifiDelta, mobDelta, now)
                 )
             }
             db.setTransactionSuccessful()
@@ -630,8 +835,193 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
     }
 
     @Synchronized
+    fun getTodayTotalBytes(): Long {
+        val today = todayDateKey()
+        helper.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(wifi_bytes + mobile_bytes), 0) FROM daily_usage WHERE date_key=?",
+            arrayOf(today)
+        ).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+    }
+
+    @Synchronized
+    fun getUsageByTimeframe(timeframe: UsageTimeframe): List<AppUsageStats> {
+        val list = ArrayList<AppUsageStats>()
+        val sql: String
+        val args: Array<String>?
+        when (timeframe) {
+            UsageTimeframe.TODAY -> {
+                sql = "SELECT pkg_key, MAX(app_name), SUM(wifi_bytes), SUM(mobile_bytes) FROM daily_usage WHERE date_key=? GROUP BY pkg_key"
+                args = arrayOf(todayDateKey())
+            }
+            UsageTimeframe.WEEK -> {
+                sql = "SELECT pkg_key, MAX(app_name), SUM(wifi_bytes), SUM(mobile_bytes) FROM daily_usage WHERE date_key>=? GROUP BY pkg_key"
+                args = arrayOf(daysAgoDateKey(6))
+            }
+            UsageTimeframe.MONTH -> {
+                sql = "SELECT pkg_key, MAX(app_name), SUM(wifi_bytes), SUM(mobile_bytes) FROM daily_usage WHERE date_key>=? GROUP BY pkg_key"
+                args = arrayOf(daysAgoDateKey(29))
+            }
+            else -> {
+                sql = "SELECT pkg_key, MAX(app_name), SUM(wifi_bytes), SUM(mobile_bytes) FROM daily_usage GROUP BY pkg_key"
+                args = null
+            }
+        }
+        helper.readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                val wifi = c.getLong(2)
+                val mob = c.getLong(3)
+                if (wifi + mob <= 0L) continue
+                list.add(
+                    AppUsageStats(
+                        pkgKey = c.getString(0),
+                        appName = c.getString(1),
+                        totalWifiBytes = wifi,
+                        totalMobileBytes = mob
+                    )
+                )
+            }
+        }
+        return list.sortedWith(
+            compareByDescending<AppUsageStats> { it.totalBytes }
+                .thenBy { it.appName.lowercase() }
+        )
+    }
+
+    @Synchronized
+    fun getHistoryCycles(): List<UsageHistoryCycle> {
+        val out = ArrayList<UsageHistoryCycle>()
+        helper.readableDatabase.rawQuery(
+            "SELECT _id, label, cycle_type, started_at, ended_at, wifi_bytes, mobile_bytes, top_apps_summary FROM usage_cycles ORDER BY ended_at DESC LIMIT 60",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    UsageHistoryCycle(
+                        id = c.getLong(0),
+                        label = c.getString(1),
+                        cycleType = c.getString(2),
+                        startedAt = c.getLong(3),
+                        endedAt = c.getLong(4),
+                        wifiBytes = c.getLong(5),
+                        mobileBytes = c.getLong(6),
+                        topAppsSummary = c.getString(7)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun deleteHistoryCycle(id: Long) {
+        helper.writableDatabase.delete("usage_cycles", "_id=?", arrayOf(id.toString()))
+    }
+
+    /**
+     * Checks if the phone's local clock has crossed into a new Daily or Weekly cycle.
+     * Returns true if a rollover occurred (and auto-unlocks cap-triggered lockdown if needed).
+     */
+    @Synchronized
+    fun checkAndRolloverCycle(): Pair<Boolean, Boolean> {
+        val mode = getBundleCycleMode()
+        val now = System.currentTimeMillis()
+        val curKey = currentCycleKey(mode, now)
+        val savedKey = prefs.getString("active_cycle_key", null)
+        val savedStart = prefs.getLong("active_cycle_started_at", now)
+
+        if (savedKey == null) {
+            prefs.edit()
+                .putString("active_cycle_key", curKey)
+                .putLong("active_cycle_started_at", now)
+                .apply()
+            return false to false
+        }
+
+        if (mode == BundleCycleMode.MANUAL || savedKey == curKey) {
+            return false to false
+        }
+
+        archiveCycleInternal(mode, savedStart, now, curKey)
+        val unlockedLockdown = if (isAutoLockdownTriggered() && isCellularLockdown()) {
+            setCellularLockdown(false)
+            setAutoLockdownTriggered(false)
+            true
+        } else {
+            setAutoLockdownTriggered(false)
+            false
+        }
+        return true to unlockedLockdown
+    }
+
+    @Synchronized
+    fun archiveAndResetCycle(manual: Boolean = true) {
+        val mode = if (manual) BundleCycleMode.MANUAL else getBundleCycleMode()
+        val now = System.currentTimeMillis()
+        val savedStart = prefs.getLong("active_cycle_started_at", now)
+        val curKey = currentCycleKey(getBundleCycleMode(), now)
+        archiveCycleInternal(mode, savedStart, now, curKey)
+        if (isAutoLockdownTriggered() && isCellularLockdown()) {
+            setCellularLockdown(false)
+        }
+        setAutoLockdownTriggered(false)
+    }
+
+    private fun archiveCycleInternal(mode: BundleCycleMode, startedAt: Long, endedAt: Long, nextKey: String) {
+        val wifiTotal = getWifiCycleBytes()
+        val mobTotal = getMobileCycleBytes()
+        if (wifiTotal > 0L || mobTotal > 0L) {
+            val startDate = todayDateKey(startedAt)
+            val endDate = todayDateKey(endedAt)
+            val topList = ArrayList<String>(4)
+            helper.readableDatabase.rawQuery(
+                "SELECT app_name, SUM(wifi_bytes + mobile_bytes) AS tot FROM daily_usage WHERE date_key>=? AND date_key<=? GROUP BY pkg_key ORDER BY tot DESC LIMIT 3",
+                arrayOf(startDate, endDate)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0)
+                    val b = c.getLong(1)
+                    if (b > 0L) {
+                        val bStr = when {
+                            b < 1024L * 1024L -> "${b / 1024L}KB"
+                            b < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1fMB", b / (1024.0 * 1024.0))
+                            else -> String.format(Locale.US, "%.2fGB", b / (1024.0 * 1024.0 * 1024.0))
+                        }
+                        topList.add("$name ($bStr)")
+                    }
+                }
+            }
+            val cv = ContentValues().apply {
+                put("label", formatCycleLabel(mode, startedAt, endedAt))
+                put("cycle_type", mode.name)
+                put("started_at", startedAt)
+                put("ended_at", endedAt)
+                put("wifi_bytes", wifiTotal)
+                put("mobile_bytes", mobTotal)
+                put("top_apps_summary", topList.joinToString(" • ").ifEmpty { "No top apps" })
+            }
+            helper.writableDatabase.insert("usage_cycles", null, cv)
+        }
+
+        prefs.edit()
+            .putLong("mobile_cycle_bytes", 0L)
+            .putLong("wifi_cycle_bytes", 0L)
+            .putString("active_cycle_key", nextKey)
+            .putLong("active_cycle_started_at", endedAt)
+            .apply()
+    }
+
+    @Synchronized
     fun clearAppUsageHistory() {
         helper.writableDatabase.delete("app_usage", null, null)
+        helper.writableDatabase.delete("daily_usage", null, null)
+        helper.writableDatabase.delete("usage_cycles", null, null)
+        prefs.edit()
+            .putLong("mobile_cycle_bytes", 0L)
+            .putLong("wifi_cycle_bytes", 0L)
+            .putLong("active_cycle_started_at", System.currentTimeMillis())
+            .apply()
     }
     // --- Export / Import ---
     @Synchronized
