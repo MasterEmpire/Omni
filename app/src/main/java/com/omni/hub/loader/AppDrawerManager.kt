@@ -42,6 +42,8 @@ object AppDrawerManager {
         DrawerAliasSpec("sample_utility", "com.omni.hub.launcher.SampleUtilityAlias", "Sample Utility")
 ,
         DrawerAliasSpec("miron", "com.omni.hub.launcher.MironAlias", "Miron")
+,
+        DrawerAliasSpec("vpn", "com.omni.hub.launcher.VpnAlias", "VPN")
     )
 
     private val ALIAS_BY_PLUGIN = ALIAS_SPECS.associateBy { it.pluginId }
