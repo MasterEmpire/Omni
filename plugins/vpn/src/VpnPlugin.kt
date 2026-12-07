@@ -371,7 +371,10 @@ class VpnPlugin : PluginEntry() {
     }
 
     override fun onStop(context: Context) {
-        // Keep engine & notification action receiver active while VPN runs
+        // Persist latest usage counters immediately whenever the UI closes/backgrounds
+        ioExecutor.execute {
+            engine?.flushUsageNow()
+        }
     }
 
     override fun onSystemEvent(event: String, payload: Map<String, Any>) {
@@ -438,7 +441,11 @@ class VpnPlugin : PluginEntry() {
             cellularLockdown = database.isCellularLockdown(),
             mobileCapMb = database.getMobileCapMb(),
             mobileCycleBytes = engine?.getMobileCycleBytes() ?: database.getMobileCycleBytes(),
-            autoLockdownOnCap = database.isAutoLockdownOnCap()
+            autoLockdownOnCap = database.isAutoLockdownOnCap(),
+            vipCount = database.getVipCount(),
+            cycleMode = database.getBundleCycleMode(),
+            historyCycles = database.getHistoryCycles(),
+            todayBytes = database.getTodayTotalBytes()
         )
     }
 
@@ -486,9 +493,11 @@ class VpnPlugin : PluginEntry() {
         val attr = attribution ?: return
         val database = db ?: return
         ioExecutor.execute {
+            database.checkAndRolloverCycle()
             val loadedApps = attr.loadAllAppItems()
             val globals = database.getAllRules().filter { it.pkgKey == "*" }
             val pend = database.getPendingConnections()
+            val savedUsage = if (runtimeState.isRunning) null else database.getUsageByTimeframe(com.omni.plugin.vpn.model.UsageTimeframe.ALL_TIME)
             mainHandler.post {
                 appsState.clear()
                 appsState.addAll(loadedApps)
@@ -496,6 +505,9 @@ class VpnPlugin : PluginEntry() {
                 globalRulesState.addAll(globals)
                 pendingState.clear()
                 pendingState.addAll(pend)
+                if (savedUsage != null) {
+                    runtimeState = runtimeState.copy(appUsageList = savedUsage)
+                }
                 syncCountsIntoRuntimeState()
                 engine?.emitState()
             }
