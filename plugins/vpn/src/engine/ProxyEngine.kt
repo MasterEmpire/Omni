@@ -1,0 +1,973 @@
+package com.omni.plugin.vpn.engine
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.os.ParcelFileDescriptor
+import com.omni.hub.api.OmniLogger
+import com.omni.hub.api.VpnServiceHandle
+import com.omni.hub.api.VpnTunnelConfig
+import com.omni.plugin.vpn.db.VpnDatabase
+import com.omni.plugin.vpn.model.AccessLogItem
+import com.omni.plugin.vpn.model.DenyMode
+import com.omni.plugin.vpn.model.FilterDecision
+import com.omni.plugin.vpn.model.NetworkProfile
+import com.omni.plugin.vpn.model.VpnRuntimeState
+import com.omni.plugin.vpn.policy.AppAttribution
+import com.omni.plugin.vpn.policy.UidAppInfo
+import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.DatagramChannel
+import java.nio.channels.SelectionKey
+import java.nio.channels.Selector
+import java.nio.channels.SocketChannel
+import java.security.SecureRandom
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+class ProxyEngine(
+    private val context: Context,
+    private val db: VpnDatabase,
+    private val attribution: AppAttribution,
+    private val onStateUpdate: (VpnRuntimeState) -> Unit,
+    private val onPendingAdded: (String) -> Unit
+) {
+    private val rng = SecureRandom()
+    private val running = AtomicBoolean(false)
+    private var vpnHandle: VpnServiceHandle? = null
+    private var tunPfd: ParcelFileDescriptor? = null
+    private var selector: Selector? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    private val selectorQueue = ConcurrentLinkedQueue<() -> Unit>()
+    private val tunWriteQueue = LinkedBlockingQueue<ByteArray>()
+
+    private val tcpSessions = ConcurrentHashMap<FlowKey, TcpSession>()
+    private val udpSessions = ConcurrentHashMap<FlowKey, UdpSession>()
+
+    private val allowedCounter = AtomicLong(0L)
+    private val blockedCounter = AtomicLong(0L)
+    private val bytesOutCounter = AtomicLong(0L)
+    private val bytesInCounter = AtomicLong(0L)
+    private val logIdSeq = AtomicLong(1L)
+
+    @Volatile var currentProfile: NetworkProfile = attribution.resolveCurrentProfile()
+        private set
+
+    val accessLogs: MutableList<AccessLogItem> = Collections.synchronizedList(ArrayList())
+
+    val dnsSniffer = DnsSniffer { ip, hostname ->
+        if (!hostname.isNullOrBlank()) {
+            db.updatePendingHostname(ip, hostname)
+        }
+        requeryRules()
+    }
+
+    private enum class TcpState { PENDING, CONNECTING, ESTABLISHED, CLOSING }
+
+    private data class UnackedSegment(
+        val seqStart: Long,
+        val data: ByteArray,
+        var lastSentMs: Long,
+        var retries: Int = 0
+    )
+
+    private inner class TcpSession(
+        val key: FlowKey,
+        val ipVersion: Int,
+        val appIp: ByteArray,
+        val appPort: Int,
+        val srvIp: ByteArray,
+        val srvPort: Int,
+        val appInfo: UidAppInfo
+    ) {
+        var state: TcpState = TcpState.PENDING
+        var channel: SocketChannel? = null
+        var selKey: SelectionKey? = null
+
+        var rcvNxt: Long = 0L // Next expected seq from app
+        var iss: Long = (rng.nextInt() and 0x7FFFFFFF).toLong() + 1L
+        var sndUna: Long = iss
+        var sndNxt: Long = (iss + 1L) and 0xFFFFFFFFL
+        var appWindow: Int = 65535
+        var synAckSent: Boolean = false
+        var finFromApp: Boolean = false
+        var finSentToApp: Boolean = false
+        var finSeqToApp: Long = 0L
+
+        val appToSockBuf = ByteArrayOutputStream()
+        val unackedSegments = ArrayList<UnackedSegment>()
+        var unackedBytes: Int = 0
+        var lastActivityMs: Long = System.currentTimeMillis()
+        var synAckSentAtMs: Long = 0L
+    }
+
+    private inner class UdpSession(
+        val key: FlowKey,
+        val ipVersion: Int,
+        val appIp: ByteArray,
+        val appPort: Int,
+        val srvIp: ByteArray,
+        val srvPort: Int,
+        val appInfo: UidAppInfo
+    ) {
+        var channel: DatagramChannel? = null
+        var selKey: SelectionKey? = null
+        var lastActivityMs: Long = System.currentTimeMillis()
+        var lastAliveCheckMs: Long = System.currentTimeMillis()
+    }
+
+    fun start(handle: VpnServiceHandle): Boolean {
+        if (running.getAndSet(true)) return true
+        vpnHandle = handle
+
+        val blockV6 = db.isBlockIpv6()
+        val config = VpnTunnelConfig(
+            sessionName = "VPN",
+            ipv4Address = "10.0.8.1",
+            ipv4Prefix = 32,
+            ipv6Address = if (blockV6) "fd00:1:fd00:1:fd00:1:fd00:1" else null,
+            ipv6Prefix = 128,
+            mtu = 30000,
+            routesIpv4 = listOf("0.0.0.0" to 0),
+            routesIpv6 = if (blockV6) listOf("::" to 0) else emptyList()
+        )
+
+        val pfd = handle.establish(config)
+        if (pfd == null) {
+            running.set(false)
+            OmniLogger.log("VPN_ENGINE_ERR", "handle.establish() returned null")
+            emitState()
+            return false
+        }
+        tunPfd = pfd
+        currentProfile = attribution.resolveCurrentProfile()
+
+        netCallback = attribution.registerNetworkCallback { newProfile ->
+            if (newProfile != currentProfile) {
+                currentProfile = newProfile
+                OmniLogger.log("VPN_ENGINE", "Network profile switched -> ${newProfile.label}")
+                requeryRules()
+                emitState()
+            }
+        }
+
+        val sel = Selector.open()
+        selector = sel
+
+        Thread({ runSelectorLoop(sel) }, "vpn-nio-selector").start()
+        Thread({ runTunWriteLoop(pfd) }, "vpn-tun-writer").start()
+        Thread({ runTunReadLoop(pfd) }, "vpn-tun-reader").start()
+
+        OmniLogger.log("VPN_ENGINE", "Pure-Kotlin VPN engine started (profile=${currentProfile.label})")
+        emitState()
+        return true
+    }
+
+    fun stop() {
+        if (!running.getAndSet(false)) return
+        OmniLogger.log("VPN_ENGINE", "Stopping VPN engine...")
+
+        netCallback?.let { attribution.unregisterNetworkCallback(it) }
+        netCallback = null
+
+        tunWriteQueue.offer(ByteArray(0)) // poison pill
+
+        try {
+            selector?.wakeup()
+        } catch (_: Exception) {}
+
+        try {
+            tunPfd?.close()
+        } catch (_: Exception) {}
+        tunPfd = null
+
+        vpnHandle = null
+        emitState()
+    }
+
+    fun requeryRules() {
+        if (!running.get()) return
+        selectorQueue.offer {
+            val profile = currentProfile
+            val tcpIter = tcpSessions.values.iterator()
+            while (tcpIter.hasNext()) {
+                val s = tcpIter.next()
+                val decision = db.evaluateRule(profile, s.appInfo.packages, s.key.dstIpStr, s.srvPort, 6, dnsSniffer)
+                when (s.state) {
+                    TcpState.PENDING -> {
+                        if (decision == FilterDecision.ALLOW) {
+                            connectTcpSession(s)
+                        } else if (decision == FilterDecision.DENY) {
+                            sendTcpRst(s)
+                            closeTcpSession(s)
+                        }
+                    }
+                    TcpState.CONNECTING, TcpState.ESTABLISHED -> {
+                        if (decision == FilterDecision.DENY || decision == FilterDecision.PENDING_NEW || decision == FilterDecision.PENDING_DUP) {
+                            sendTcpRst(s)
+                            closeTcpSession(s)
+                        }
+                    }
+                    TcpState.CLOSING -> {}
+                }
+            }
+
+            if (db.isFilterUdp()) {
+                val udpIter = udpSessions.values.iterator()
+                while (udpIter.hasNext()) {
+                    val u = udpIter.next()
+                    if (u.srvPort == 53 && db.isDnsSniffing()) continue
+                    val decision = db.evaluateRule(profile, u.appInfo.packages, u.key.dstIpStr, u.srvPort, 17, dnsSniffer)
+                    if (decision != FilterDecision.ALLOW) {
+                        closeUdpSession(u)
+                    }
+                }
+            }
+            emitState()
+        }
+        try { selector?.wakeup() } catch (_: Exception) {}
+    }
+
+    fun emitState() {
+        onStateUpdate(
+            VpnRuntimeState(
+                isRunning = running.get(),
+                isStarting = false,
+                profile = currentProfile,
+                activeFlows = tcpSessions.size + udpSessions.size,
+                allowedCount = allowedCounter.get(),
+                blockedCount = blockedCounter.get(),
+                pendingCount = db.getPendingConnections().size,
+                bytesOut = bytesOutCounter.get(),
+                bytesIn = bytesInCounter.get(),
+                denyMode = db.getDenyMode(),
+                filterUdp = db.isFilterUdp(),
+                blockIpv6 = db.isBlockIpv6(),
+                dnsSniffing = db.isDnsSniffing(),
+                autoStartVpn = db.isAutoStart()
+            )
+        )
+    }
+
+    // ==================== TUN READ / WRITE LOOPS ====================
+
+    private fun runTunReadLoop(pfd: ParcelFileDescriptor) {
+        val fis = FileInputStream(pfd.fileDescriptor)
+        val buf = ByteArray(32768)
+        while (running.get()) {
+            try {
+                val n = fis.read(buf)
+                if (n < 0) break
+                if (n == 0) continue
+                val copy = buf.copyOf(n)
+                val pkt = PacketCodec.parse(copy, n) ?: continue
+                bytesOutCounter.addAndGet(pkt.payloadLength.toLong())
+                selectorQueue.offer { handleIncomingTunPacket(pkt) }
+                selector?.wakeup()
+            } catch (e: Exception) {
+                if (running.get()) {
+                    OmniLogger.log("VPN_READ_ERR", "TUN read ended: ${e.message}")
+                }
+                break
+            }
+        }
+        if (running.get()) {
+            stop()
+        }
+    }
+
+    private fun runTunWriteLoop(pfd: ParcelFileDescriptor) {
+        val fos = FileOutputStream(pfd.fileDescriptor)
+        while (running.get()) {
+            try {
+                val pkt = tunWriteQueue.take()
+                if (!running.get() || pkt.isEmpty()) break
+                fos.write(pkt)
+            } catch (_: InterruptedException) {
+                break
+            } catch (e: Exception) {
+                if (running.get()) {
+                    OmniLogger.log("VPN_WRITE_ERR", "TUN write failed: ${e.message}")
+                }
+                break
+            }
+        }
+    }
+
+    private fun writeToTun(packet: ByteArray) {
+        if (!running.get() || packet.isEmpty()) return
+        tunWriteQueue.offer(packet)
+    }
+
+    // ==================== NIO SELECTOR LOOP ====================
+
+    private fun runSelectorLoop(sel: Selector) {
+        var lastHousekeepMs = System.currentTimeMillis()
+        while (running.get()) {
+            try {
+                while (true) {
+                    val task = selectorQueue.poll() ?: break
+                    try { task() } catch (e: Exception) {
+                        OmniLogger.log("VPN_SEL_TASK_ERR", "Task error: ${e.message}")
+                    }
+                }
+
+                sel.select(200L)
+
+                val keys = sel.selectedKeys().iterator()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    keys.remove()
+                    if (!key.isValid) continue
+                    when (val att = key.attachment()) {
+                        is TcpSession -> handleTcpSelection(key, att)
+                        is UdpSession -> handleUdpSelection(key, att)
+                    }
+                }
+
+                val now = System.currentTimeMillis()
+                if (now - lastHousekeepMs >= 250L) {
+                    lastHousekeepMs = now
+                    runHousekeeping(now)
+                }
+            } catch (e: Exception) {
+                if (running.get()) {
+                    OmniLogger.log("VPN_SEL_ERR", "Selector error: ${e.message}")
+                }
+            }
+        }
+
+        tcpSessions.values.toList().forEach { closeTcpSession(it) }
+        udpSessions.values.toList().forEach { closeUdpSession(it) }
+        try { sel.close() } catch (_: Exception) {}
+    }
+
+    // ==================== PACKET DISPATCH ====================
+
+    private fun handleIncomingTunPacket(pkt: ParsedPacket) {
+        val key = FlowKey(pkt.ipVersion, pkt.protocol, pkt.srcIpStr, pkt.srcPort, pkt.dstIpStr, pkt.dstPort)
+        if (pkt.protocol == 6) {
+            val existing = tcpSessions[key]
+            if (existing != null) {
+                handleExistingTcpPacket(existing, pkt)
+                return
+            }
+            if (!pkt.isSyn || pkt.isAck) {
+                if (!pkt.isRst) {
+                    val rst = PacketCodec.buildTcpPacket(
+                        ipVersion = pkt.ipVersion,
+                        srcIp = pkt.dstIp,
+                        srcPort = pkt.dstPort,
+                        dstIp = pkt.srcIp,
+                        dstPort = pkt.srcPort,
+                        seqNum = pkt.ackNum,
+                        ackNum = 0L,
+                        flags = 0x04, // RST
+                        windowSize = 0
+                    )
+                    writeToTun(rst)
+                }
+                return
+            }
+            handleNewTcpSyn(key, pkt)
+        } else if (pkt.protocol == 17) {
+            val existing = udpSessions[key]
+            if (existing != null) {
+                existing.lastActivityMs = System.currentTimeMillis()
+                sendUdpPayload(existing, pkt)
+                return
+            }
+            handleNewUdpFlow(key, pkt)
+        }
+    }
+
+    private fun handleNewTcpSyn(key: FlowKey, pkt: ParsedPacket) {
+        val uid = attribution.resolveConnectionOwnerUid(6, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort)
+        val appInfo = attribution.resolveAppInfo(uid)
+        val decision = db.evaluateRule(currentProfile, appInfo.packages, pkt.dstIpStr, pkt.dstPort, 6, dnsSniffer)
+
+        recordLog(appInfo, pkt, decision)
+
+        when (decision) {
+            FilterDecision.ALLOW -> {
+                allowedCounter.incrementAndGet()
+                val s = TcpSession(key, pkt.ipVersion, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort, appInfo).apply {
+                    rcvNxt = (pkt.seqNum + 1L) and 0xFFFFFFFFL
+                    appWindow = pkt.windowSize.coerceAtLeast(1024)
+                }
+                tcpSessions[key] = s
+                connectTcpSession(s)
+            }
+            FilterDecision.DENY -> {
+                blockedCounter.incrementAndGet()
+                if (db.getDenyMode() == DenyMode.RST) {
+                    val rst = PacketCodec.buildTcpPacket(
+                        ipVersion = pkt.ipVersion,
+                        srcIp = pkt.dstIp,
+                        srcPort = pkt.dstPort,
+                        dstIp = pkt.srcIp,
+                        dstPort = pkt.srcPort,
+                        seqNum = 0L,
+                        ackNum = (pkt.seqNum + 1L) and 0xFFFFFFFFL,
+                        flags = 0x14, // RST + ACK
+                        windowSize = 0
+                    )
+                    writeToTun(rst)
+                }
+            }
+            FilterDecision.PENDING_NEW -> {
+                blockedCounter.incrementAndGet()
+                val host = dnsSniffer.peek(pkt.dstIpStr)?.hostname
+                db.addPending(
+                    packages = appInfo.packages,
+                    appName = appInfo.leaderAppName,
+                    allAppNames = appInfo.allAppNames,
+                    uid = uid,
+                    serverIp = pkt.dstIpStr,
+                    serverHost = host,
+                    serverPort = pkt.dstPort,
+                    localIp = pkt.srcIpStr,
+                    localPort = pkt.srcPort,
+                    protocol = 6
+                )
+                if (host == null && db.isDnsSniffing()) {
+                    dnsSniffer.startReverseLookup(pkt.dstIp, pkt.dstIpStr)
+                }
+                val s = TcpSession(key, pkt.ipVersion, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort, appInfo).apply {
+                    rcvNxt = (pkt.seqNum + 1L) and 0xFFFFFFFFL
+                    appWindow = pkt.windowSize.coerceAtLeast(1024)
+                    state = TcpState.PENDING
+                }
+                tcpSessions[key] = s
+                onPendingAdded(appInfo.leaderAppName)
+            }
+            FilterDecision.PENDING_DUP -> {
+                val s = TcpSession(key, pkt.ipVersion, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort, appInfo).apply {
+                    rcvNxt = (pkt.seqNum + 1L) and 0xFFFFFFFFL
+                    appWindow = pkt.windowSize.coerceAtLeast(1024)
+                    state = TcpState.PENDING
+                }
+                tcpSessions[key] = s
+            }
+            FilterDecision.WAIT_DNS -> {
+                dnsSniffer.startReverseLookup(pkt.dstIp, pkt.dstIpStr)
+                val s = TcpSession(key, pkt.ipVersion, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort, appInfo).apply {
+                    rcvNxt = (pkt.seqNum + 1L) and 0xFFFFFFFFL
+                    appWindow = pkt.windowSize.coerceAtLeast(1024)
+                    state = TcpState.PENDING
+                }
+                tcpSessions[key] = s
+            }
+        }
+        emitState()
+    }
+
+    private fun connectTcpSession(s: TcpSession) {
+        val sel = selector ?: return
+        val handle = vpnHandle ?: return
+        try {
+            s.state = TcpState.CONNECTING
+            val ch = SocketChannel.open()
+            ch.configureBlocking(false)
+            if (!handle.protectSocket(ch.socket())) {
+                ch.close()
+                sendTcpRst(s)
+                closeTcpSession(s)
+                return
+            }
+            s.channel = ch
+            val remote = InetSocketAddress(InetAddress.getByAddress(s.srvIp), s.srvPort)
+            val connectedNow = ch.connect(remote)
+            if (connectedNow) {
+                s.selKey = ch.register(sel, SelectionKey.OP_READ, s)
+                onTcpConnected(s)
+            } else {
+                s.selKey = ch.register(sel, SelectionKey.OP_CONNECT, s)
+            }
+        } catch (e: Exception) {
+            sendTcpRst(s)
+            closeTcpSession(s)
+        }
+    }
+
+    private fun onTcpConnected(s: TcpSession) {
+        s.state = TcpState.ESTABLISHED
+        s.synAckSent = true
+        s.synAckSentAtMs = System.currentTimeMillis()
+        val synAck = PacketCodec.buildTcpPacket(
+            ipVersion = s.ipVersion,
+            srcIp = s.srvIp,
+            srcPort = s.srvPort,
+            dstIp = s.appIp,
+            dstPort = s.appPort,
+            seqNum = s.iss,
+            ackNum = s.rcvNxt,
+            flags = 0x12, // SYN + ACK
+            windowSize = 65535,
+            includeSynMssOption = true
+        )
+        writeToTun(synAck)
+        s.selKey?.let { k ->
+            if (k.isValid) {
+                var ops = SelectionKey.OP_READ
+                if (s.appToSockBuf.size() > 0) ops = ops or SelectionKey.OP_WRITE
+                k.interestOps(ops)
+            }
+        }
+    }
+
+    private fun handleExistingTcpPacket(s: TcpSession, pkt: ParsedPacket) {
+        s.lastActivityMs = System.currentTimeMillis()
+        if (pkt.isRst) {
+            closeTcpSession(s)
+            return
+        }
+        if (pkt.isSyn && !pkt.isAck) {
+            if (s.state == TcpState.ESTABLISHED && s.synAckSent) {
+                // Retransmitted SYN -> re-send SYN+ACK
+                val synAck = PacketCodec.buildTcpPacket(
+                    ipVersion = s.ipVersion,
+                    srcIp = s.srvIp,
+                    srcPort = s.srvPort,
+                    dstIp = s.appIp,
+                    dstPort = s.appPort,
+                    seqNum = s.iss,
+                    ackNum = s.rcvNxt,
+                    flags = 0x12,
+                    windowSize = 65535,
+                    includeSynMssOption = true
+                )
+                writeToTun(synAck)
+            }
+            return
+        }
+        if (s.state != TcpState.ESTABLISHED) return
+
+        s.appWindow = pkt.windowSize.coerceAtLeast(1024)
+
+        if (pkt.isAck) {
+            val ackDiff = (pkt.ackNum - s.sndUna) and 0xFFFFFFFFL
+            if (ackDiff in 1L..0x7FFFFFFFL) {
+                s.sndUna = pkt.ackNum
+                val iter = s.unackedSegments.iterator()
+                while (iter.hasNext()) {
+                    val seg = iter.next()
+                    val segEnd = (seg.seqStart + seg.data.size.toLong()) and 0xFFFFFFFFL
+                    val rem = (segEnd - s.sndUna) and 0xFFFFFFFFL
+                    if (rem == 0L || rem > 0x7FFFFFFFL) {
+                        s.unackedBytes -= seg.data.size
+                        iter.remove()
+                    }
+                }
+                if (s.unackedBytes < 32768) {
+                    s.selKey?.let { k ->
+                        if (k.isValid) k.interestOps(k.interestOps() or SelectionKey.OP_READ)
+                    }
+                }
+                if (s.finSentToApp && ((s.finSeqToApp - s.sndUna) and 0xFFFFFFFFL) == 0L && s.finFromApp) {
+                    closeTcpSession(s)
+                    return
+                }
+            }
+        }
+
+        if (pkt.payloadLength > 0 && !s.finFromApp) {
+            val seqDiff = (s.rcvNxt - pkt.seqNum) and 0xFFFFFFFFL
+            if (seqDiff == 0L) {
+                s.appToSockBuf.write(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
+                s.rcvNxt = (s.rcvNxt + pkt.payloadLength.toLong()) and 0xFFFFFFFFL
+                sendTcpAck(s)
+                flushAppToSocket(s)
+            } else if (seqDiff in 1L until pkt.payloadLength.toLong()) {
+                val skip = seqDiff.toInt()
+                val newLen = pkt.payloadLength - skip
+                s.appToSockBuf.write(pkt.raw, pkt.payloadOffset + skip, newLen)
+                s.rcvNxt = (s.rcvNxt + newLen.toLong()) and 0xFFFFFFFFL
+                sendTcpAck(s)
+                flushAppToSocket(s)
+            } else {
+                // Out of order or duplicate -> re-ACK expected rcvNxt
+                sendTcpAck(s)
+            }
+        }
+
+        if (pkt.isFin && !s.finFromApp && pkt.seqNum == s.rcvNxt || (pkt.isFin && !s.finFromApp && ((pkt.seqNum + pkt.payloadLength.toLong()) and 0xFFFFFFFFL) == s.rcvNxt)) {
+            s.finFromApp = true
+            s.rcvNxt = (s.rcvNxt + 1L) and 0xFFFFFFFFL
+            sendTcpAck(s)
+            if (s.appToSockBuf.size() == 0) {
+                try { s.channel?.shutdownOutput() } catch (_: Exception) {}
+                if (s.finSentToApp) {
+                    closeTcpSession(s)
+                }
+            }
+        }
+    }
+
+    private fun handleTcpSelection(key: SelectionKey, s: TcpSession) {
+        val ch = s.channel ?: return
+        try {
+            if (key.isConnectable) {
+                if (ch.finishConnect()) {
+                    onTcpConnected(s)
+                }
+                return
+            }
+            if (key.isWritable) {
+                flushAppToSocket(s)
+            }
+            if (key.isValid && key.isReadable) {
+                readServerToApp(s)
+            }
+        } catch (_: Exception) {
+            sendTcpRst(s)
+            closeTcpSession(s)
+        }
+    }
+
+    private fun flushAppToSocket(s: TcpSession) {
+        val ch = s.channel ?: return
+        val data = s.appToSockBuf.toByteArray()
+        if (data.isEmpty()) {
+            s.selKey?.let { k ->
+                if (k.isValid) k.interestOps(k.interestOps() and SelectionKey.OP_WRITE.inv())
+            }
+            if (s.finFromApp) {
+                try { ch.shutdownOutput() } catch (_: Exception) {}
+            }
+            return
+        }
+        val bb = ByteBuffer.wrap(data)
+        val written = ch.write(bb)
+        s.appToSockBuf.reset()
+        if (bb.hasRemaining()) {
+            s.appToSockBuf.write(data, written, bb.remaining())
+            s.selKey?.let { k ->
+                if (k.isValid) k.interestOps(k.interestOps() or SelectionKey.OP_WRITE)
+            }
+        } else {
+            s.selKey?.let { k ->
+                if (k.isValid) k.interestOps(k.interestOps() and SelectionKey.OP_WRITE.inv())
+            }
+            if (s.finFromApp) {
+                try { ch.shutdownOutput() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun readServerToApp(s: TcpSession) {
+        val ch = s.channel ?: return
+        if (s.unackedBytes >= 32768) {
+            s.selKey?.let { k ->
+                if (k.isValid) k.interestOps(k.interestOps() and SelectionKey.OP_READ.inv())
+            }
+            return
+        }
+        val readBuf = ByteBuffer.allocate(16384)
+        val n = ch.read(readBuf)
+        if (n == -1) {
+            s.selKey?.let { k ->
+                if (k.isValid) k.interestOps(k.interestOps() and SelectionKey.OP_READ.inv())
+            }
+            if (!s.finSentToApp) {
+                s.finSentToApp = true
+                val finPkt = PacketCodec.buildTcpPacket(
+                    ipVersion = s.ipVersion,
+                    srcIp = s.srvIp,
+                    srcPort = s.srvPort,
+                    dstIp = s.appIp,
+                    dstPort = s.appPort,
+                    seqNum = s.sndNxt,
+                    ackNum = s.rcvNxt,
+                    flags = 0x11, // FIN + ACK
+                    windowSize = 65535
+                )
+                s.sndNxt = (s.sndNxt + 1L) and 0xFFFFFFFFL
+                s.finSeqToApp = s.sndNxt
+                writeToTun(finPkt)
+            }
+            return
+        }
+        if (n <= 0) return
+
+        s.lastActivityMs = System.currentTimeMillis()
+        bytesInCounter.addAndGet(n.toLong())
+        val raw = readBuf.array()
+        var offset = 0
+        val mss = 1400
+        while (offset < n) {
+            val chunkLen = minOf(mss, n - offset)
+            val chunk = raw.copyOfRange(offset, offset + chunkLen)
+            val seq = s.sndNxt
+            s.sndNxt = (s.sndNxt + chunkLen.toLong()) and 0xFFFFFFFFL
+            s.unackedSegments.add(UnackedSegment(seq, chunk, System.currentTimeMillis()))
+            s.unackedBytes += chunkLen
+
+            val dataPkt = PacketCodec.buildTcpPacket(
+                ipVersion = s.ipVersion,
+                srcIp = s.srvIp,
+                srcPort = s.srvPort,
+                dstIp = s.appIp,
+                dstPort = s.appPort,
+                seqNum = seq,
+                ackNum = s.rcvNxt,
+                flags = 0x18, // PSH + ACK
+                windowSize = 65535,
+                payload = chunk,
+                payloadOff = 0,
+                payloadLen = chunkLen
+            )
+            writeToTun(dataPkt)
+            offset += chunkLen
+        }
+    }
+
+    private fun sendTcpAck(s: TcpSession) {
+        val ackPkt = PacketCodec.buildTcpPacket(
+            ipVersion = s.ipVersion,
+            srcIp = s.srvIp,
+            srcPort = s.srvPort,
+            dstIp = s.appIp,
+            dstPort = s.appPort,
+            seqNum = s.sndNxt,
+            ackNum = s.rcvNxt,
+            flags = 0x10,
+            windowSize = 65535
+        )
+        writeToTun(ackPkt)
+    }
+
+    private fun sendTcpRst(s: TcpSession) {
+        val rstPkt = PacketCodec.buildTcpPacket(
+            ipVersion = s.ipVersion,
+            srcIp = s.srvIp,
+            srcPort = s.srvPort,
+            dstIp = s.appIp,
+            dstPort = s.appPort,
+            seqNum = s.sndNxt,
+            ackNum = s.rcvNxt,
+            flags = 0x14, // RST + ACK
+            windowSize = 0
+        )
+        writeToTun(rstPkt)
+    }
+
+    private fun closeTcpSession(s: TcpSession) {
+        s.state = TcpState.CLOSING
+        tcpSessions.remove(s.key)
+        try { s.selKey?.cancel() } catch (_: Exception) {}
+        try { s.channel?.close() } catch (_: Exception) {}
+        s.selKey = null
+        s.channel = null
+    }
+
+    // ==================== UDP HANDLING ====================
+
+    private fun handleNewUdpFlow(key: FlowKey, pkt: ParsedPacket) {
+        val uid = attribution.resolveConnectionOwnerUid(17, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort)
+        val appInfo = attribution.resolveAppInfo(uid)
+
+        val isDnsQuery = pkt.dstPort == 53 && db.isDnsSniffing()
+        val decision = if (!db.isFilterUdp() || isDnsQuery) {
+            // Even for DNS, check if app is explicitly denied; otherwise allow DNS so domain matching works
+            val d = db.evaluateRule(currentProfile, appInfo.packages, pkt.dstIpStr, pkt.dstPort, 17, dnsSniffer)
+            if (isDnsQuery && d != FilterDecision.DENY) FilterDecision.ALLOW else if (!db.isFilterUdp()) FilterDecision.ALLOW else d
+        } else {
+            db.evaluateRule(currentProfile, appInfo.packages, pkt.dstIpStr, pkt.dstPort, 17, dnsSniffer)
+        }
+
+        if (!isDnsQuery) {
+            recordLog(appInfo, pkt, decision)
+        }
+
+        when (decision) {
+            FilterDecision.ALLOW -> {
+                if (!isDnsQuery) allowedCounter.incrementAndGet()
+                val sel = selector ?: return
+                val handle = vpnHandle ?: return
+                try {
+                    val ch = DatagramChannel.open()
+                    ch.configureBlocking(false)
+                    ch.socket().bind(null)
+                    if (!handle.protectDatagram(ch.socket())) {
+                        ch.close()
+                        return
+                    }
+                    val u = UdpSession(key, pkt.ipVersion, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort, appInfo)
+                    u.channel = ch
+                    u.selKey = ch.register(sel, SelectionKey.OP_READ, u)
+                    udpSessions[key] = u
+                    sendUdpPayload(u, pkt)
+                } catch (_: Exception) {}
+            }
+            FilterDecision.DENY -> {
+                blockedCounter.incrementAndGet()
+            }
+            FilterDecision.PENDING_NEW -> {
+                blockedCounter.incrementAndGet()
+                val host = dnsSniffer.peek(pkt.dstIpStr)?.hostname
+                db.addPending(
+                    packages = appInfo.packages,
+                    appName = appInfo.leaderAppName,
+                    allAppNames = appInfo.allAppNames,
+                    uid = uid,
+                    serverIp = pkt.dstIpStr,
+                    serverHost = host,
+                    serverPort = pkt.dstPort,
+                    localIp = pkt.srcIpStr,
+                    localPort = pkt.srcPort,
+                    protocol = 17
+                )
+                if (host == null && db.isDnsSniffing()) {
+                    dnsSniffer.startReverseLookup(pkt.dstIp, pkt.dstIpStr)
+                }
+                onPendingAdded(appInfo.leaderAppName)
+            }
+            FilterDecision.WAIT_DNS -> {
+                dnsSniffer.startReverseLookup(pkt.dstIp, pkt.dstIpStr)
+            }
+            FilterDecision.PENDING_DUP -> {}
+        }
+        emitState()
+    }
+
+    private fun sendUdpPayload(u: UdpSession, pkt: ParsedPacket) {
+        val ch = u.channel ?: return
+        try {
+            val bb = ByteBuffer.wrap(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
+            val dest = InetSocketAddress(InetAddress.getByAddress(u.srvIp), u.srvPort)
+            ch.send(bb, dest)
+        } catch (_: Exception) {
+            closeUdpSession(u)
+        }
+    }
+
+    private fun handleUdpSelection(key: SelectionKey, u: UdpSession) {
+        if (!key.isReadable) return
+        val ch = u.channel ?: return
+        try {
+            val buf = ByteBuffer.allocate(16384)
+            val sender = ch.receive(buf) ?: return
+            buf.flip()
+            val len = buf.remaining()
+            if (len <= 0) return
+
+            u.lastActivityMs = System.currentTimeMillis()
+            bytesInCounter.addAndGet(len.toLong())
+
+            val payload = ByteArray(len)
+            buf.get(payload)
+
+            if (u.srvPort == 53 && db.isDnsSniffing()) {
+                dnsSniffer.sniffDnsResponse(payload, 0, len)
+            }
+
+            val udpPkt = PacketCodec.buildUdpPacket(
+                ipVersion = u.ipVersion,
+                srcIp = u.srvIp,
+                srcPort = u.srvPort,
+                dstIp = u.appIp,
+                dstPort = u.appPort,
+                payload = payload,
+                payloadOff = 0,
+                payloadLen = len
+            )
+            writeToTun(udpPkt)
+        } catch (_: Exception) {
+            closeUdpSession(u)
+        }
+    }
+
+    private fun closeUdpSession(u: UdpSession) {
+        udpSessions.remove(u.key)
+        try { u.selKey?.cancel() } catch (_: Exception) {}
+        try { u.channel?.close() } catch (_: Exception) {}
+        u.selKey = null
+        u.channel = null
+    }
+
+    // ==================== HOUSEKEEPING & RETRANSMITS ====================
+
+    private fun runHousekeeping(now: Long) {
+        val tcpIter = tcpSessions.values.iterator()
+        while (tcpIter.hasNext()) {
+            val s = tcpIter.next()
+            if (s.state == TcpState.PENDING && now - s.lastActivityMs > 30_000L) {
+                closeTcpSession(s)
+                continue
+            }
+            if (now - s.lastActivityMs > 600_000L) {
+                sendTcpRst(s)
+                closeTcpSession(s)
+                continue
+            }
+            if (s.state == TcpState.ESTABLISHED && s.unackedSegments.isNotEmpty()) {
+                for (seg in s.unackedSegments) {
+                    if (now - seg.lastSentMs > 250L && seg.retries < 5) {
+                        seg.lastSentMs = now
+                        seg.retries++
+                        val pkt = PacketCodec.buildTcpPacket(
+                            ipVersion = s.ipVersion,
+                            srcIp = s.srvIp,
+                            srcPort = s.srvPort,
+                            dstIp = s.appIp,
+                            dstPort = s.appPort,
+                            seqNum = seg.seqStart,
+                            ackNum = s.rcvNxt,
+                            flags = 0x18,
+                            windowSize = 65535,
+                            payload = seg.data,
+                            payloadOff = 0,
+                            payloadLen = seg.data.size
+                        )
+                        writeToTun(pkt)
+                    }
+                }
+            }
+        }
+
+        val udpIter = udpSessions.values.iterator()
+        while (udpIter.hasNext()) {
+            val u = udpIter.next()
+            if (now - u.lastActivityMs > 45_000L) {
+                closeUdpSession(u)
+            } else if (now - u.lastAliveCheckMs > 6_000L) {
+                u.lastAliveCheckMs = now
+                if (!attribution.isConnectionAlive(17, u.appIp, u.appPort, u.srvIp, u.srvPort)) {
+                    closeUdpSession(u)
+                }
+            }
+        }
+    }
+
+    private fun recordLog(appInfo: UidAppInfo, pkt: ParsedPacket, decision: FilterDecision) {
+        val host = dnsSniffer.peek(pkt.dstIpStr)?.hostname
+        val item = AccessLogItem(
+            id = logIdSeq.getAndIncrement(),
+            timestamp = System.currentTimeMillis(),
+            appName = appInfo.leaderAppName,
+            pkgKey = appInfo.packages.firstOrNull() ?: "unknown",
+            uid = appInfo.uid,
+            serverIp = pkt.dstIpStr,
+            serverHost = host,
+            serverPort = pkt.dstPort,
+            protocol = pkt.protocol,
+            decision = decision,
+            profile = currentProfile
+        )
+        synchronized(accessLogs) {
+            accessLogs.add(0, item)
+            if (accessLogs.size > 300) {
+                accessLogs.removeAt(accessLogs.lastIndex)
+            }
+        }
+    }
+}
