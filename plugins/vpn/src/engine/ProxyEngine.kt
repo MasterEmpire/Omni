@@ -44,7 +44,15 @@ class ProxyEngine(
     private var vpnHandle: VpnServiceHandle? = null
     private var tunPfd: ParcelFileDescriptor? = null
     private var selector: Selector? = null
+    private var selectorThread: Thread? = null
+    private var tunReadThread: Thread? = null
+    private var tunWriteThread: Thread? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var isUiActive: Boolean = false
+    @Volatile private var stateDirty: Boolean = false
+    @Volatile private var cachedHistoryCycles: List<com.omni.plugin.vpn.model.UsageHistoryCycle>? = null
+    private val todayBytesCounter = AtomicLong(0L)
+    private var prevTickHadSpeed = false
 
     private val selectorQueue = ConcurrentLinkedQueue<() -> Unit>()
     private val tunWriteQueue = LinkedBlockingQueue<ByteArray>()
@@ -192,6 +200,8 @@ class ProxyEngine(
             }
             mobileCycleCounter.set(db.getMobileCycleBytes())
             wifiCycleCounter.set(db.getWifiCycleBytes())
+            todayBytesCounter.set(db.getTodayTotalBytes())
+            cachedHistoryCycles = db.getHistoryCycles()
         } catch (_: Exception) {}
 
         netCallback = attribution.registerNetworkCallback { newProfile ->
@@ -200,19 +210,20 @@ class ProxyEngine(
                 hogDetector.onTick(System.currentTimeMillis(), newProfile, emptyMap(), emptyMap())
                 OmniLogger.log("VPN_ENGINE", "Network profile switched -> ${newProfile.label}")
                 requeryRules()
-                emitState()
+                stateDirty = true
             }
         }
 
         val sel = Selector.open()
         selector = sel
+        stateDirty = true
 
-        Thread({ runSelectorLoop(sel) }, "vpn-nio-selector").start()
-        Thread({ runTunWriteLoop(pfd) }, "vpn-tun-writer").start()
-        Thread({ runTunReadLoop(pfd) }, "vpn-tun-reader").start()
+        selectorThread = Thread({ runSelectorLoop(sel) }, "vpn-nio-selector").apply { start() }
+        tunWriteThread = Thread({ runTunWriteLoop(pfd) }, "vpn-tun-writer").apply { start() }
+        tunReadThread = Thread({ runTunReadLoop(pfd) }, "vpn-tun-reader").apply { start() }
 
         OmniLogger.log("VPN_ENGINE", "Pure-Kotlin VPN engine started (profile=${currentProfile.label})")
-        emitState()
+        emitState(force = true)
         return true
     }
 
@@ -223,21 +234,34 @@ class ProxyEngine(
         netCallback?.let { attribution.unregisterNetworkCallback(it) }
         netCallback = null
 
+        tunWriteQueue.clear()
         tunWriteQueue.offer(ByteArray(0)) // poison pill
+        selectorQueue.clear()
 
-        try {
-            selector?.wakeup()
-        } catch (_: Exception) {}
-
-        try {
-            tunPfd?.close()
-        } catch (_: Exception) {}
+        try { selector?.wakeup() } catch (_: Exception) {}
+        try { tunPfd?.close() } catch (_: Exception) {}
         tunPfd = null
+
+        try { tunReadThread?.interrupt() } catch (_: Exception) {}
+        try { tunWriteThread?.interrupt() } catch (_: Exception) {}
+        selectorThread = null
+        tunReadThread = null
+        tunWriteThread = null
 
         vpnHandle = null
         hogDetector.reset()
         flushUsageToDatabase()
-        emitState()
+        emitState(force = true)
+    }
+
+    fun isRunningNow(): Boolean = running.get()
+
+    fun setUiActive(active: Boolean) {
+        isUiActive = active
+        if (active) {
+            stateDirty = true
+            emitState(force = true)
+        }
     }
 
     fun requeryRules() {
@@ -290,34 +314,34 @@ class ProxyEngine(
                 }
             }
         }
-        emitState()
+        stateDirty = true
     }
 
     fun muteHog(pkgKey: String) {
         hogDetector.mute(pkgKey)
-        emitState()
+        emitState(force = true)
     }
 
     fun unmuteHog(pkgKey: String) {
         hogDetector.unmute(pkgKey)
-        emitState()
+        emitState(force = true)
     }
 
     fun unmuteAllHogs() {
         hogDetector.unmuteAll()
-        emitState()
+        emitState(force = true)
     }
 
     fun dismissHogForPackages(packages: List<String>) {
         hogDetector.dismissPackages(packages)
-        emitState()
+        emitState(force = true)
     }
 
     fun clearAccessLogs() {
         synchronized(accessLogs) {
             accessLogs.clear()
         }
-        emitState()
+        emitState(force = true)
     }
 
     fun flushUsageNow() {
@@ -329,10 +353,11 @@ class ProxyEngine(
         db.archiveAndResetCycle(manual = true)
         mobileCycleCounter.set(0L)
         wifiCycleCounter.set(0L)
+        cachedHistoryCycles = db.getHistoryCycles()
         if (running.get()) {
             requeryRules()
         }
-        emitState()
+        emitState(force = true)
     }
 
     fun resetUsageStats() {
@@ -343,8 +368,10 @@ class ProxyEngine(
         bytesInCounter.set(0L)
         mobileCycleCounter.set(0L)
         wifiCycleCounter.set(0L)
+        todayBytesCounter.set(0L)
         db.clearAppUsageHistory()
-        emitState()
+        cachedHistoryCycles = emptyList()
+        emitState(force = true)
     }
 
     fun getMobileCycleBytes(): Long {
@@ -359,11 +386,14 @@ class ProxyEngine(
         if (running.get()) {
             requeryRules()
         }
-        emitState()
+        emitState(force = true)
     }
 
-    fun emitState() {
+    fun emitState(force: Boolean = false) {
+        if (!force && !isUiActive) return
+        stateDirty = false
         val snap = buildAppUsageSnapshot()
+        val cycles = cachedHistoryCycles ?: db.getHistoryCycles().also { cachedHistoryCycles = it }
         onStateUpdate(
             VpnRuntimeState(
                 isRunning = running.get(),
@@ -392,8 +422,8 @@ class ProxyEngine(
                 autoLockdownOnCap = db.isAutoLockdownOnCap(),
                 vipCount = db.getVipCount(),
                 cycleMode = db.getBundleCycleMode(),
-                historyCycles = db.getHistoryCycles(),
-                todayBytes = db.getTodayTotalBytes()
+                historyCycles = cycles,
+                todayBytes = todayBytesCounter.get()
             )
         )
     }
@@ -407,14 +437,19 @@ class ProxyEngine(
             try {
                 val n = fis.read(buf)
                 if (n < 0) break
-                if (n == 0) continue
+                if (n == 0) {
+                    Thread.sleep(10)
+                    continue
+                }
                 val copy = buf.copyOf(n)
                 val pkt = PacketCodec.parse(copy, n) ?: continue
                 val len = pkt.payloadLength.toLong()
                 bytesOutCounter.addAndGet(len)
                 globalOutSec.addAndGet(len)
-                selectorQueue.offer { handleIncomingTunPacket(pkt) }
-                selector?.wakeup()
+                if (running.get()) {
+                    selectorQueue.offer { handleIncomingTunPacket(pkt) }
+                    selector?.wakeup()
+                }
             } catch (e: Exception) {
                 if (running.get()) {
                     OmniLogger.log("VPN_READ_ERR", "TUN read ended: ${e.message}")
@@ -463,17 +498,32 @@ class ProxyEngine(
                     }
                 }
 
-                sel.select(200L)
+                val hasUrgentWork = tcpSessions.values.any {
+                    it.state == TcpState.CONNECTING || it.unackedSegments.isNotEmpty()
+                }
+                val selectTimeout = when {
+                    hasUrgentWork -> 200L
+                    tcpSessions.isNotEmpty() || udpSessions.isNotEmpty() -> 1000L
+                    else -> 2000L
+                }
+                val beforeSelect = System.currentTimeMillis()
+                val selected = sel.select(selectTimeout)
+                val selectElapsed = System.currentTimeMillis() - beforeSelect
 
-                val keys = sel.selectedKeys().iterator()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    keys.remove()
-                    if (!key.isValid) continue
-                    when (val att = key.attachment()) {
-                        is TcpSession -> handleTcpSelection(key, att)
-                        is UdpSession -> handleUdpSelection(key, att)
+                if (selected > 0) {
+                    val keys = sel.selectedKeys().iterator()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        keys.remove()
+                        if (!key.isValid) continue
+                        when (val att = key.attachment()) {
+                            is TcpSession -> handleTcpSelection(key, att)
+                            is UdpSession -> handleUdpSelection(key, att)
+                        }
                     }
+                } else if (selectorQueue.isEmpty() && selectElapsed < 5L) {
+                    // Guard against tight NIO selector spin
+                    Thread.sleep(5)
                 }
 
                 val now = System.currentTimeMillis()
@@ -610,7 +660,9 @@ class ProxyEngine(
                 tcpSessions[key] = s
             }
         }
-        emitState()
+        if (decision != FilterDecision.PENDING_DUP) {
+            stateDirty = true
+        }
     }
 
     private fun connectTcpSession(s: TcpSession) {
@@ -986,7 +1038,9 @@ class ProxyEngine(
             }
             FilterDecision.PENDING_DUP -> {}
         }
-        emitState()
+        if (!isDnsQuery && decision != FilterDecision.PENDING_DUP) {
+            stateDirty = true
+        }
     }
 
     private fun sendUdpPayload(u: UdpSession, pkt: ParsedPacket) {
@@ -1067,6 +1121,7 @@ class ProxyEngine(
             Triple(appInfo.leaderAppName, AtomicLong(0L), AtomicLong(0L))
         }
 
+        todayBytesCounter.addAndGet(bytes)
         if (currentProfile == NetworkProfile.WIFI) {
             appWifiBytes.getOrPut(pkg) { AtomicLong() }.addAndGet(bytes)
             deltaEntry.second.addAndGet(bytes)
@@ -1076,6 +1131,7 @@ class ProxyEngine(
             deltaEntry.third.addAndGet(bytes)
             mobileCycleCounter.addAndGet(bytes)
         }
+        stateDirty = true
     }
 
     private fun flushUsageToDatabase() {
@@ -1173,11 +1229,20 @@ class ProxyEngine(
                 if (rolledOver) {
                     mobileCycleCounter.set(0L)
                     wifiCycleCounter.set(0L)
+                    todayBytesCounter.set(db.getTodayTotalBytes())
+                    cachedHistoryCycles = db.getHistoryCycles()
+                    stateDirty = true
                     if (unlocked) executeRequeryRules()
                 }
             }
 
-            emitState()
+            val hasLiveSpeed = (curSpeedDownBps > 0L || curSpeedUpBps > 0L)
+            if (isUiActive && (stateDirty || hasLiveSpeed || prevTickHadSpeed)) {
+                prevTickHadSpeed = hasLiveSpeed
+                emitState(force = true)
+            } else {
+                prevTickHadSpeed = hasLiveSpeed
+            }
         }
 
         if (now - lastDbUsageFlushMs >= 5_000L) {
@@ -1247,7 +1312,7 @@ class ProxyEngine(
                 }
             }
         }
-        if (updated) emitState()
+        if (updated) stateDirty = true
     }
     private fun recordLog(appInfo: UidAppInfo, pkt: ParsedPacket, decision: FilterDecision) {
         val host = dnsSniffer.peek(pkt.dstIpStr)?.hostname
