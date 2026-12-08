@@ -55,6 +55,7 @@ class VpnPlugin : PluginEntry() {
     private var selectedTimeframe by mutableStateOf(UsageTimeframe.TODAY)
     private val timeframeUsageState = mutableStateListOf<AppUsageStats>()
     private var lastTimeframeSyncMs: Long = 0L
+    private var lastSeenLogRevision: Long = -1L
     private fun ensureInitialized(context: Context, bridge: HostBridge) {
         val ctx = context.applicationContext
         appContext = ctx
@@ -571,14 +572,17 @@ class VpnPlugin : PluginEntry() {
     private fun refreshPendingAndLogs() {
         val database = db ?: return
         val pend = database.getPendingConnections()
-        if (pend.size != pendingState.size || pend.firstOrNull()?.id != pendingState.firstOrNull()?.id) {
+        if (pend != pendingState.toList()) {
             pendingState.clear()
             pendingState.addAll(pend)
         }
-        val snap = engine?.let { eng ->
-            synchronized(eng.accessLogs) { eng.accessLogs.toList() }
+        val eng = engine
+        val rev = eng?.logRevision?.get() ?: 0L
+        val snap = eng?.let {
+            synchronized(it.accessLogs) { it.accessLogs.toList() }
         } ?: emptyList()
-        if (snap.size != logsState.size || snap.firstOrNull()?.id != logsState.firstOrNull()?.id) {
+        if (rev != lastSeenLogRevision || snap.size != logsState.size) {
+            lastSeenLogRevision = rev
             logsState.clear()
             logsState.addAll(snap)
         }
