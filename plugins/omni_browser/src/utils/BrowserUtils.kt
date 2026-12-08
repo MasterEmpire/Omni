@@ -3443,9 +3443,32 @@ private val ADULT_DOMAINS = setOf(
 )
 
 private val DISTRACTION_DOMAINS = setOf(
-    "twitter", "x.com", "reddit", "instagram", "tiktok", "facebook", "vk.com", 
-    "tumblr", "pinterest", "4chan", "8kun", "snapchat", "tinder", "bumble", 
-    "badoo", "of.com", "fansly"
+    "twitter", "twitter.com", "x.com", "twimg.com", "sotwe.com", "twstalker.com",
+    "nitter.net", "nitter.poast.org", "nitter.privacydev.net", "xcancel.com", "twiiit.com",
+    "twitter-viewer.com", "twitterwebviewer.com", "twexapi.io", "xquik.com", "postel.app",
+    "fxtwitter.com", "vxtwitter.com", "fixupx.com",
+    "bsky.app", "bsky.social", "threads.net", "threads.com",
+    "reddit", "reddit.com", "old.reddit.com", "redd.it",
+    "instagram", "tiktok", "facebook", "tumblr", "pinterest",
+    "4chan", "4chan.org", "8kun", "8kun.top", "4plebs.org", "archived.moe", "desuarchive.org",
+    "snapchat", "tinder", "bumble", "badoo", "of.com", "fansly",
+    "vk.com", "ok.ru", "my.mail.ru",
+    "mastodon.social", "mastodon.art", "mstdn.jp", "pawoo.net", "baraag.net",
+    "misskey.io", "misskey.art", "fedibird.com",
+    "lemmy.world", "lemmynsfw.com", "sh.itjust.works", "fedia.io", "kbin.social",
+    "minds.com", "mewe.com",
+    "discord.com", "discordapp.com", "discordapp.net",
+    "pixiv.net", "fanbox.cc", "fantia.jp", "unifans.io",
+    "deviantart.com", "newgrounds.com", "flickr.com",
+    "furaffinity.net", "inkbunny.net", "weasyl.com", "sofurry.com", "pillowfort.social", "picarto.tv",
+    "itch.io", "steampowered.com", "steamcommunity.com",
+    "patreon.com", "subscribestar.com", "subscribestar.adult", "boosty.to",
+    "vimeo.com", "dailymotion.com", "odysee.com", "bitchute.com",
+    "blogspot.com", "wordpress.com", "medium.com", "substack.com",
+    "archiveofourown.org", "soundgasm.net",
+    "linktr.ee", "beacons.ai", "allmylinks.com", "carrd.co",
+    "imgchest.com", "catbox.moe", "pixeldrain.com", "gofile.io", "mega.nz", "archive.org",
+    "yandex.com", "yandex.ru", "search.brave.com", "qwant.com"
 )
 
 val EXTENSIVE_EXPLICIT_TOKENS = setOf(
