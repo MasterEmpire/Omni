@@ -51,6 +51,8 @@ class VpnPlugin : PluginEntry() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var notifReceiverRegistered = false
 
+    @Volatile private var isUiVisible: Boolean = false
+    @Volatile private var userRequestedStop: Boolean = false
     @Volatile private var carouselPkgKey: String? = null
     @Volatile private var carouselLockTimeMs: Long = 0L
     @Volatile private var carouselRotations: Int = 0
@@ -123,6 +125,15 @@ class VpnPlugin : PluginEntry() {
                 attribution = attr,
                 onStateUpdate = { next ->
                     mainHandler.post {
+                        if (!isUiVisible) {
+                            if (runtimeState.isRunning != next.isRunning || runtimeState.isStarting != next.isStarting) {
+                                runtimeState = runtimeState.copy(
+                                    isRunning = next.isRunning,
+                                    isStarting = next.isStarting
+                                )
+                            }
+                            return@post
+                        }
                         val (allowedApps, blockedApps) = computeAppCounts(next.profile, next.wifiAllowByDefault)
                         runtimeState = next.copy(
                             allowedAppsCount = allowedApps,
@@ -141,9 +152,15 @@ class VpnPlugin : PluginEntry() {
                 },
                 onPendingAdded = { _ ->
                     mainHandler.post {
+                        if (userRequestedStop || engine?.isRunningNow() != true || db?.wasVpnWanted() != true) {
+                            clearPendingNotification()
+                            return@post
+                        }
                         carouselRotations = 0
-                        refreshPendingAndLogs()
-                        val snap = pendingState.toList()
+                        val snap = db?.getPendingConnections() ?: emptyList()
+                        if (isUiVisible) {
+                            refreshPendingAndLogs()
+                        }
                         if (snap.isNotEmpty()) {
                             showPendingNotification(ctx, snap)
                         }
@@ -152,14 +169,23 @@ class VpnPlugin : PluginEntry() {
             )
             VpnDispatcher.setListener(object : VpnSessionListener {
                 override fun onVpnHandleReady(handle: VpnServiceHandle) {
+                    if (userRequestedStop || db?.wasVpnWanted() != true) {
+                        handle.stopVpnService()
+                        return
+                    }
                     if (engine?.start(handle) == true) {
                         db?.setVpnWanted(true)
                     }
                 }
 
                 override fun onVpnRevoked() {
-                    engine?.stop()
+                    userRequestedStop = true
                     db?.setVpnWanted(false)
+                    clearPendingNotification()
+                    engine?.stop()
+                    mainHandler.post {
+                        runtimeState = runtimeState.copy(isRunning = false, isStarting = false)
+                    }
                 }
             })
         }
@@ -187,6 +213,14 @@ class VpnPlugin : PluginEntry() {
         return ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    isUiVisible = true
+                    engine?.setUiActive(true)
+                    onDispose {
+                        isUiVisible = false
+                        engine?.setUiActive(false)
+                    }
+                }
                 VpnRootScreen(
                     state = runtimeState,
                     apps = appsState,
@@ -437,6 +471,8 @@ class VpnPlugin : PluginEntry() {
     }
 
     override fun onStop(context: Context) {
+        isUiVisible = false
+        engine?.setUiActive(false)
         // Persist latest usage counters immediately whenever the UI closes/backgrounds
         ioExecutor.execute {
             engine?.flushUsageNow()
@@ -450,8 +486,13 @@ class VpnPlugin : PluginEntry() {
 
         when (event) {
             "VPN_AUTO_RESUME" -> {
-                if (bridge.isVpnPrepared() && !runtimeState.isRunning) {
+                if (db?.wasVpnWanted() == true && bridge.isVpnPrepared() && !runtimeState.isRunning) {
                     startVpn(bridge)
+                } else {
+                    userRequestedStop = true
+                    clearPendingNotification()
+                    engine?.stop()
+                    bridge.stopVpnService()
                 }
             }
             "TOGGLE_VPN" -> {
@@ -516,8 +557,10 @@ class VpnPlugin : PluginEntry() {
     }
 
     private fun toggleVpn(bridge: HostBridge) {
-        if (runtimeState.isRunning) {
+        if (runtimeState.isRunning || runtimeState.isStarting) {
+            userRequestedStop = true
             db?.setVpnWanted(false)
+            clearPendingNotification()
             engine?.stop()
             bridge.stopVpnService()
             runtimeState = runtimeState.copy(isRunning = false, isStarting = false)
@@ -527,6 +570,8 @@ class VpnPlugin : PluginEntry() {
     }
 
     private fun startVpn(bridge: HostBridge) {
+        userRequestedStop = false
+        db?.setVpnWanted(true)
         if (Build.VERSION.SDK_INT >= 33 && !bridge.hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
             bridge.requestPermission(Manifest.permission.POST_NOTIFICATIONS) {
                 proceedStartVpn(bridge)
@@ -539,13 +584,20 @@ class VpnPlugin : PluginEntry() {
     private fun proceedStartVpn(bridge: HostBridge) {
         runtimeState = runtimeState.copy(isStarting = true)
         bridge.prepareVpn { granted ->
-            if (!granted) {
-                runtimeState = runtimeState.copy(isStarting = false)
-                bridge.showToast("VPN permission required")
+            if (!granted || userRequestedStop) {
+                db?.setVpnWanted(false)
+                runtimeState = runtimeState.copy(isStarting = false, isRunning = false)
+                if (!granted) bridge.showToast("VPN permission required")
                 return@prepareVpn
             }
             bridge.startVpnService { handle ->
+                if (userRequestedStop) {
+                    handle?.stopVpnService()
+                    runtimeState = runtimeState.copy(isStarting = false, isRunning = false)
+                    return@startVpnService
+                }
                 if (handle == null) {
+                    db?.setVpnWanted(false)
                     runtimeState = runtimeState.copy(isStarting = false, isRunning = false)
                     bridge.showToast("Failed starting VPN service")
                 } else if (engine?.start(handle) == true) {
@@ -601,14 +653,17 @@ class VpnPlugin : PluginEntry() {
     private fun refreshPendingAndLogs() {
         val database = db ?: return
         val pend = database.getPendingConnections()
-        pendingState.clear()
-        pendingState.addAll(pend)
+        if (pend.size != pendingState.size || pend.firstOrNull()?.id != pendingState.firstOrNull()?.id) {
+            pendingState.clear()
+            pendingState.addAll(pend)
+        }
         val snap = engine?.let { eng ->
             synchronized(eng.accessLogs) { eng.accessLogs.toList() }
         } ?: emptyList()
-        logsState.clear()
-        logsState.addAll(snap)
-        syncCountsIntoRuntimeState()
+        if (snap.size != logsState.size || snap.firstOrNull()?.id != logsState.firstOrNull()?.id) {
+            logsState.clear()
+            logsState.addAll(snap)
+        }
     }
 
     private fun advanceCarouselNotification() {
