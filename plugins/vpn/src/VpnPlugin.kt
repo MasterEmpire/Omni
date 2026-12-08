@@ -1,13 +1,8 @@
 package com.omni.plugin.vpn
 
 import android.Manifest
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.core.app.NotificationCompat
 import com.omni.hub.api.HostBridge
 import com.omni.hub.api.PluginEntry
 import com.omni.hub.api.VpnDispatcher
@@ -49,16 +43,9 @@ class VpnPlugin : PluginEntry() {
     private var hostBridge: HostBridge? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
-    private var notifReceiverRegistered = false
 
     @Volatile private var isUiVisible: Boolean = false
     @Volatile private var userRequestedStop: Boolean = false
-    @Volatile private var carouselPkgKey: String? = null
-    @Volatile private var carouselLockTimeMs: Long = 0L
-    @Volatile private var carouselRotations: Int = 0
-    private val carouselRunnable = Runnable {
-        advanceCarouselNotification()
-    }
 
     private var runtimeState by mutableStateOf(VpnRuntimeState())
     private val appsState = mutableStateListOf<AppPolicyItem>()
@@ -68,51 +55,13 @@ class VpnPlugin : PluginEntry() {
     private var selectedTimeframe by mutableStateOf(UsageTimeframe.TODAY)
     private val timeframeUsageState = mutableStateListOf<AppUsageStats>()
     private var lastTimeframeSyncMs: Long = 0L
-
-    private val notifActionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val action = intent.action ?: return
-            if (action != ACTION_NOTIF_ALLOW && action != ACTION_NOTIF_DENY) return
-            val pkgs = intent.getStringArrayExtra(EXTRA_PKGS)?.toList()?.filter { it.isNotBlank() } ?: return
-            val appName = intent.getStringExtra(EXTRA_APP_NAME) ?: pkgs.firstOrNull() ?: "App"
-            val allow = action == ACTION_NOTIF_ALLOW
-            val ruleAct = if (allow) RuleAction.ALLOW else RuleAction.DENY
-            val activeProfile = engine?.currentProfile ?: attribution?.resolveCurrentProfile() ?: NetworkProfile.WIFI
-
-            // Clear locked carousel target so next pending app takes over immediately
-            carouselPkgKey = null
-            carouselLockTimeMs = 0L
-            carouselRotations = 0
-            mainHandler.removeCallbacks(carouselRunnable)
-
-            // Optimistic UI update immediately
-            applyOptimisticAppPolicy(pkgs, activeProfile, ruleAct)
-            pendingState.removeAll { p -> p.pkgsList().any { pkgs.contains(it) } }
-
-            ioExecutor.execute {
-                db?.setAppPolicy(pkgs, appName, activeProfile, ruleAct)
-                db?.removePendingForPackages(pkgs)
-                engine?.requeryRules()
-                val remaining = db?.getPendingConnections() ?: emptyList()
-                mainHandler.post {
-                    pendingState.clear()
-                    pendingState.addAll(remaining)
-                    syncCountsIntoRuntimeState()
-                    if (remaining.isEmpty()) {
-                        clearPendingNotification()
-                    } else {
-                        showPendingNotification(context.applicationContext, remaining)
-                    }
-                }
-            }
-        }
-    }
-
     private fun ensureInitialized(context: Context, bridge: HostBridge) {
         val ctx = context.applicationContext
         appContext = ctx
         hostBridge = bridge
-        registerNotifReceiver(ctx)
+        try {
+            (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(8850)
+        } catch (_: Exception) {}
 
         if (db == null) {
             val database = VpnDatabase(ctx, bridge.getPluginDir())
@@ -151,18 +100,9 @@ class VpnPlugin : PluginEntry() {
                     }
                 },
                 onPendingAdded = { _ ->
-                    mainHandler.post {
-                        if (userRequestedStop || engine?.isRunningNow() != true || db?.wasVpnWanted() != true) {
-                            clearPendingNotification()
-                            return@post
-                        }
-                        carouselRotations = 0
-                        val snap = db?.getPendingConnections() ?: emptyList()
-                        if (isUiVisible) {
-                            refreshPendingAndLogs()
-                        }
-                        if (snap.isNotEmpty()) {
-                            showPendingNotification(ctx, snap)
+                    if (isUiVisible) {
+                        mainHandler.post {
+                            if (isUiVisible) refreshPendingAndLogs()
                         }
                     }
                 }
@@ -181,7 +121,6 @@ class VpnPlugin : PluginEntry() {
                 override fun onVpnRevoked() {
                     userRequestedStop = true
                     db?.setVpnWanted(false)
-                    clearPendingNotification()
                     engine?.stop()
                     mainHandler.post {
                         runtimeState = runtimeState.copy(isRunning = false, isStarting = false)
@@ -190,22 +129,6 @@ class VpnPlugin : PluginEntry() {
             })
         }
         refreshAllUiData()
-    }
-
-    private fun registerNotifReceiver(ctx: Context) {
-        if (notifReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(ACTION_NOTIF_ALLOW)
-            addAction(ACTION_NOTIF_DENY)
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                ctx.registerReceiver(notifActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                ctx.registerReceiver(notifActionReceiver, filter)
-            }
-            notifReceiverRegistered = true
-        } catch (_: Exception) {}
     }
 
     override fun onCreateView(context: Context, bridge: HostBridge, baseDir: String): View {
@@ -254,7 +177,6 @@ class VpnPlugin : PluginEntry() {
                                 pendingState.clear()
                                 pendingState.addAll(remaining)
                                 syncCountsIntoRuntimeState()
-                                if (remaining.isEmpty()) clearPendingNotification()
                             }
                         }
                     },
@@ -299,14 +221,12 @@ class VpnPlugin : PluginEntry() {
                                 pendingState.clear()
                                 pendingState.addAll(remaining)
                                 syncCountsIntoRuntimeState()
-                                if (remaining.isEmpty()) clearPendingNotification()
                             }
                             refreshAllUiData()
                         }
                     },
                     onClearPending = {
                         pendingState.clear()
-                        clearPendingNotification()
                         syncCountsIntoRuntimeState()
                         ioExecutor.execute {
                             db?.clearAllPending()
@@ -490,7 +410,6 @@ class VpnPlugin : PluginEntry() {
                     startVpn(bridge)
                 } else {
                     userRequestedStop = true
-                    clearPendingNotification()
                     engine?.stop()
                     bridge.stopVpnService()
                 }
@@ -557,10 +476,9 @@ class VpnPlugin : PluginEntry() {
     }
 
     private fun toggleVpn(bridge: HostBridge) {
-        if (runtimeState.isRunning || runtimeState.isStarting) {
+        if (runtimeState.isRunning || runtimeState.isStarting || engine?.isRunningNow() == true || bridge.isVpnServiceRunning()) {
             userRequestedStop = true
             db?.setVpnWanted(false)
-            clearPendingNotification()
             engine?.stop()
             bridge.stopVpnService()
             runtimeState = runtimeState.copy(isRunning = false, isStarting = false)
@@ -666,13 +584,7 @@ class VpnPlugin : PluginEntry() {
         }
     }
 
-    private fun advanceCarouselNotification() {
-        val ctx = appContext ?: return
-        val currentItems = pendingState.toList()
-        if (currentItems.isEmpty()) {
-            clearPendingNotification()
-            return
-        }
+}
         val distinctKeys = currentItems.map { it.pkgKey }.distinct()
         val curKey = carouselPkgKey
         val nextKey = if (curKey != null && distinctKeys.contains(curKey)) {
