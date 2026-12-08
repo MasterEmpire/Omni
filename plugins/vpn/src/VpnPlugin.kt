@@ -428,6 +428,30 @@ class VpnPlugin : PluginEntry() {
                     onSyncAdultList = {
                         adultFilter?.syncIfNeededAsync(force = true)
                     },
+                    onUpdateGlobalThrottle = { enabled, kbps ->
+                        db?.setGlobalThrottleEnabled(enabled)
+                        db?.setGlobalThrottleKbps(kbps)
+                        runtimeState = runtimeState.copy(
+                            globalThrottleEnabled = enabled,
+                            globalThrottleKbps = kbps
+                        )
+                        engine?.syncThrottleConfig()
+                    },
+                    onSetAppThrottle = { app, isThrottled, kbps ->
+                        for (i in appsState.indices) {
+                            if (appsState[i].packages.any { app.packages.contains(it) }) {
+                                appsState[i] = appsState[i].copy(isThrottled = isThrottled, throttleKbps = kbps)
+                            }
+                        }
+                        ioExecutor.execute {
+                            db?.setAppThrottle(app.packages, app.appName, isThrottled, kbps)
+                            engine?.syncThrottleConfig()
+                            mainHandler.post {
+                                syncCountsIntoRuntimeState()
+                                engine?.emitState()
+                            }
+                        }
+                    },
                     onClose = { bridge.close() }
                 )
             }
@@ -551,11 +575,13 @@ class VpnPlugin : PluginEntry() {
             vipCount = database.getVipCount(),
             cycleMode = database.getBundleCycleMode(),
             historyCycles = database.getHistoryCycles(),
-            todayBytes = database.getTodayTotalBytes()
-,
+            todayBytes = database.getTodayTotalBytes(),
             adultDomainCount = adultFilter?.domainCount ?: 0,
             adultLastSyncMs = adultFilter?.lastSyncMs ?: 0L,
-            adultSyncing = adultFilter?.isSyncing == true
+            adultSyncing = adultFilter?.isSyncing == true,
+            globalThrottleEnabled = database.isGlobalThrottleEnabled(),
+            globalThrottleKbps = database.getGlobalThrottleKbps(),
+            throttledAppsCount = database.getThrottledApps().size
         )
     }
 
