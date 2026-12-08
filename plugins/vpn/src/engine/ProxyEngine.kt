@@ -36,6 +36,7 @@ class ProxyEngine(
     private val context: Context,
     private val db: VpnDatabase,
     private val attribution: AppAttribution,
+    private val adultFilter: AdultContentFilter,
     private val onStateUpdate: (VpnRuntimeState) -> Unit,
     private val onPendingAdded: (String) -> Unit
 ) {
@@ -177,7 +178,8 @@ class ProxyEngine(
             ipv6Prefix = 128,
             mtu = 30000,
             routesIpv4 = listOf("0.0.0.0" to 0),
-            routesIpv6 = if (blockV6) listOf("::" to 0) else emptyList()
+            routesIpv6 = if (blockV6) listOf("::" to 0) else emptyList(),
+            dnsServers = listOf("1.1.1.3", "1.0.0.3", "185.228.168.10", "185.228.169.11")
         )
 
         val pfd = handle.establish(config)
@@ -228,6 +230,7 @@ class ProxyEngine(
 
         OmniLogger.log("VPN_ENGINE", "Pure-Kotlin VPN engine started (profile=${currentProfile.label})")
         emitState(force = true)
+        adultFilter.ensureReadyAndSyncAsync()
         return true
     }
 
@@ -438,7 +441,10 @@ class ProxyEngine(
                 vipCount = db.getVipCount(),
                 cycleMode = db.getBundleCycleMode(),
                 historyCycles = cycles,
-                todayBytes = todayBytesCounter.get()
+                todayBytes = todayBytesCounter.get(),
+                adultDomainCount = adultFilter.domainCount,
+                adultLastSyncMs = adultFilter.lastSyncMs,
+                adultSyncing = adultFilter.isSyncing
             )
         )
     }
@@ -601,8 +607,54 @@ class ProxyEngine(
     }
 
     private fun handleNewTcpSyn(key: FlowKey, pkt: ParsedPacket) {
+        // Always-on Safe VPN: block DNS-over-TLS (853) and known DoH IPs so browsers stay on Safe DNS
+        if (pkt.dstPort == 853 || (pkt.dstPort == 443 && adultFilter.isDohBypassIp(pkt.dstIpStr))) {
+            blockedCounter.incrementAndGet()
+            if (db.getDenyMode() == DenyMode.RST) {
+                val rst = PacketCodec.buildTcpPacket(
+                    ipVersion = pkt.ipVersion,
+                    srcIp = pkt.dstIp,
+                    srcPort = pkt.dstPort,
+                    dstIp = pkt.srcIp,
+                    dstPort = pkt.srcPort,
+                    seqNum = 0L,
+                    ackNum = (pkt.seqNum + 1L) and 0xFFFFFFFFL,
+                    flags = 0x14,
+                    windowSize = 0
+                )
+                writeToTun(rst)
+            }
+            return
+        }
+
         val uid = attribution.resolveConnectionOwnerUid(6, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort)
         val appInfo = attribution.resolveAppInfo(uid)
+        val knownHost = dnsSniffer.peek(pkt.dstIpStr)?.hostname
+        val adultHit = !knownHost.isNullOrBlank() && adultFilter.isBlockedDomain(knownHost)
+        val dohHit = !knownHost.isNullOrBlank() && pkt.dstPort == 443 && adultFilter.isDohBypassDomain(knownHost)
+        if (adultHit || dohHit) {
+            blockedCounter.incrementAndGet()
+            if (adultHit) {
+                recordCustomLog(appInfo, pkt.dstIpStr, knownHost, pkt.dstPort, 6, FilterDecision.DENY)
+            }
+            if (db.getDenyMode() == DenyMode.RST) {
+                val rst = PacketCodec.buildTcpPacket(
+                    ipVersion = pkt.ipVersion,
+                    srcIp = pkt.dstIp,
+                    srcPort = pkt.dstPort,
+                    dstIp = pkt.srcIp,
+                    dstPort = pkt.srcPort,
+                    seqNum = 0L,
+                    ackNum = (pkt.seqNum + 1L) and 0xFFFFFFFFL,
+                    flags = 0x14,
+                    windowSize = 0
+                )
+                writeToTun(rst)
+            }
+            stateDirty = true
+            return
+        }
+
         val decision = db.evaluateRule(currentProfile, appInfo.packages, pkt.dstIpStr, pkt.dstPort, 6, dnsSniffer)
 
         recordLog(appInfo, pkt, decision)
@@ -801,9 +853,21 @@ class ProxyEngine(
             if (seqDiff == 0L) {
                 if (!s.sniInspected) {
                     s.sniInspected = true
-                    if (db.isDnsSniffing()) {
-                        val sni = PacketCodec.extractTlsSni(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
-                        if (!sni.isNullOrBlank()) {
+                    val sni = PacketCodec.extractTlsSni(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
+                    if (!sni.isNullOrBlank()) {
+                        val adultHit = adultFilter.isBlockedDomain(sni)
+                        val dohHit = s.srvPort == 443 && adultFilter.isDohBypassDomain(sni)
+                        if (adultHit || dohHit) {
+                            blockedCounter.incrementAndGet()
+                            if (adultHit) {
+                                recordCustomLog(s.appInfo, s.key.dstIpStr, sni, s.srvPort, 6, FilterDecision.DENY)
+                            }
+                            sendTcpRst(s)
+                            closeTcpSession(s)
+                            stateDirty = true
+                            return
+                        }
+                        if (db.isDnsSniffing()) {
                             dnsSniffer.putForwardMapping(s.key.dstIpStr, sni)
                         }
                     }
@@ -1007,14 +1071,54 @@ class ProxyEngine(
             if (now < cooledUntil) return
             blockedUdpCooldown.remove(key)
         }
+        // Always-on Safe VPN: block DoT (853) and QUIC (UDP 443) so browsers use Safe DNS + TCP TLS SNI
+        if (pkt.dstPort == 853 || pkt.dstPort == 443) {
+            blockedCounter.incrementAndGet()
+            if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
+            blockedUdpCooldown[key] = now + 5_000L
+            return
+        }
+
         val uid = attribution.resolveConnectionOwnerUid(17, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort)
         val appInfo = attribution.resolveAppInfo(uid)
 
-        val isDnsQuery = pkt.dstPort == 53 && db.isDnsSniffing()
+        val isDnsQuery = pkt.dstPort == 53
+        if (isDnsQuery && pkt.payloadLength >= 13) {
+            val qname = adultFilter.extractDnsQueryName(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
+            if (!qname.isNullOrBlank()) {
+                val adultHit = adultFilter.isBlockedDomain(qname)
+                val dohHit = adultFilter.isDohBypassDomain(qname)
+                if (adultHit || dohHit) {
+                    blockedCounter.incrementAndGet()
+                    if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
+                    blockedUdpCooldown[key] = now + 5_000L
+                    if (adultHit) {
+                        recordCustomLog(appInfo, pkt.dstIpStr, qname, pkt.dstPort, 17, FilterDecision.DENY)
+                    }
+                    adultFilter.buildNxdomainResponse(pkt.raw, pkt.payloadOffset, pkt.payloadLength)?.let { nx ->
+                        val reply = PacketCodec.buildUdpPacket(
+                            ipVersion = pkt.ipVersion,
+                            srcIp = pkt.dstIp,
+                            srcPort = pkt.dstPort,
+                            dstIp = pkt.srcIp,
+                            dstPort = pkt.srcPort,
+                            payload = nx
+                        )
+                        writeToTun(reply)
+                    }
+                    stateDirty = true
+                    return
+                }
+            }
+        }
+
         val decision = if (!db.isFilterUdp() || isDnsQuery) {
-            // Even for DNS, check if app is explicitly denied; otherwise allow DNS so domain matching works
+            // Even for DNS, check if app is explicitly denied; allow system netd DNS under lockdown so VIPs work
             val d = db.evaluateRule(currentProfile, appInfo.packages, pkt.dstIpStr, pkt.dstPort, 17, dnsSniffer)
-            if (isDnsQuery && d != FilterDecision.DENY) FilterDecision.ALLOW else if (!db.isFilterUdp()) FilterDecision.ALLOW else d
+            val allowSystemDns = isDnsQuery && db.isCellularLockdown() && (appInfo.uid <= 0 || appInfo.isNonPkg)
+            if (isDnsQuery && (d != FilterDecision.DENY || allowSystemDns)) FilterDecision.ALLOW
+            else if (!db.isFilterUdp()) FilterDecision.ALLOW
+            else d
         } else {
             db.evaluateRule(currentProfile, appInfo.packages, pkt.dstIpStr, pkt.dstPort, 17, dnsSniffer)
         }
@@ -1285,6 +1389,9 @@ class ProxyEngine(
                     if (unlocked) executeRequeryRules()
                 }
             }
+            if (now - lastCycleRolloverCheckMs >= 60_000L || adultFilter.lastSyncMs == 0L) {
+                adultFilter.syncIfNeededAsync()
+            }
 
             val hasLiveSpeed = (curSpeedDownBps > 0L || curSpeedUpBps > 0L)
             if (isUiActive && (stateDirty || hasLiveSpeed || prevTickHadSpeed)) {
@@ -1405,6 +1512,35 @@ class ProxyEngine(
             serverHost = host,
             serverPort = pkt.dstPort,
             protocol = pkt.protocol,
+            decision = decision,
+            profile = currentProfile
+        )
+        synchronized(accessLogs) {
+            accessLogs.add(0, item)
+            if (accessLogs.size > 300) {
+                accessLogs.removeAt(accessLogs.lastIndex)
+            }
+        }
+        logRevision.incrementAndGet()
+    }
+    private fun recordCustomLog(
+        appInfo: UidAppInfo,
+        serverIp: String,
+        serverHost: String?,
+        serverPort: Int,
+        protocol: Int,
+        decision: FilterDecision
+    ) {
+        val item = AccessLogItem(
+            id = logIdSeq.getAndIncrement(),
+            timestamp = System.currentTimeMillis(),
+            appName = appInfo.leaderAppName,
+            pkgKey = appInfo.packages.firstOrNull() ?: "unknown",
+            uid = appInfo.uid,
+            serverIp = serverIp,
+            serverHost = serverHost,
+            serverPort = serverPort,
+            protocol = protocol,
             decision = decision,
             profile = currentProfile
         )
