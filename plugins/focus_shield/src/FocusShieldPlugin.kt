@@ -674,6 +674,7 @@ class FocusShieldPlugin : PluginEntry() {
     }
 
     override fun onCreateView(context: Context, bridge: HostBridge, baseDir: String): View {
+        isTornDown = false
         activeContext = context
         activeBridge = bridge
         loadPersistedState(bridge)
@@ -708,6 +709,7 @@ class FocusShieldPlugin : PluginEntry() {
     }
 
     override fun onStart(context: Context, bridge: HostBridge, baseDir: String) {
+        isTornDown = false
         activeContext = context
         activeBridge = bridge
         val daemonPrefs = context.getSharedPreferences("omni_daemon_registry", Context.MODE_PRIVATE)
@@ -808,7 +810,13 @@ class FocusShieldPlugin : PluginEntry() {
     }
 
     fun isEmergencyWindowActive(accurateTimeMs: Long = NetworkClockGuard.getAccurateTimeMs()): Boolean {
-        return emergencyWindowUntilMs > accurateTimeMs
+        if (emergencyWindowUntilMs > accurateTimeMs) return true
+        val elapsedDeadline = emergencyElapsedUntilMs
+        if (elapsedDeadline > 0L) {
+            if (SystemClock.elapsedRealtime() < elapsedDeadline) return true
+            emergencyElapsedUntilMs = 0L
+        }
+        return false
     }
 
     fun isEmergencyOnCooldown(accurateTimeMs: Long = NetworkClockGuard.getAccurateTimeMs()): Boolean {
@@ -839,7 +847,9 @@ class FocusShieldPlugin : PluginEntry() {
         }
 
         emergencyWindowUntilMs = accurateTime + 60_000L
+        emergencyElapsedUntilMs = SystemClock.elapsedRealtime() + 60_000L
         emergencyCooldownUntilMs = emergencyWindowUntilMs + (30L * 60_000L)
+        targetFirstSeenTimeMs = 0L
         savePersistedState(bridge)
         dismissPopupOverlay(bridge)
         bridge.vibrate(100L)
@@ -954,6 +964,7 @@ class FocusShieldPlugin : PluginEntry() {
     }
 
     private fun handleAccessibilityEvent(event: AccessibilityEvent, service: AccessibilityService) {
+        if (isTornDown) return
         val bridge = activeBridge ?: return
         val context = activeContext ?: service
 
@@ -978,7 +989,7 @@ class FocusShieldPlugin : PluginEntry() {
         }
 
         var accurateTime = NetworkClockGuard.getAccurateTimeMs()
-        if (manualLockUntilMs <= accurateTime) {
+        if (manualLockUntilMs <= accurateTime || emergencyWindowUntilMs <= accurateTime) {
             val now = System.currentTimeMillis()
             if (now - lastAccessibilityDiskSyncMs >= 500L) {
                 lastAccessibilityDiskSyncMs = now
@@ -1864,30 +1875,50 @@ class FocusShieldPlugin : PluginEntry() {
     private fun syncDiskState(context: Context, bridge: HostBridge?) {
         try {
             var maxDiskLock = 0L
+            var maxEmergUntil = 0L
+            var maxCooldownUntil = 0L
+
+            fun inspectFocusJson(json: JSONObject) {
+                maxDiskLock = maxOf(maxDiskLock, json.optLong("manual_lock_until_ms", 0L))
+                maxEmergUntil = maxOf(maxEmergUntil, json.optLong("emergency_window_until_ms", 0L))
+                maxCooldownUntil = maxOf(maxCooldownUntil, json.optLong("emergency_cooldown_until_ms", 0L))
+                if (json.has("freedom_mode")) {
+                    freedomModeEnabled = json.optBoolean("freedom_mode", freedomModeEnabled)
+                }
+            }
 
             if (bridge != null) {
                 val bytes = bridge.readFile("config/focus_shield_state.json")
                 if (bytes != null && bytes.isNotEmpty()) {
-                    val json = JSONObject(String(bytes, Charsets.UTF_8))
-                    maxDiskLock = maxOf(maxDiskLock, json.optLong("manual_lock_until_ms", 0L))
+                    inspectFocusJson(JSONObject(String(bytes, Charsets.UTF_8)))
                 }
             }
 
-            val candidateFiles = listOf(
+            val focusCandidateFiles = listOf(
                 java.io.File(context.getDir("plugins_data", Context.MODE_PRIVATE), "focus_shield/config/focus_shield_state.json"),
-                java.io.File(context.getDir("plugins_data", Context.MODE_PRIVATE), "focus_shield/focus_shield_state.json"),
-                java.io.File(context.getDir("plugins_data", Context.MODE_PRIVATE), "scroll_lock/scroll_lock_state.json")
+                java.io.File(context.getDir("plugins_data", Context.MODE_PRIVATE), "focus_shield/focus_shield_state.json")
             )
-            for (f in candidateFiles) {
+            for (f in focusCandidateFiles) {
                 if (f.exists()) {
-                    val diskLock = JSONObject(f.readText(Charsets.UTF_8)).optLong("manual_lock_until_ms", 0L)
-                    maxDiskLock = maxOf(maxDiskLock, diskLock)
+                    inspectFocusJson(JSONObject(f.readText(Charsets.UTF_8)))
                 }
+            }
+
+            val scrollLockFile = java.io.File(context.getDir("plugins_data", Context.MODE_PRIVATE), "scroll_lock/scroll_lock_state.json")
+            if (scrollLockFile.exists()) {
+                val diskLock = JSONObject(scrollLockFile.readText(Charsets.UTF_8)).optLong("manual_lock_until_ms", 0L)
+                maxDiskLock = maxOf(maxDiskLock, diskLock)
             }
 
             if (maxDiskLock > manualLockUntilMs) {
                 manualLockUntilMs = maxDiskLock
                 bridge?.log("FOCUS_SHIELD", "🔄 Synced manualLockUntilMs from disk: $manualLockUntilMs")
+            }
+            if (maxEmergUntil > emergencyWindowUntilMs) {
+                emergencyWindowUntilMs = maxEmergUntil
+            }
+            if (maxCooldownUntil > emergencyCooldownUntilMs) {
+                emergencyCooldownUntilMs = maxCooldownUntil
             }
         } catch (_: Exception) {}
     }
@@ -2676,15 +2707,17 @@ class FocusShieldPlugin : PluginEntry() {
 
     companion object {
         private const val POPUP_OVERLAY_TAG = "focus_shield_popup_block"
-        private const val SHIELD_BUILD_VERSION = "v2.5 • Safe Guard"
+        private const val SHIELD_BUILD_VERSION = "v2.6 • Safe Guard"
         private val sentinelLock = Any()
         private val stateFileLock = Any()
         @Volatile private var globalMonitorJob: Job? = null
         @Volatile var isRunning = false
+        @Volatile var isTornDown = false
         @Volatile var manualLockUntilMs = 0L
         @Volatile var freedomModeEnabled = false
         @Volatile var freedomVpnBootDeadlineMs = 0L
         @Volatile var emergencyWindowUntilMs = 0L
+        @Volatile var emergencyElapsedUntilMs = 0L
         @Volatile var emergencyCooldownUntilMs = 0L
         @Volatile var forcedVpnStartedEngine = false
         @Volatile var lastForcedVpnDispatchMs = 0L
