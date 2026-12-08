@@ -122,6 +122,7 @@ fun VpnRootScreen(
     onUpdateCycleMode: (BundleCycleMode) -> Unit,
     onArchiveCycle: () -> Unit,
     onDeleteHistoryCycle: (Long) -> Unit,
+    onSyncAdultList: () -> Unit = {},
     onClose: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(VpnTab.SHIELD) }
@@ -309,6 +310,7 @@ fun VpnRootScreen(
             onUpdateMobileCapMb = onUpdateMobileCapMb,
             onUpdateAutoLockdownOnCap = onUpdateAutoLockdownOnCap,
             onOpenVipManager = { showSettingsSheet = false; showVipManager = true },
+            onSyncAdultList = onSyncAdultList,
             onResetUsageStats = onResetUsageStats,
             onExportJson = onExportJson,
             onImportJson = onImportJson
@@ -393,6 +395,25 @@ private fun ShieldOverviewTab(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    Spacer(Modifier.height(4.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = VpnPalette.AppleGreen.copy(alpha = 0.12f),
+                        border = BorderStroke(0.7.dp, VpnPalette.AppleGreen.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = if (state.adultSyncing) {
+                                "Safe DNS + Adult Shield • Syncing..."
+                            } else {
+                                "Safe DNS + Adult Shield • ${formatCompactCount(state.adultDomainCount)}"
+                            },
+                            color = VpnPalette.AppleGreen,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
 
                     Spacer(Modifier.height(6.dp))
 
@@ -2828,6 +2849,7 @@ private fun VpnSettingsDialog(
     onUpdateMobileCapMb: (Int) -> Unit,
     onUpdateAutoLockdownOnCap: (Boolean) -> Unit,
     onOpenVipManager: () -> Unit,
+    onSyncAdultList: () -> Unit,
     onResetUsageStats: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: (String) -> Unit
@@ -2852,6 +2874,52 @@ private fun VpnSettingsDialog(
                     .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = VpnPalette.AppleGreen.copy(alpha = 0.12f),
+                    border = BorderStroke(0.8.dp, VpnPalette.AppleGreen.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Safe VPN • Adult Filter",
+                                color = VpnPalette.AppleGreen,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (state.adultSyncing) {
+                                    "Always enforced • Syncing blocklist..."
+                                } else {
+                                    "Always enforced • ${formatCompactCount(state.adultDomainCount)} domains"
+                                },
+                                color = VpnPalette.TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = VpnPalette.SurfaceCard,
+                            border = BorderStroke(0.8.dp, VpnPalette.AppleGreen.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !state.adultSyncing) { onSyncAdultList() }
+                        ) {
+                            Text(
+                                text = if (state.adultSyncing) "Syncing" else "Sync",
+                                color = VpnPalette.AppleGreen,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -3258,5 +3326,11 @@ private fun formatBytes(bytes: Long): String {
         bytes < 1024L * 1024L -> "${bytes / 1024L}KB"
         bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1fMB", bytes / (1024.0 * 1024.0))
         else -> String.format(Locale.US, "%.2fGB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+private fun formatCompactCount(count: Int): String {
+    return when {
+        count >= 1_000 -> String.format(Locale.US, "%.1fk", count / 1000.0)
+        else -> count.toString()
     }
 }
