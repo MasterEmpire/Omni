@@ -112,7 +112,7 @@ class ProxyEngine(
 
     private class RateTokenBucket(
         var rateBps: Long,
-        var tokens: Long = rateBps,
+        var tokens: Long = minOf(rateBps, 8192L),
         var lastRefillMs: Long = System.currentTimeMillis()
     ) {
         fun refill(nowMs: Long) {
@@ -120,7 +120,7 @@ class ProxyEngine(
             lastRefillMs = nowMs
             if (deltaMs > 0L) {
                 val added = (rateBps * deltaMs) / 1000L
-                tokens = (tokens + added).coerceAtMost(rateBps * 2L)
+                tokens = (tokens + added).coerceAtMost(rateBps)
             }
         }
     }
@@ -135,6 +135,8 @@ class ProxyEngine(
         cachedThrottleMap = db.getThrottledApps()
         cachedGlobalThrottleEnabled = db.isGlobalThrottleEnabled()
         cachedGlobalThrottleKbps = db.getGlobalThrottleKbps()
+        throttleBuckets.clear()
+        try { selector?.wakeup() } catch (_: Exception) {}
     }
 
     private fun getEffectiveThrottleBps(appInfo: UidAppInfo): Long? {
@@ -568,8 +570,10 @@ class ProxyEngine(
                 val hasUrgentWork = tcpSessions.values.any {
                     it.state == TcpState.CONNECTING || it.unackedSegments.isNotEmpty()
                 }
+                val hasThrottledWork = throttledTcpSessions.isNotEmpty()
                 val liveMeterNeeded = isUiActive && (stateDirty || curSpeedDownBps > 0L || curSpeedUpBps > 0L || prevTickHadSpeed)
                 val selectTimeout = when {
+                    hasThrottledWork -> 150L
                     hasUrgentWork -> 250L
                     liveMeterNeeded -> 1000L
                     tcpSessions.isNotEmpty() || udpSessions.isNotEmpty() -> 15_000L
@@ -596,7 +600,11 @@ class ProxyEngine(
                 }
 
                 val now = System.currentTimeMillis()
-                val housekeepInterval = if (hasUrgentWork) 250L else 1000L
+                val housekeepInterval = when {
+                    hasThrottledWork -> 150L
+                    hasUrgentWork -> 250L
+                    else -> 1000L
+                }
                 if (now - lastHousekeepMs >= housekeepInterval) {
                     lastHousekeepMs = now
                     runHousekeeping(now, hasUrgentWork)
@@ -788,6 +796,9 @@ class ProxyEngine(
             s.state = TcpState.CONNECTING
             val ch = SocketChannel.open()
             ch.configureBlocking(false)
+            if (getEffectiveThrottleBps(s.appInfo) != null) {
+                try { ch.socket().receiveBufferSize = 8192 } catch (_: Exception) {}
+            }
             if (!handle.protectSocket(ch.socket())) {
                 ch.close()
                 sendTcpRst(s)
@@ -1013,7 +1024,7 @@ class ProxyEngine(
             val now = System.currentTimeMillis()
             val bucketKey = s.appInfo.packages.firstOrNull() ?: s.appInfo.leaderAppName
             val bucket = throttleBuckets.getOrPut(bucketKey) {
-                RateTokenBucket(throttleBps, throttleBps, now)
+                RateTokenBucket(throttleBps, minOf(throttleBps, 8192L), now)
             }
             bucket.rateBps = throttleBps
             bucket.refill(now)
@@ -1030,8 +1041,8 @@ class ProxyEngine(
         selectorReadBuf.clear()
         val maxCap = if (throttleBps != null) {
             val bKey = s.appInfo.packages.firstOrNull() ?: s.appInfo.leaderAppName
-            val curTokens = throttleBuckets[bKey]?.tokens ?: throttleBps
-            minOf(16384, curTokens.toInt()).coerceAtLeast(512)
+            val curTokens = throttleBuckets[bKey]?.tokens ?: minOf(throttleBps, 4096L)
+            minOf(4096, curTokens.toInt()).coerceAtLeast(512)
         } else {
             16384
         }
@@ -1294,7 +1305,22 @@ class ProxyEngine(
             val len = selectorReadBuf.remaining()
             if (len <= 0) return
 
-            u.lastActivityMs = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            val throttleBps = if (u.srvPort != 53) getEffectiveThrottleBps(u.appInfo) else null
+            if (throttleBps != null) {
+                val bKey = u.appInfo.packages.firstOrNull() ?: u.appInfo.leaderAppName
+                val bucket = throttleBuckets.getOrPut(bKey) {
+                    RateTokenBucket(throttleBps, minOf(throttleBps, 8192L), now)
+                }
+                bucket.rateBps = throttleBps
+                bucket.refill(now)
+                if (bucket.tokens < len.toLong()) {
+                    return
+                }
+                bucket.tokens = (bucket.tokens - len.toLong()).coerceAtLeast(0L)
+            }
+
+            u.lastActivityMs = now
             val nBytes = len.toLong()
             bytesInCounter.addAndGet(nBytes)
             globalInSec.addAndGet(nBytes)
@@ -1515,10 +1541,10 @@ class ProxyEngine(
                     continue
                 }
                 val bKey = s.appInfo.packages.firstOrNull() ?: s.appInfo.leaderAppName
-                val b = throttleBuckets.getOrPut(bKey) { RateTokenBucket(rateBps, rateBps, now) }
+                val b = throttleBuckets.getOrPut(bKey) { RateTokenBucket(rateBps, minOf(rateBps, 8192L), now) }
                 b.rateBps = rateBps
                 b.refill(now)
-                if (b.tokens >= 1024L && s.unackedBytes < 32768) {
+                if (b.tokens >= 512L && s.unackedBytes < 32768) {
                     s.selKey?.let { k ->
                         if (k.isValid) k.interestOps(k.interestOps() or SelectionKey.OP_READ)
                     }
