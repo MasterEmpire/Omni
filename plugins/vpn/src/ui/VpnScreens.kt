@@ -389,31 +389,12 @@ private fun ShieldOverviewTab(
 
                     Spacer(Modifier.height(16.dp))
 
-                    Text(
+                                        Text(
                         text = if (state.isRunning) "Protection Active" else if (state.isStarting) "Starting..." else "Protection Off",
                         color = VpnPalette.TextPrimary,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(Modifier.height(4.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = VpnPalette.AppleGreen.copy(alpha = 0.12f),
-                        border = BorderStroke(0.7.dp, VpnPalette.AppleGreen.copy(alpha = 0.35f))
-                    ) {
-                        Text(
-                            text = if (state.adultSyncing) {
-                                "Safe DNS + Adult Shield • Syncing..."
-                            } else {
-                                "Safe DNS + Adult Shield • ${formatCompactCount(state.adultDomainCount)}"
-                            },
-                            color = VpnPalette.AppleGreen,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
 
                     Spacer(Modifier.height(6.dp))
 
