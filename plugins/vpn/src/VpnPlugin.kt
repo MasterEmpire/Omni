@@ -58,7 +58,7 @@ class VpnPlugin : PluginEntry() {
     private val timeframeUsageState = mutableStateListOf<AppUsageStats>()
     private var lastTimeframeSyncMs: Long = 0L
     private var lastSeenLogRevision: Long = -1L
-    private fun ensureInitialized(context: Context, bridge: HostBridge) {
+    private fun ensureInitialized(context: Context, bridge: HostBridge, dataDirOverride: String? = null) {
         val ctx = context.applicationContext
         appContext = ctx
         hostBridge = bridge
@@ -67,9 +67,10 @@ class VpnPlugin : PluginEntry() {
         } catch (_: Exception) {}
 
         if (db == null) {
-            val database = VpnDatabase(ctx, bridge.getPluginDir())
+            val resolvedDir = dataDirOverride ?: bridge.getPluginDir()
+            val database = VpnDatabase(ctx, resolvedDir)
             val attr = AppAttribution(ctx, database)
-            val filter = AdultContentFilter(ctx, bridge.getPluginDir()) {
+            val filter = AdultContentFilter(ctx, resolvedDir) {
                 mainHandler.post {
                     runtimeState = runtimeState.copy(
                         adultDomainCount = adultFilter?.domainCount ?: 0,
@@ -421,9 +422,18 @@ class VpnPlugin : PluginEntry() {
     override fun onSystemEvent(event: String, payload: Map<String, Any>) {
         val ctx = (payload["context"] as? Context) ?: appContext ?: return
         val bridge = (payload["bridge"] as? HostBridge) ?: hostBridge ?: return
-        ensureInitialized(ctx, bridge)
+        val vpnDataDir = java.io.File(
+            ctx.applicationContext.getDir("plugins_data", Context.MODE_PRIVATE),
+            "vpn"
+        ).apply { mkdirs() }.absolutePath
+        ensureInitialized(ctx, bridge, vpnDataDir)
 
         when (event) {
+            "START_VPN" -> {
+                if (!runtimeState.isRunning && !runtimeState.isStarting && engine?.isRunningNow() != true && !bridge.isVpnServiceRunning()) {
+                    startVpn(bridge)
+                }
+            }
             "VPN_AUTO_RESUME" -> {
                 if (db?.wasVpnWanted() == true && bridge.isVpnPrepared() && !runtimeState.isRunning) {
                     startVpn(bridge)
