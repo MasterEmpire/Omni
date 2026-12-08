@@ -19,6 +19,7 @@ import com.omni.hub.api.VpnDispatcher
 import com.omni.hub.api.VpnServiceHandle
 import com.omni.hub.api.VpnSessionListener
 import com.omni.plugin.vpn.db.VpnDatabase
+import com.omni.plugin.vpn.engine.AdultContentFilter
 import com.omni.plugin.vpn.engine.ProxyEngine
 import com.omni.plugin.vpn.model.AccessLogItem
 import com.omni.plugin.vpn.model.AppPolicyItem
@@ -39,6 +40,7 @@ class VpnPlugin : PluginEntry() {
     private var db: VpnDatabase? = null
     private var attribution: AppAttribution? = null
     private var engine: ProxyEngine? = null
+    private var adultFilter: AdultContentFilter? = null
     private var appContext: Context? = null
     private var hostBridge: HostBridge? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -67,12 +69,25 @@ class VpnPlugin : PluginEntry() {
         if (db == null) {
             val database = VpnDatabase(ctx, bridge.getPluginDir())
             val attr = AppAttribution(ctx, database)
+            val filter = AdultContentFilter(ctx, bridge.getPluginDir()) {
+                mainHandler.post {
+                    runtimeState = runtimeState.copy(
+                        adultDomainCount = adultFilter?.domainCount ?: 0,
+                        adultLastSyncMs = adultFilter?.lastSyncMs ?: 0L,
+                        adultSyncing = adultFilter?.isSyncing == true
+                    )
+                    engine?.emitState()
+                }
+            }
             db = database
             attribution = attr
+            adultFilter = filter
+            filter.ensureReadyAndSyncAsync()
             engine = ProxyEngine(
                 context = ctx,
                 db = database,
                 attribution = attr,
+                adultFilter = filter,
                 onStateUpdate = { next ->
                     mainHandler.post {
                         if (!isUiVisible) {
@@ -376,6 +391,9 @@ class VpnPlugin : PluginEntry() {
                         runtimeState = runtimeState.copy(autoLockdownOnCap = enabled)
                         engine?.emitState()
                     },
+                    onSyncAdultList = {
+                        adultFilter?.syncIfNeededAsync(force = true)
+                    },
                     onClose = { bridge.close() }
                 )
             }
@@ -473,6 +491,10 @@ class VpnPlugin : PluginEntry() {
             cycleMode = database.getBundleCycleMode(),
             historyCycles = database.getHistoryCycles(),
             todayBytes = database.getTodayTotalBytes()
+,
+            adultDomainCount = adultFilter?.domainCount ?: 0,
+            adultLastSyncMs = adultFilter?.lastSyncMs ?: 0L,
+            adultSyncing = adultFilter?.isSyncing == true
         )
     }
 
