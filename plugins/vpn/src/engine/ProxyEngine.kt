@@ -110,6 +110,47 @@ class ProxyEngine(
         }
     }
 
+    private class RateTokenBucket(
+        var rateBps: Long,
+        var tokens: Long = rateBps,
+        var lastRefillMs: Long = System.currentTimeMillis()
+    ) {
+        fun refill(nowMs: Long) {
+            val deltaMs = (nowMs - lastRefillMs).coerceIn(0L, 5000L)
+            lastRefillMs = nowMs
+            if (deltaMs > 0L) {
+                val added = (rateBps * deltaMs) / 1000L
+                tokens = (tokens + added).coerceAtMost(rateBps * 2L)
+            }
+        }
+    }
+
+    private val throttleBuckets = ConcurrentHashMap<String, RateTokenBucket>()
+    private val throttledTcpSessions = Collections.synchronizedSet(HashSet<TcpSession>())
+    @Volatile private var cachedThrottleMap: Map<String, Int> = emptyMap()
+    @Volatile private var cachedGlobalThrottleEnabled: Boolean = false
+    @Volatile private var cachedGlobalThrottleKbps: Int = 35
+
+    fun syncThrottleConfig() {
+        cachedThrottleMap = db.getThrottledApps()
+        cachedGlobalThrottleEnabled = db.isGlobalThrottleEnabled()
+        cachedGlobalThrottleKbps = db.getGlobalThrottleKbps()
+    }
+
+    private fun getEffectiveThrottleBps(appInfo: UidAppInfo): Long? {
+        val pkgs = appInfo.packages
+        for (p in pkgs) {
+            val custom = cachedThrottleMap[p]
+            if (custom != null) {
+                val effectiveKbps = if (custom > 0) custom else cachedGlobalThrottleKbps
+                return effectiveKbps.toLong() * 1024L
+            }
+        }
+        if (cachedGlobalThrottleEnabled) {
+            return cachedGlobalThrottleKbps.toLong() * 1024L
+        }
+        return null
+    }
     private enum class TcpState { PENDING, CONNECTING, ESTABLISHED, CLOSING }
 
     private data class UnackedSegment(
@@ -228,6 +269,7 @@ class ProxyEngine(
         tunWriteThread = Thread({ runTunWriteLoop(pfd) }, "vpn-tun-writer").apply { start() }
         tunReadThread = Thread({ runTunReadLoop(pfd) }, "vpn-tun-reader").apply { start() }
 
+        syncThrottleConfig()
         OmniLogger.log("VPN_ENGINE", "Pure-Kotlin VPN engine started (profile=${currentProfile.label})")
         emitState(force = true)
         adultFilter.ensureReadyAndSyncAsync()
@@ -296,6 +338,7 @@ class ProxyEngine(
 
     private fun executeRequeryRules() {
         blockedUdpCooldown.clear()
+        syncThrottleConfig()
         val profile = currentProfile
         val tcpIter = tcpSessions.values.iterator()
         while (tcpIter.hasNext()) {
@@ -444,7 +487,10 @@ class ProxyEngine(
                 todayBytes = todayBytesCounter.get(),
                 adultDomainCount = adultFilter.domainCount,
                 adultLastSyncMs = adultFilter.lastSyncMs,
-                adultSyncing = adultFilter.isSyncing
+                adultSyncing = adultFilter.isSyncing,
+                globalThrottleEnabled = db.isGlobalThrottleEnabled(),
+                globalThrottleKbps = db.getGlobalThrottleKbps(),
+                throttledAppsCount = db.getThrottledApps().size
             )
         )
     }
@@ -961,7 +1007,35 @@ class ProxyEngine(
             }
             return
         }
+
+        val throttleBps = getEffectiveThrottleBps(s.appInfo)
+        if (throttleBps != null) {
+            val now = System.currentTimeMillis()
+            val bucketKey = s.appInfo.packages.firstOrNull() ?: s.appInfo.leaderAppName
+            val bucket = throttleBuckets.getOrPut(bucketKey) {
+                RateTokenBucket(throttleBps, throttleBps, now)
+            }
+            bucket.rateBps = throttleBps
+            bucket.refill(now)
+
+            if (bucket.tokens < 512L) {
+                s.selKey?.let { k ->
+                    if (k.isValid) k.interestOps(k.interestOps() and SelectionKey.OP_READ.inv())
+                }
+                throttledTcpSessions.add(s)
+                return
+            }
+        }
+
         selectorReadBuf.clear()
+        val maxCap = if (throttleBps != null) {
+            val bKey = s.appInfo.packages.firstOrNull() ?: s.appInfo.leaderAppName
+            val curTokens = throttleBuckets[bKey]?.tokens ?: throttleBps
+            minOf(16384, curTokens.toInt()).coerceAtLeast(512)
+        } else {
+            16384
+        }
+        selectorReadBuf.limit(maxCap)
         val n = ch.read(selectorReadBuf)
         if (n == -1) {
             s.selKey?.let { k ->
@@ -990,6 +1064,12 @@ class ProxyEngine(
 
         s.lastActivityMs = System.currentTimeMillis()
         val nBytes = n.toLong()
+        if (throttleBps != null) {
+            val bKey = s.appInfo.packages.firstOrNull() ?: s.appInfo.leaderAppName
+            throttleBuckets[bKey]?.let { b ->
+                b.tokens = (b.tokens - nBytes).coerceAtLeast(0L)
+            }
+        }
         bytesInCounter.addAndGet(nBytes)
         globalInSec.addAndGet(nBytes)
         recordAppTraffic(s.appInfo, nBytes, isIncoming = true)
@@ -1055,6 +1135,7 @@ class ProxyEngine(
 
     private fun closeTcpSession(s: TcpSession) {
         s.state = TcpState.CLOSING
+        throttledTcpSessions.remove(s)
         tcpSessions.remove(s.key)
         try { s.selKey?.cancel() } catch (_: Exception) {}
         try { s.channel?.close() } catch (_: Exception) {}
@@ -1415,6 +1496,36 @@ class ProxyEngine(
 
         val runIdleSweep = now - lastIdleHousekeepMs >= 1000L
         if (runIdleSweep) lastIdleHousekeepMs = now
+
+        // Refill rate limiter buckets and restore read interest on throttled sockets
+        if (throttledTcpSessions.isNotEmpty()) {
+            val iter = throttledTcpSessions.iterator()
+            while (iter.hasNext()) {
+                val s = iter.next()
+                if (s.state != TcpState.ESTABLISHED || s.channel == null) {
+                    iter.remove()
+                    continue
+                }
+                val rateBps = getEffectiveThrottleBps(s.appInfo)
+                if (rateBps == null) {
+                    s.selKey?.let { k ->
+                        if (k.isValid) k.interestOps(k.interestOps() or SelectionKey.OP_READ)
+                    }
+                    iter.remove()
+                    continue
+                }
+                val bKey = s.appInfo.packages.firstOrNull() ?: s.appInfo.leaderAppName
+                val b = throttleBuckets.getOrPut(bKey) { RateTokenBucket(rateBps, rateBps, now) }
+                b.rateBps = rateBps
+                b.refill(now)
+                if (b.tokens >= 1024L && s.unackedBytes < 32768) {
+                    s.selKey?.let { k ->
+                        if (k.isValid) k.interestOps(k.interestOps() or SelectionKey.OP_READ)
+                    }
+                    iter.remove()
+                }
+            }
+        }
 
         if (hasUrgentWork || runIdleSweep) {
             val tcpIter = tcpSessions.values.iterator()
