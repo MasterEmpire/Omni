@@ -58,6 +58,12 @@ class VpnPlugin : PluginEntry() {
     private val timeframeUsageState = mutableStateListOf<AppUsageStats>()
     private var lastTimeframeSyncMs: Long = 0L
     private var lastSeenLogRevision: Long = -1L
+    private fun isForcedVpnLocked(ctx: Context?): Boolean {
+        val c = (ctx ?: appContext)?.applicationContext ?: return false
+        val prefs = c.getSharedPreferences("omni_focus_shield_ipc", Context.MODE_PRIVATE)
+        val forced = prefs.getBoolean("forced_vpn_active", false)
+        return forced && !com.omni.hub.api.AccessibilityDispatcher.isServiceActive(c)
+    }
     private fun ensureInitialized(context: Context, bridge: HostBridge, dataDirOverride: String? = null) {
         val ctx = context.applicationContext
         appContext = ctx
@@ -136,8 +142,11 @@ class VpnPlugin : PluginEntry() {
                 }
 
                 override fun onVpnRevoked() {
-                    userRequestedStop = true
-                    db?.setVpnWanted(false)
+                    val locked = isForcedVpnLocked(ctx)
+                    userRequestedStop = !locked
+                    if (!locked) {
+                        db?.setVpnWanted(false)
+                    }
                     engine?.stop()
                     mainHandler.post {
                         runtimeState = runtimeState.copy(isRunning = false, isStarting = false)
@@ -434,10 +443,21 @@ class VpnPlugin : PluginEntry() {
                     startVpn(bridge)
                 }
             }
+            "STOP_FORCED_VPN" -> {
+                if (!isForcedVpnLocked(ctx)) {
+                    userRequestedStop = true
+                    db?.setVpnWanted(false)
+                    engine?.stop()
+                    bridge.stopVpnService()
+                    mainHandler.post {
+                        runtimeState = runtimeState.copy(isRunning = false, isStarting = false)
+                    }
+                }
+            }
             "VPN_AUTO_RESUME" -> {
-                if (db?.wasVpnWanted() == true && bridge.isVpnPrepared() && !runtimeState.isRunning) {
+                if ((db?.wasVpnWanted() == true || isForcedVpnLocked(ctx)) && bridge.isVpnPrepared() && !runtimeState.isRunning) {
                     startVpn(bridge)
-                } else {
+                } else if (!isForcedVpnLocked(ctx)) {
                     userRequestedStop = true
                     engine?.stop()
                     bridge.stopVpnService()
@@ -510,6 +530,11 @@ class VpnPlugin : PluginEntry() {
 
     private fun toggleVpn(bridge: HostBridge) {
         if (runtimeState.isRunning || runtimeState.isStarting || engine?.isRunningNow() == true || bridge.isVpnServiceRunning()) {
+            if (isForcedVpnLocked(appContext)) {
+                bridge.showToast("🛡️ VPN locked ON during curfew while Accessibility is disabled!")
+                bridge.vibrate(120L)
+                return
+            }
             userRequestedStop = true
             db?.setVpnWanted(false)
             engine?.stop()
