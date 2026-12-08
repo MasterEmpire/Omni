@@ -59,6 +59,9 @@ class ProxyEngine(
 
     private val tcpSessions = ConcurrentHashMap<FlowKey, TcpSession>()
     private val udpSessions = ConcurrentHashMap<FlowKey, UdpSession>()
+    private val blockedUdpCooldown = ConcurrentHashMap<FlowKey, Long>()
+    private val selectorReadBuf = ByteBuffer.allocate(16384)
+    private var lastIdleHousekeepMs = 0L
 
     private val allowedCounter = AtomicLong(0L)
     private val blockedCounter = AtomicLong(0L)
@@ -244,9 +247,18 @@ class ProxyEngine(
 
         try { tunReadThread?.interrupt() } catch (_: Exception) {}
         try { tunWriteThread?.interrupt() } catch (_: Exception) {}
+        try { selectorThread?.interrupt() } catch (_: Exception) {}
         selectorThread = null
         tunReadThread = null
         tunWriteThread = null
+
+        blockedUdpCooldown.clear()
+        appInSec.clear()
+        appOutSec.clear()
+        appLiveDownSpeed.clear()
+        appLiveUpSpeed.clear()
+        curSpeedDownBps = 0L
+        curSpeedUpBps = 0L
 
         vpnHandle = null
         hogDetector.reset()
@@ -279,6 +291,7 @@ class ProxyEngine(
     }
 
     private fun executeRequeryRules() {
+        blockedUdpCooldown.clear()
         val profile = currentProfile
         val tcpIter = tcpSessions.values.iterator()
         while (tcpIter.hasNext()) {
@@ -501,10 +514,12 @@ class ProxyEngine(
                 val hasUrgentWork = tcpSessions.values.any {
                     it.state == TcpState.CONNECTING || it.unackedSegments.isNotEmpty()
                 }
+                val liveMeterNeeded = isUiActive && (curSpeedDownBps > 0L || curSpeedUpBps > 0L || prevTickHadSpeed)
                 val selectTimeout = when {
-                    hasUrgentWork -> 200L
-                    tcpSessions.isNotEmpty() || udpSessions.isNotEmpty() -> 1000L
-                    else -> 2000L
+                    hasUrgentWork -> 250L
+                    liveMeterNeeded -> 1000L
+                    tcpSessions.isNotEmpty() || udpSessions.isNotEmpty() -> 15_000L
+                    else -> 60_000L
                 }
                 val beforeSelect = System.currentTimeMillis()
                 val selected = sel.select(selectTimeout)
@@ -527,9 +542,10 @@ class ProxyEngine(
                 }
 
                 val now = System.currentTimeMillis()
-                if (now - lastHousekeepMs >= 250L) {
+                val housekeepInterval = if (hasUrgentWork) 250L else 1000L
+                if (now - lastHousekeepMs >= housekeepInterval) {
                     lastHousekeepMs = now
-                    runHousekeeping(now)
+                    runHousekeeping(now, hasUrgentWork)
                 }
             } catch (e: Exception) {
                 if (running.get()) {
@@ -870,8 +886,8 @@ class ProxyEngine(
             }
             return
         }
-        val readBuf = ByteBuffer.allocate(16384)
-        val n = ch.read(readBuf)
+        selectorReadBuf.clear()
+        val n = ch.read(selectorReadBuf)
         if (n == -1) {
             s.selKey?.let { k ->
                 if (k.isValid) k.interestOps(k.interestOps() and SelectionKey.OP_READ.inv())
@@ -902,7 +918,7 @@ class ProxyEngine(
         bytesInCounter.addAndGet(nBytes)
         globalInSec.addAndGet(nBytes)
         recordAppTraffic(s.appInfo, nBytes, isIncoming = true)
-        val raw = readBuf.array()
+        val raw = selectorReadBuf.array()
         var offset = 0
         val mss = 1400
         while (offset < n) {
@@ -974,6 +990,12 @@ class ProxyEngine(
     // ==================== UDP HANDLING ====================
 
     private fun handleNewUdpFlow(key: FlowKey, pkt: ParsedPacket) {
+        val now = System.currentTimeMillis()
+        val cooledUntil = blockedUdpCooldown[key]
+        if (cooledUntil != null) {
+            if (now < cooledUntil) return
+            blockedUdpCooldown.remove(key)
+        }
         val uid = attribution.resolveConnectionOwnerUid(17, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort)
         val appInfo = attribution.resolveAppInfo(uid)
 
@@ -1012,9 +1034,13 @@ class ProxyEngine(
             }
             FilterDecision.DENY -> {
                 blockedCounter.incrementAndGet()
+                if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
+                blockedUdpCooldown[key] = now + 5_000L
             }
             FilterDecision.PENDING_NEW -> {
                 blockedCounter.incrementAndGet()
+                if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
+                blockedUdpCooldown[key] = now + 5_000L
                 val host = dnsSniffer.peek(pkt.dstIpStr)?.hostname
                 db.addPending(
                     packages = appInfo.packages,
@@ -1034,9 +1060,14 @@ class ProxyEngine(
                 onPendingAdded(appInfo.leaderAppName)
             }
             FilterDecision.WAIT_DNS -> {
+                if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
+                blockedUdpCooldown[key] = now + 5_000L
                 dnsSniffer.startReverseLookup(pkt.dstIp, pkt.dstIpStr)
             }
-            FilterDecision.PENDING_DUP -> {}
+            FilterDecision.PENDING_DUP -> {
+                if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
+                blockedUdpCooldown[key] = now + 5_000L
+            }
         }
         if (!isDnsQuery && decision != FilterDecision.PENDING_DUP) {
             stateDirty = true
@@ -1061,10 +1092,10 @@ class ProxyEngine(
         if (!key.isReadable) return
         val ch = u.channel ?: return
         try {
-            val buf = ByteBuffer.allocate(16384)
-            val sender = ch.receive(buf) ?: return
-            buf.flip()
-            val len = buf.remaining()
+            selectorReadBuf.clear()
+            ch.receive(selectorReadBuf) ?: return
+            selectorReadBuf.flip()
+            val len = selectorReadBuf.remaining()
             if (len <= 0) return
 
             u.lastActivityMs = System.currentTimeMillis()
@@ -1074,7 +1105,7 @@ class ProxyEngine(
             recordAppTraffic(u.appInfo, nBytes, isIncoming = true)
 
             val payload = ByteArray(len)
-            buf.get(payload)
+            selectorReadBuf.get(payload)
 
             if (u.srvPort == 53 && db.isDnsSniffing()) {
                 dnsSniffer.sniffDnsResponse(payload, 0, len)
@@ -1135,10 +1166,6 @@ class ProxyEngine(
     }
 
     private fun flushUsageToDatabase() {
-        try {
-            db.setMobileCycleBytes(mobileCycleCounter.get())
-            db.setWifiCycleBytes(wifiCycleCounter.get())
-        } catch (_: Exception) {}
         if (uncommittedDeltas.isEmpty()) return
         val snapshot = HashMap<String, Triple<String, Long, Long>>()
         for ((pkg, t) in uncommittedDeltas) {
@@ -1150,6 +1177,8 @@ class ProxyEngine(
         }
         if (snapshot.isNotEmpty()) {
             try {
+                db.setMobileCycleBytes(mobileCycleCounter.get())
+                db.setWifiCycleBytes(wifiCycleCounter.get())
                 db.saveAppUsageTotals(snapshot)
             } catch (_: Exception) {}
         }
@@ -1193,25 +1222,35 @@ class ProxyEngine(
                 .thenByDescending { it.totalBytes }
         )
     }
-    private fun runHousekeeping(now: Long) {
+    private fun runHousekeeping(now: Long, hasUrgentWork: Boolean) {
         if (now - lastSpeedCalcMs >= 1000L) {
             lastSpeedCalcMs = now
             curSpeedDownBps = globalInSec.getAndSet(0L)
             curSpeedUpBps = globalOutSec.getAndSet(0L)
 
             appLiveDownSpeed.clear()
-            for ((pkg, counter) in appInSec) {
-                val speed = counter.getAndSet(0L)
-                if (speed > 0L) appLiveDownSpeed[pkg] = speed
+            if (appInSec.isNotEmpty()) {
+                val iter = appInSec.entries.iterator()
+                while (iter.hasNext()) {
+                    val e = iter.next()
+                    val speed = e.value.getAndSet(0L)
+                    if (speed > 0L) appLiveDownSpeed[e.key] = speed else iter.remove()
+                }
             }
 
             appLiveUpSpeed.clear()
-            for ((pkg, counter) in appOutSec) {
-                val speed = counter.getAndSet(0L)
-                if (speed > 0L) appLiveUpSpeed[pkg] = speed
+            if (appOutSec.isNotEmpty()) {
+                val iter = appOutSec.entries.iterator()
+                while (iter.hasNext()) {
+                    val e = iter.next()
+                    val speed = e.value.getAndSet(0L)
+                    if (speed > 0L) appLiveUpSpeed[e.key] = speed else iter.remove()
+                }
             }
 
-            hogDetector.onTick(now, currentProfile, appLiveDownSpeed, appLiveUpSpeed)
+            if ((currentProfile == NetworkProfile.MOBILE && (appLiveDownSpeed.isNotEmpty() || appLiveUpSpeed.isNotEmpty())) || hogDetector.hasActiveState()) {
+                hogDetector.onTick(now, currentProfile, appLiveDownSpeed, appLiveUpSpeed)
+            }
 
             val capMb = db.getMobileCapMb()
             if (capMb > 0 && currentProfile == NetworkProfile.MOBILE && db.isAutoLockdownOnCap() && !db.isCellularLockdown()) {
@@ -1223,7 +1262,7 @@ class ProxyEngine(
                 }
             }
 
-            if (now - lastCycleRolloverCheckMs >= 15_000L) {
+            if (now - lastCycleRolloverCheckMs >= 60_000L) {
                 lastCycleRolloverCheckMs = now
                 val (rolledOver, unlocked) = db.checkAndRolloverCycle()
                 if (rolledOver) {
@@ -1248,53 +1287,73 @@ class ProxyEngine(
         if (now - lastDbUsageFlushMs >= 5_000L) {
             lastDbUsageFlushMs = now
             flushUsageToDatabase()
+            if (blockedUdpCooldown.isNotEmpty()) {
+                val cdIter = blockedUdpCooldown.entries.iterator()
+                while (cdIter.hasNext()) {
+                    if (now >= cdIter.next().value) cdIter.remove()
+                }
+            }
         }
 
-        val tcpIter = tcpSessions.values.iterator()
-        while (tcpIter.hasNext()) {
-            val s = tcpIter.next()
-            if (s.state == TcpState.PENDING && now - s.lastActivityMs > 30_000L) {
-                closeTcpSession(s)
-                continue
-            }
-            if (now - s.lastActivityMs > 600_000L) {
-                sendTcpRst(s)
-                closeTcpSession(s)
-                continue
-            }
-            if (s.state == TcpState.ESTABLISHED && s.unackedSegments.isNotEmpty()) {
-                for (seg in s.unackedSegments) {
-                    if (now - seg.lastSentMs > 250L && seg.retries < 5) {
-                        seg.lastSentMs = now
-                        seg.retries++
-                        val pkt = PacketCodec.buildTcpPacket(
-                            ipVersion = s.ipVersion,
-                            srcIp = s.srvIp,
-                            srcPort = s.srvPort,
-                            dstIp = s.appIp,
-                            dstPort = s.appPort,
-                            seqNum = seg.seqStart,
-                            ackNum = s.rcvNxt,
-                            flags = 0x18,
-                            windowSize = 65535,
-                            payload = seg.data,
-                            payloadOff = 0,
-                            payloadLen = seg.data.size
-                        )
-                        writeToTun(pkt)
+        val runIdleSweep = now - lastIdleHousekeepMs >= 1000L
+        if (runIdleSweep) lastIdleHousekeepMs = now
+
+        if (hasUrgentWork || runIdleSweep) {
+            val tcpIter = tcpSessions.values.iterator()
+            while (tcpIter.hasNext()) {
+                val s = tcpIter.next()
+                if (runIdleSweep) {
+                    if (s.state == TcpState.PENDING && now - s.lastActivityMs > 10_000L) {
+                        closeTcpSession(s)
+                        continue
+                    }
+                    if (now - s.lastActivityMs > 600_000L) {
+                        sendTcpRst(s)
+                        closeTcpSession(s)
+                        continue
+                    }
+                }
+                if (s.state == TcpState.ESTABLISHED && s.unackedSegments.isNotEmpty()) {
+                    var dropStalledSession = false
+                    for (seg in s.unackedSegments) {
+                        if (seg.retries >= 5 && now - seg.lastSentMs > 2_000L) {
+                            dropStalledSession = true
+                            break
+                        }
+                        if (now - seg.lastSentMs > 250L && seg.retries < 5) {
+                            seg.lastSentMs = now
+                            seg.retries++
+                            val pkt = PacketCodec.buildTcpPacket(
+                                ipVersion = s.ipVersion,
+                                srcIp = s.srvIp,
+                                srcPort = s.srvPort,
+                                dstIp = s.appIp,
+                                dstPort = s.appPort,
+                                seqNum = seg.seqStart,
+                                ackNum = s.rcvNxt,
+                                flags = 0x18,
+                                windowSize = 65535,
+                                payload = seg.data,
+                                payloadOff = 0,
+                                payloadLen = seg.data.size
+                            )
+                            writeToTun(pkt)
+                        }
+                    }
+                    if (dropStalledSession) {
+                        sendTcpRst(s)
+                        closeTcpSession(s)
                     }
                 }
             }
         }
 
-        val udpIter = udpSessions.values.iterator()
-        while (udpIter.hasNext()) {
-            val u = udpIter.next()
-            if (now - u.lastActivityMs > 45_000L) {
-                closeUdpSession(u)
-            } else if (now - u.lastAliveCheckMs > 6_000L) {
-                u.lastAliveCheckMs = now
-                if (!attribution.isConnectionAlive(17, u.appIp, u.appPort, u.srvIp, u.srvPort)) {
+        if (runIdleSweep && udpSessions.isNotEmpty()) {
+            val udpIter = udpSessions.values.iterator()
+            while (udpIter.hasNext()) {
+                val u = udpIter.next()
+                val maxIdle = if (u.srvPort == 53) 10_000L else 30_000L
+                if (now - u.lastActivityMs > maxIdle) {
                     closeUdpSession(u)
                 }
             }
