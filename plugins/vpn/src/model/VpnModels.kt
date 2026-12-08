@@ -120,7 +120,9 @@ data class AppPolicyItem(
     val mobileAction: RuleAction,
     val customRules: List<FirewallRule>,
     val iconBitmap: Bitmap? = null,
-    val isVip: Boolean = false
+    val isVip: Boolean = false,
+    val isThrottled: Boolean = false,
+    val throttleKbps: Int = 0
 )
 
 data class AppUsageStats(
@@ -174,5 +176,8 @@ data class VpnRuntimeState(
 ,
     val adultDomainCount: Int = 0,
     val adultLastSyncMs: Long = 0L,
-    val adultSyncing: Boolean = false
+    val adultSyncing: Boolean = false,
+    val globalThrottleEnabled: Boolean = false,
+    val globalThrottleKbps: Int = 35,
+    val throttledAppsCount: Int = 0
 )
