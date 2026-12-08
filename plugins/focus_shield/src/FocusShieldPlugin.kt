@@ -722,8 +722,19 @@ class FocusShieldPlugin : PluginEntry() {
         }
         loadPersistedState(bridge)
         syncDiskState(context, bridge)
-        if (freedomModeEnabled && !bridge.isVpnServiceRunning()) {
-            freedomVpnBootDeadlineMs = System.currentTimeMillis() + 5500L
+        val accurateAtStart = NetworkClockGuard.getAccurateTimeMs()
+        val calStart = Calendar.getInstance().apply { timeInMillis = accurateAtStart }
+        val hrStart = calStart.get(Calendar.HOUR_OF_DAY)
+        val enforcingAtStart = (manualLockUntilMs > accurateAtStart) || (hrStart >= 22 || hrStart < 6)
+        val forcedAtStart = enforcingAtStart && !AccessibilityDispatcher.isServiceActive(context)
+        syncForcedVpnIpc(context, forcedAtStart)
+        if ((forcedAtStart || freedomModeEnabled) && !bridge.isVpnServiceRunning()) {
+            if (forcedAtStart) {
+                forcedVpnStartedEngine = true
+                lastForcedVpnDispatchMs = System.currentTimeMillis()
+            } else {
+                freedomVpnBootDeadlineMs = System.currentTimeMillis() + 5500L
+            }
             bridge.dispatchPluginEvent(
                 "vpn",
                 "START_VPN",
@@ -761,16 +772,136 @@ class FocusShieldPlugin : PluginEntry() {
         }
     }
 
-    private fun isSettingsPackage(pkg: String): Boolean {
+        private fun isMainSettingsPackage(pkg: String): Boolean {
         if (pkg.isEmpty()) return false
         val lower = pkg.lowercase(Locale.US)
-        return lower == "com.android.settings" ||
-               lower.startsWith("com.android.settings.") ||
-               lower == "com.samsung.accessibility" ||
-               lower.startsWith("com.samsung.accessibility.")
+        return lower == "com.android.settings" || lower.startsWith("com.android.settings.")
     }
+
+    private fun isDedicatedAccessibilityPackage(pkg: String): Boolean {
+        if (pkg.isEmpty()) return false
+        val lower = pkg.lowercase(Locale.US)
+        return lower == "com.samsung.accessibility" || lower.startsWith("com.samsung.accessibility.")
+    }
+
+    private fun isAccessibilityScreenAllowed(
+        pkg: String,
+        className: String,
+        isA11yActive: Boolean,
+        isEmergencyActive: Boolean
+    ): Boolean {
+        val allowA11yUi = !isA11yActive || isEmergencyActive
+        if (!allowA11yUi) return false
+        if (isDedicatedAccessibilityPackage(pkg)) return true
+        if (isMainSettingsPackage(pkg) && className.contains("accessibility", ignoreCase = true)) return true
+        return false
+    }
+
+    private fun isBlockedSettingsOrA11y(
+        pkg: String,
+        className: String,
+        isA11yActive: Boolean,
+        isEmergencyActive: Boolean
+    ): Boolean {
+        if (!isMainSettingsPackage(pkg) && !isDedicatedAccessibilityPackage(pkg)) return false
+        return !isAccessibilityScreenAllowed(pkg, className, isA11yActive, isEmergencyActive)
+    }
+
+    fun isEmergencyWindowActive(accurateTimeMs: Long = NetworkClockGuard.getAccurateTimeMs()): Boolean {
+        return emergencyWindowUntilMs > accurateTimeMs
+    }
+
+    fun isEmergencyOnCooldown(accurateTimeMs: Long = NetworkClockGuard.getAccurateTimeMs()): Boolean {
+        return !isEmergencyWindowActive(accurateTimeMs) && emergencyCooldownUntilMs > accurateTimeMs
+    }
+
+    fun triggerEmergencyWindow(context: Context, bridge: HostBridge): Boolean {
+        val accurateTime = NetworkClockGuard.getAccurateTimeMs()
+        val cal = Calendar.getInstance().apply { timeInMillis = accurateTime }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val isEnforcing = (manualLockUntilMs > accurateTime) || (hour >= 22 || hour < 6)
+        if (!isEnforcing) {
+            bridge.showToast("Emergency Window is only needed during an active curfew or lock.")
+            return false
+        }
+        if (isEmergencyWindowActive(accurateTime)) {
+            val remSec = ((emergencyWindowUntilMs - accurateTime) / 1000L).coerceAtLeast(1L)
+            bridge.showToast("⏱️ Emergency Window already active (${remSec}s left)")
+            return false
+        }
+        if (isEmergencyOnCooldown(accurateTime)) {
+            val remMs = (emergencyCooldownUntilMs - accurateTime).coerceAtLeast(0L)
+            val remMin = remMs / 60_000L
+            val remSec = (remMs % 60_000L) / 1000L
+            bridge.showToast("⏳ Emergency Window on cooldown (${remMin}m ${remSec}s left)")
+            bridge.vibrate(60L)
+            return false
+        }
+
+        emergencyWindowUntilMs = accurateTime + 60_000L
+        emergencyCooldownUntilMs = emergencyWindowUntilMs + (30L * 60_000L)
+        savePersistedState(bridge)
+        dismissPopupOverlay(bridge)
+        bridge.vibrate(100L)
+        bridge.showToast("⏱️ 1-Minute Emergency Window active! Native apps, Accessibility & new apps unlocked for 60s.")
+        bridge.log("FOCUS_SHIELD_EMERGENCY", "⏱️ Emergency 1m Window started until=$emergencyWindowUntilMs (nextAvailable=$emergencyCooldownUntilMs)")
+        return true
+    }
+
+    private fun syncForcedVpnIpc(context: Context, active: Boolean) {
+        if (lastForcedVpnIpcState == active) return
+        lastForcedVpnIpcState = active
+        try {
+            context.applicationContext
+                .getSharedPreferences("omni_focus_shield_ipc", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("forced_vpn_active", active)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
     fun isFreedomActiveNow(bridge: HostBridge): Boolean {
         return freedomModeEnabled && bridge.isVpnServiceRunning()
+    }
+
+    private fun enforceVpnPolicies(
+        context: Context,
+        bridge: HostBridge,
+        isEnforcing: Boolean,
+        isA11yActive: Boolean
+    ) {
+        val shouldForceVpn = isEnforcing && !isA11yActive
+        syncForcedVpnIpc(context, shouldForceVpn)
+
+        if (shouldForceVpn) {
+            if (!bridge.isVpnServiceRunning()) {
+                forcedVpnStartedEngine = true
+                val now = System.currentTimeMillis()
+                if (now - lastForcedVpnDispatchMs >= 2500L) {
+                    lastForcedVpnDispatchMs = now
+                    bridge.dispatchPluginEvent(
+                        "vpn",
+                        "START_VPN",
+                        mapOf("context" to context.applicationContext, "bridge" to bridge)
+                    )
+                }
+            }
+            return
+        }
+
+        if (forcedVpnStartedEngine) {
+            forcedVpnStartedEngine = false
+            lastForcedVpnDispatchMs = 0L
+            if (!freedomModeEnabled && bridge.isVpnServiceRunning()) {
+                bridge.dispatchPluginEvent(
+                    "vpn",
+                    "STOP_FORCED_VPN",
+                    mapOf("context" to context.applicationContext, "bridge" to bridge)
+                )
+            }
+        }
+
+        enforceFreedomVpnInvariant(context, bridge)
     }
 
     private fun enforceFreedomVpnInvariant(context: Context, bridge: HostBridge) {
@@ -836,6 +967,10 @@ class FocusShieldPlugin : PluginEntry() {
             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
             return
         }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastA11yWindowPkg = eventPkg
+            lastA11yWindowClass = event.className?.toString() ?: ""
+        }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             !isOverlayMounted && targetFirstSeenTimeMs == 0L &&
             (eventPkg == "com.android.systemui" || eventPkg == "com.sec.android.app.launcher")) {
@@ -868,27 +1003,34 @@ class FocusShieldPlugin : PluginEntry() {
         NewAppGuard.syncWindowAsync(context, bridge, accurateTime, isPanicActive, isNightActive) {
             savePersistedState(bridge)
         }
+        val isEmergencyActive = isEmergencyWindowActive(accurateTime)
         val allowBrowsers = isFreedomActiveNow(bridge)
+        val currentEventClass = if (lastA11yWindowPkg == eventPkg) lastA11yWindowClass else (event.className?.toString() ?: "")
+        val blockedSettingsOrA11y = isBlockedSettingsOrA11y(eventPkg, currentEventClass, isA11yActive = true, isEmergencyActive = isEmergencyActive)
         if (eventPkg != lastTracedA11yPkg) {
             lastTracedA11yPkg = eventPkg
             val isMatch = (!allowBrowsers && KNOWN_BROWSER_PACKAGES.contains(eventPkg)) ||
-                CURFEW_APP_PACKAGES.contains(eventPkg) ||
-                customLockedApps.any { it.packageName == eventPkg } ||
-                isSettingsPackage(eventPkg) ||
-                TelegramDetector.isTelegram(context, eventPkg) ||
-                NativeDistractionDetector.isBlockedNativeApp(context, eventPkg) ||
-                MovieBoxDetector.isMovieBox(context, eventPkg) ||
-                NewAppGuard.isNewQuarantinedApp(context, eventPkg, bridge) { savePersistedState(bridge) }
+                blockedSettingsOrA11y ||
+                (!isEmergencyActive && (
+                    CURFEW_APP_PACKAGES.contains(eventPkg) ||
+                    customLockedApps.any { it.packageName == eventPkg } ||
+                    TelegramDetector.isTelegram(context, eventPkg) ||
+                    NativeDistractionDetector.isBlockedNativeApp(context, eventPkg) ||
+                    MovieBoxDetector.isMovieBox(context, eventPkg) ||
+                    NewAppGuard.isNewQuarantinedApp(context, eventPkg, bridge) { savePersistedState(bridge) }
+                ))
             bridge.log(
                 "FOCUS_SHIELD_TRACE",
-                "A11y event: pkg='$eventPkg' type=${event.eventType} matched=$isMatch panic=$isPanicActive night=$isNightActive freedom=$allowBrowsers"
+                "A11y event: pkg='$eventPkg' type=${event.eventType} matched=$isMatch panic=$isPanicActive night=$isNightActive freedom=$allowBrowsers emergency=$isEmergencyActive"
             )
         }
 
         // 1b. Anti-Tamper Deflection for Android Settings, Samsung Accessibility, Telegram & Native Social Apps during active lock
-        if (isSettingsPackage(eventPkg) ||
-            TelegramDetector.isTelegram(context, eventPkg) ||
-            NativeDistractionDetector.isBlockedNativeApp(context, eventPkg)) {
+        if (blockedSettingsOrA11y ||
+            (!isEmergencyActive && (
+                TelegramDetector.isTelegram(context, eventPkg) ||
+                NativeDistractionDetector.isBlockedNativeApp(context, eventPkg)
+            ))) {
             val now = System.currentTimeMillis()
             if (now - lastFullDeflectTimeMs >= 600L) {
                 lastFullDeflectTimeMs = now
@@ -925,13 +1067,18 @@ class FocusShieldPlugin : PluginEntry() {
                 } ?: continue
 
                 val pkg = root.packageName?.toString() ?: continue
-                if (pkg != context.packageName && pkg != "com.omni.hub" &&
-                    ((!allowBrowsers && KNOWN_BROWSER_PACKAGES.contains(pkg)) || CURFEW_APP_PACKAGES.contains(pkg) || customPkgs.contains(pkg) ||
-                     isSettingsPackage(pkg) ||
-                     TelegramDetector.isTelegram(context, pkg) ||
-                     NativeDistractionDetector.isBlockedNativeApp(context, pkg) ||
-                     MovieBoxDetector.isMovieBox(context, pkg) ||
-                     NewAppGuard.isNewQuarantinedApp(context, pkg, bridge) { savePersistedState(bridge) })) {
+                val clsForPkg = if (lastA11yWindowPkg == pkg) lastA11yWindowClass else ""
+                val isBlockedPkg = (!allowBrowsers && KNOWN_BROWSER_PACKAGES.contains(pkg)) ||
+                    isBlockedSettingsOrA11y(pkg, clsForPkg, isA11yActive = true, isEmergencyActive = isEmergencyActive) ||
+                    (!isEmergencyActive && (
+                        CURFEW_APP_PACKAGES.contains(pkg) ||
+                        customPkgs.contains(pkg) ||
+                        TelegramDetector.isTelegram(context, pkg) ||
+                        NativeDistractionDetector.isBlockedNativeApp(context, pkg) ||
+                        MovieBoxDetector.isMovieBox(context, pkg) ||
+                        NewAppGuard.isNewQuarantinedApp(context, pkg, bridge) { savePersistedState(bridge) }
+                    ))
+                if (pkg != context.packageName && pkg != "com.omni.hub" && isBlockedPkg) {
                     val rect = Rect()
                     w.getBoundsInScreen(rect)
                     val entry = TargetWindowEntry(root, rect, pkg)
@@ -955,15 +1102,21 @@ class FocusShieldPlugin : PluginEntry() {
             }
             if (activeRoot != null) {
                 val rootPkg = activeRoot.packageName?.toString() ?: ""
+                val clsForRoot = if (lastA11yWindowPkg == rootPkg) lastA11yWindowClass else ""
+                val isBlockedRoot = (!allowBrowsers && KNOWN_BROWSER_PACKAGES.contains(rootPkg)) ||
+                    isBlockedSettingsOrA11y(rootPkg, clsForRoot, isA11yActive = true, isEmergencyActive = isEmergencyActive) ||
+                    (!isEmergencyActive && (
+                        CURFEW_APP_PACKAGES.contains(rootPkg) ||
+                        customPkgs.contains(rootPkg) ||
+                        TelegramDetector.isTelegram(context, rootPkg) ||
+                        NativeDistractionDetector.isBlockedNativeApp(context, rootPkg) ||
+                        MovieBoxDetector.isMovieBox(context, rootPkg) ||
+                        NewAppGuard.isNewQuarantinedApp(context, rootPkg, bridge) { savePersistedState(bridge) }
+                    ))
                 if (rootPkg != context.packageName && rootPkg != "com.omni.hub" &&
                     rootPkg != "com.sec.android.app.launcher" && rootPkg != "com.android.systemui" &&
                     !rootPkg.contains("inputmethod") &&
-                    ((!allowBrowsers && KNOWN_BROWSER_PACKAGES.contains(rootPkg)) || CURFEW_APP_PACKAGES.contains(rootPkg) || customPkgs.contains(rootPkg) ||
-                     isSettingsPackage(rootPkg) ||
-                     TelegramDetector.isTelegram(context, rootPkg) ||
-                     NativeDistractionDetector.isBlockedNativeApp(context, rootPkg) ||
-                     MovieBoxDetector.isMovieBox(context, rootPkg) ||
-                     NewAppGuard.isNewQuarantinedApp(context, rootPkg, bridge) { savePersistedState(bridge) })) {
+                    isBlockedRoot) {
                     val rect = Rect()
                     activeRoot.getBoundsInScreen(rect)
                     val entry = TargetWindowEntry(activeRoot, rect, rootPkg)
@@ -1060,13 +1213,15 @@ class FocusShieldPlugin : PluginEntry() {
                 }
                 context.startActivity(homeIntent)
                 bridge.vibrate(200L)
-                val isNewApp = NewAppGuard.isNewQuarantinedApp(context, pkg, bridge) { savePersistedState(bridge) }
-                val isNativeSocial = NativeDistractionDetector.isBlockedNativeApp(context, pkg)
+                val clsForShield = if (lastA11yWindowPkg == pkg) lastA11yWindowClass else ""
+                val isBlockedSet = isBlockedSettingsOrA11y(pkg, clsForShield, isA11yActive = true, isEmergencyActive = isEmergencyActive)
+                val isNewApp = !isEmergencyActive && NewAppGuard.isNewQuarantinedApp(context, pkg, bridge) { savePersistedState(bridge) }
+                val isNativeSocial = !isEmergencyActive && NativeDistractionDetector.isBlockedNativeApp(context, pkg)
                 val reason = when {
-                    isSettingsPackage(pkg) -> "Settings & Accessibility are locked to prevent tampering."
-                    TelegramDetector.isTelegram(context, pkg) -> "Telegram is locked."
+                    isBlockedSet -> "Settings & Accessibility are locked to prevent tampering."
+                    !isEmergencyActive && TelegramDetector.isTelegram(context, pkg) -> "Telegram is locked."
                     isNativeSocial -> "Native social/chat apps are locked during curfew & Freedom Mode."
-                    MovieBoxDetector.isMovieBox(context, pkg) || CURFEW_APP_PACKAGES.contains(pkg) -> "MovieBox is locked during curfew & Focus Lock."
+                    !isEmergencyActive && (MovieBoxDetector.isMovieBox(context, pkg) || CURFEW_APP_PACKAGES.contains(pkg)) -> "MovieBox is locked during curfew & Focus Lock."
                     isNewApp -> "Newly downloaded apps are locked until curfew resets."
                     isPanicActive -> "Focus Lock active! Browsers and blacklist trapped."
                     isNightActive -> "Night Guard active (10:00 PM – 6:00 AM). Sleep mode engaged."
@@ -1454,6 +1609,7 @@ class FocusShieldPlugin : PluginEntry() {
 
             val event = UsageEvents.Event()
             var latestPackage: String? = null
+            var latestClass: String? = null
             var latestTimestamp = 0L
 
             while (events.hasNextEvent()) {
@@ -1463,12 +1619,14 @@ class FocusShieldPlugin : PluginEntry() {
                     if (event.timeStamp >= latestTimestamp) {
                         latestTimestamp = event.timeStamp
                         latestPackage = event.packageName
+                        latestClass = event.className
                     }
                 }
             }
 
             if (latestPackage != null) {
                 lastKnownForegroundApp = latestPackage
+                lastKnownForegroundClass = latestClass ?: ""
             }
             return lastKnownForegroundApp
         } catch (_: Exception) {
@@ -1489,15 +1647,18 @@ class FocusShieldPlugin : PluginEntry() {
         val fgPkg = getForegroundApp(context) ?: return
         if (fgPkg == context.packageName || fgPkg == "com.omni.hub") return
 
+        val accurateTime = NetworkClockGuard.getAccurateTimeMs()
+        val isA11yActive = AccessibilityDispatcher.isServiceActive(context)
+        val isEmergencyActive = isEmergencyWindowActive(accurateTime)
         val customPkgs = customLockedApps.map { it.packageName }.toSet()
         val allowBrowsers = isFreedomActiveNow(bridge)
         val isBrowser = !allowBrowsers && KNOWN_BROWSER_PACKAGES.contains(fgPkg)
-        val isCurfewApp = CURFEW_APP_PACKAGES.contains(fgPkg) || MovieBoxDetector.isMovieBox(context, fgPkg)
-        val isCustomBlocked = customPkgs.contains(fgPkg)
-        val isSettings = isSettingsPackage(fgPkg)
-        val isTelegram = TelegramDetector.isTelegram(context, fgPkg)
-        val isNativeSocial = NativeDistractionDetector.isBlockedNativeApp(context, fgPkg)
-        val isNewApp = NewAppGuard.isNewQuarantinedApp(context, fgPkg, bridge) { savePersistedState(bridge) }
+        val isCurfewApp = !isEmergencyActive && (CURFEW_APP_PACKAGES.contains(fgPkg) || MovieBoxDetector.isMovieBox(context, fgPkg))
+        val isCustomBlocked = !isEmergencyActive && customPkgs.contains(fgPkg)
+        val isSettings = isBlockedSettingsOrA11y(fgPkg, lastKnownForegroundClass, isA11yActive, isEmergencyActive)
+        val isTelegram = !isEmergencyActive && TelegramDetector.isTelegram(context, fgPkg)
+        val isNativeSocial = !isEmergencyActive && NativeDistractionDetector.isBlockedNativeApp(context, fgPkg)
+        val isNewApp = !isEmergencyActive && NewAppGuard.isNewQuarantinedApp(context, fgPkg, bridge) { savePersistedState(bridge) }
 
         val isTargetBlocked = isBrowser || isCurfewApp || isCustomBlocked || isSettings || isTelegram || isNativeSocial || isNewApp
 
@@ -1676,7 +1837,8 @@ class FocusShieldPlugin : PluginEntry() {
                         val isNightSchedule = hour >= 22 || hour < 6
 
                         val isEnforcing = isPanicActive || isNightSchedule
-                        enforceFreedomVpnInvariant(context, bridge)
+                        val isA11yNow = AccessibilityDispatcher.isServiceActive(context)
+                        enforceVpnPolicies(context, bridge, isEnforcing, isA11yNow)
                         NewAppGuard.syncWindow(context, bridge, accurateTime, isPanicActive, isNightSchedule) {
                             savePersistedState(bridge)
                         }
@@ -1750,6 +1912,8 @@ class FocusShieldPlugin : PluginEntry() {
                 }
                 customLockedApps = list
                 freedomModeEnabled = json.optBoolean("freedom_mode", false)
+                emergencyWindowUntilMs = json.optLong("emergency_window_until_ms", 0L)
+                emergencyCooldownUntilMs = json.optLong("emergency_cooldown_until_ms", 0L)
                 NewAppGuard.loadFromJson(json, NetworkClockGuard.getAccurateTimeMs())
             }
         } catch (_: Exception) {}
@@ -1761,6 +1925,8 @@ class FocusShieldPlugin : PluginEntry() {
                 val json = JSONObject().apply {
                     put("manual_lock_until_ms", manualLockUntilMs)
                     put("freedom_mode", freedomModeEnabled)
+                    put("emergency_window_until_ms", emergencyWindowUntilMs)
+                    put("emergency_cooldown_until_ms", emergencyCooldownUntilMs)
                     val arr = JSONArray()
                     customLockedApps.forEach { app ->
                         arr.put(JSONObject().apply {
@@ -1790,6 +1956,8 @@ class FocusShieldPlugin : PluginEntry() {
         var lockedAppsList by remember { mutableStateOf(customLockedApps) }
         var isFreedomUi by remember { mutableStateOf(freedomModeEnabled) }
         var isVpnActiveUi by remember { mutableStateOf(bridge.isVpnServiceRunning()) }
+        var currentEmergencyUntil by remember { mutableLongStateOf(emergencyWindowUntilMs) }
+        var currentEmergencyCooldownUntil by remember { mutableLongStateOf(emergencyCooldownUntilMs) }
 
         LaunchedEffect(Unit) {
             NetworkClockGuard.syncNetworkTime(bridge)
@@ -1799,6 +1967,8 @@ class FocusShieldPlugin : PluginEntry() {
                 lockedAppsList = customLockedApps
                 isFreedomUi = freedomModeEnabled
                 isVpnActiveUi = bridge.isVpnServiceRunning()
+                currentEmergencyUntil = emergencyWindowUntilMs
+                currentEmergencyCooldownUntil = emergencyCooldownUntilMs
                 delay(1000L)
             }
         }
@@ -2086,15 +2256,21 @@ class FocusShieldPlugin : PluginEntry() {
             Spacer(Modifier.height(10.dp))
 
             // Freedom Mode (VPN-Backed Browser Mode) Card
+            val isForcedVpnUi = (isPanicActive || isNightActive) && !isA11yActive
             val isFreedomLinked = isFreedomUi && isVpnActiveUi
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isFreedomLinked) Color(0xFF13261F) else Color(0xFF161B22)
+                    containerColor = when {
+                        isForcedVpnUi -> Color(0xFF2B1C12)
+                        isFreedomLinked -> Color(0xFF13261F)
+                        else -> Color(0xFF161B22)
+                    }
                 ),
                 border = BorderStroke(
                     1.dp,
                     when {
+                        isForcedVpnUi -> Color(0xFFFF6D00)
                         isFreedomLinked -> Color(0xFF3FB950)
                         isFreedomUi -> Color(0xFFD29922)
                         else -> Color(0xFF30363D)
@@ -2111,7 +2287,7 @@ class FocusShieldPlugin : PluginEntry() {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f).padding(end = 8.dp)
                     ) {
-                        Text("🕊️", fontSize = 20.sp)
+                        Text(if (isForcedVpnUi) "🔒" else "🕊️", fontSize = 20.sp)
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2120,6 +2296,7 @@ class FocusShieldPlugin : PluginEntry() {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = when {
+                                        isForcedVpnUi -> Color(0xFFFF6D00).copy(alpha = 0.25f)
                                         isFreedomLinked -> Color(0xFF3FB950).copy(alpha = 0.2f)
                                         isFreedomUi -> Color(0xFFD29922).copy(alpha = 0.2f)
                                         else -> Color(0xFF21262D)
@@ -2127,11 +2304,13 @@ class FocusShieldPlugin : PluginEntry() {
                                 ) {
                                     Text(
                                         when {
+                                            isForcedVpnUi -> "FORCED VPN"
                                             isFreedomLinked -> "VPN LINKED"
                                             isFreedomUi -> "CONNECTING VPN"
                                             else -> "OFF"
                                         },
                                         color = when {
+                                            isForcedVpnUi -> Color(0xFFFFAB40)
                                             isFreedomLinked -> Color(0xFF3FB950)
                                             isFreedomUi -> Color(0xFFD29922)
                                             else -> Color(0xFF8B949E)
@@ -2144,18 +2323,20 @@ class FocusShieldPlugin : PluginEntry() {
                             }
                             Text(
                                 when {
+                                    isForcedVpnUi -> "Accessibility off — VPN forced ON & locked until Accessibility is enabled"
                                     isFreedomLinked -> "Browsers allowed via Omni VPN • Native social/chat apps locked"
                                     isFreedomUi -> "Waiting for Omni VPN • Browsers locked until VPN is active"
                                     else -> "Auto-starts Omni VPN to allow browsers while blocking native apps"
                                 },
-                                color = Color(0xFF8B949E),
+                                color = if (isForcedVpnUi) Color(0xFFFFAB40) else Color(0xFF8B949E),
                                 fontSize = 10.sp
                             )
                         }
                     }
 
                     Switch(
-                        checked = isFreedomUi,
+                        checked = if (isForcedVpnUi) true else isFreedomUi,
+                        enabled = !isForcedVpnUi,
                         onCheckedChange = { enabled ->
                             plugin.setFreedomMode(context, bridge, enabled)
                             isFreedomUi = freedomModeEnabled
@@ -2163,9 +2344,97 @@ class FocusShieldPlugin : PluginEntry() {
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF3FB950)
+                            checkedTrackColor = if (isForcedVpnUi) Color(0xFFFF6D00) else Color(0xFF3FB950)
                         )
                     )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 1-Minute Emergency Window Card (30-Minute Cooldown)
+            val isEmergActiveUi = currentEmergencyUntil > currentTimeMs
+            val isEmergCooldownUi = !isEmergActiveUi && currentEmergencyCooldownUntil > currentTimeMs
+            val emergRemSec = ((currentEmergencyUntil - currentTimeMs).coerceAtLeast(0L)) / 1000L
+            val cdRemMs = (currentEmergencyCooldownUntil - currentTimeMs).coerceAtLeast(0L)
+            val cdMin = cdRemMs / 60_000L
+            val cdSec = (cdRemMs % 60_000L) / 1000L
+
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isEmergActiveUi) Color(0xFF13261F) else Color(0xFF161B22)
+                ),
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isEmergActiveUi -> Color(0xFF3FB950)
+                        isEmergCooldownUi -> Color(0xFF484F58)
+                        else -> Color(0xFF58A6FF).copy(alpha = 0.55f)
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Text("⏱️", fontSize = 20.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                when {
+                                    isEmergActiveUi -> "Emergency Window Active (${emergRemSec}s)"
+                                    isEmergCooldownUi -> "Emergency Window Cooldown"
+                                    else -> "1-Min Emergency Window"
+                                },
+                                color = if (isEmergActiveUi) Color(0xFF3FB950) else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                when {
+                                    isEmergActiveUi -> "Native apps, Accessibility & new apps open • Main Settings still locked"
+                                    isEmergCooldownUi -> String.format(Locale.US, "Available again in %02dm %02ds", cdMin, cdSec)
+                                    else -> "Unlocks native apps, Accessibility & new apps for 1m (30m cooldown)"
+                                },
+                                color = if (isEmergActiveUi) Color(0xFF81C995) else Color(0xFF8B949E),
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            plugin.triggerEmergencyWindow(context, bridge)
+                            currentEmergencyUntil = emergencyWindowUntilMs
+                            currentEmergencyCooldownUntil = emergencyCooldownUntilMs
+                        },
+                        enabled = (isPanicActive || isNightActive) && !isEmergActiveUi && !isEmergCooldownUi,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isEmergActiveUi) Color(0xFF238636) else Color(0xFF1F6FEB),
+                            disabledContainerColor = Color(0xFF21262D)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            when {
+                                isEmergActiveUi -> "${emergRemSec}s"
+                                isEmergCooldownUi -> "${cdMin}m"
+                                else -> "Use 1m"
+                            },
+                            color = if ((isPanicActive || isNightActive) && !isEmergCooldownUi) Color.White else Color(0xFF8B949E),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -2407,7 +2676,7 @@ class FocusShieldPlugin : PluginEntry() {
 
     companion object {
         private const val POPUP_OVERLAY_TAG = "focus_shield_popup_block"
-        private const val SHIELD_BUILD_VERSION = "v2.4 • Freedom Mode"
+        private const val SHIELD_BUILD_VERSION = "v2.5 • Safe Guard"
         private val sentinelLock = Any()
         private val stateFileLock = Any()
         @Volatile private var globalMonitorJob: Job? = null
@@ -2415,12 +2684,20 @@ class FocusShieldPlugin : PluginEntry() {
         @Volatile var manualLockUntilMs = 0L
         @Volatile var freedomModeEnabled = false
         @Volatile var freedomVpnBootDeadlineMs = 0L
+        @Volatile var emergencyWindowUntilMs = 0L
+        @Volatile var emergencyCooldownUntilMs = 0L
+        @Volatile var forcedVpnStartedEngine = false
+        @Volatile var lastForcedVpnDispatchMs = 0L
+        @Volatile var lastForcedVpnIpcState: Boolean? = null
         @Volatile var customLockedApps = listOf<LockedAppItem>()
         @Volatile var isWakeLockHeld = false
         @Volatile var screenReceiver: BroadcastReceiver? = null
         @Volatile var packageReceiver: BroadcastReceiver? = null
         @Volatile var lastEventQueryTimeMs = 0L
         @Volatile var lastKnownForegroundApp: String? = null
+        @Volatile var lastKnownForegroundClass: String = ""
+        @Volatile var lastA11yWindowPkg: String = ""
+        @Volatile var lastA11yWindowClass: String = ""
         @Volatile var activeContext: Context? = null
         @Volatile var activeBridge: HostBridge? = null
 
