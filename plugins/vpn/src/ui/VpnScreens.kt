@@ -2113,6 +2113,15 @@ private fun AppDetailScreen(
                 var localKbpsText by remember(app.throttleKbps) {
                     mutableStateOf(if (app.throttleKbps > 0) app.throttleKbps.toString() else "")
                 }
+                var setFeedbackTick by remember { mutableIntStateOf(0) }
+                var showSetFeedback by remember { mutableStateOf(false) }
+                LaunchedEffect(setFeedbackTick) {
+                    if (setFeedbackTick > 0) {
+                        showSetFeedback = true
+                        kotlinx.coroutines.delay(1500L)
+                        showSetFeedback = false
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -2212,13 +2221,22 @@ private fun AppDetailScreen(
                                 )
                                 Button(
                                     onClick = {
-                                        val kb = localKbpsText.toIntOrNull() ?: 0
+                                        val rawKb = localKbpsText.toIntOrNull() ?: 0
+                                        val kb = if (rawKb > 0) rawKb.coerceIn(5, 5000) else 0
+                                        localKbpsText = if (kb > 0) kb.toString() else ""
                                         onToggleThrottle(true, kb)
+                                        setFeedbackTick++
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleAmber),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (showSetFeedback) VpnPalette.AppleGreen else VpnPalette.AppleAmber
+                                    ),
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
-                                    Text("Set", color = Color.Black, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (showSetFeedback) "✓ Set" else "Set",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -3100,6 +3118,15 @@ private fun VpnSettingsDialog(
                 // Global Data Saver / Speed Choke
                 var globalThrottleOn by remember(state.globalThrottleEnabled) { mutableStateOf(state.globalThrottleEnabled) }
                 var globalSpeedText by remember(state.globalThrottleKbps) { mutableStateOf(state.globalThrottleKbps.toString()) }
+                var applyFeedbackTick by remember { mutableIntStateOf(0) }
+                var showAppliedFeedback by remember { mutableStateOf(false) }
+                LaunchedEffect(applyFeedbackTick) {
+                    if (applyFeedbackTick > 0) {
+                        showAppliedFeedback = true
+                        kotlinx.coroutines.delay(1500L)
+                        showAppliedFeedback = false
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -3162,12 +3189,20 @@ private fun VpnSettingsDialog(
                                 Button(
                                     onClick = {
                                         val spd = globalSpeedText.toIntOrNull()?.coerceIn(5, 5000) ?: 35
+                                        globalSpeedText = spd.toString()
                                         onUpdateGlobalThrottle(true, spd)
+                                        applyFeedbackTick++
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleAmber),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (showAppliedFeedback) VpnPalette.AppleGreen else VpnPalette.AppleAmber
+                                    ),
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
-                                    Text("Apply", color = Color.Black, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (showAppliedFeedback) "✓ Applied" else "Apply",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
