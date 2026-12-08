@@ -43,6 +43,7 @@ class HogDetectorEngine {
         states.clear()
         currentTopHogPkg = null
     }
+    fun hasActiveState(): Boolean = states.isNotEmpty() || currentTopHogPkg != null
 
     fun mute(pkgKey: String, durationMs: Long = DEFAULT_MUTE_MS) {
         mutedUntilMs[pkgKey] = System.currentTimeMillis() + durationMs
