@@ -169,6 +169,384 @@ object MovieBoxDetector {
     }
 }
 
+object NewAppGuard {
+    private val lock = Any()
+    @Volatile var quarantineActive: Boolean = false
+    @Volatile var quarantineStartMs: Long = 0L
+    @Volatile var quarantineUntilMs: Long = 0L
+    @Volatile var baselinePackages: Set<String> = emptySet()
+    @Volatile var baselineReady: Boolean = false
+    @Volatile var quarantinedNewApps: Set<String> = emptySet()
+    @Volatile private var snapshottingInProgress: Boolean = false
+
+    private val checkCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val essentialCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    private val ESSENTIAL_SYSTEM_PACKAGES = setOf(
+        "com.android.vending",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.samsung.android.packageinstaller",
+        "com.miui.packageinstaller",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+        "com.android.providers.downloads.ui",
+        "com.android.incallui",
+        "com.samsung.android.incallui",
+        "com.google.android.dialer",
+        "com.samsung.android.dialer",
+        "com.android.dialer",
+        "com.android.server.telecom",
+        "com.android.phone",
+        "com.android.emergency",
+        "com.samsung.android.messaging",
+        "com.google.android.apps.messaging",
+        "com.android.mms"
+    )
+
+    fun computeNightWindowBounds(accurateTimeMs: Long): Pair<Long, Long>? {
+        val cal = Calendar.getInstance().apply { timeInMillis = accurateTimeMs }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        if (hour in 6..21) return null
+
+        val startCal = (cal.clone() as Calendar).apply {
+            if (hour < 6) {
+                add(Calendar.DAY_OF_YEAR, -1)
+            }
+            set(Calendar.HOUR_OF_DAY, 22)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val endCal = (cal.clone() as Calendar).apply {
+            if (hour >= 22) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+            set(Calendar.HOUR_OF_DAY, 6)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return Pair(startCal.timeInMillis, endCal.timeInMillis)
+    }
+
+    fun isEssentialPackage(context: Context, pkg: String): Boolean {
+        if (pkg.isEmpty()) return true
+        if (pkg == context.packageName ||
+            pkg == "com.omni.hub" ||
+            pkg == "android" ||
+            pkg == "com.android.systemui" ||
+            pkg == "com.android.shell" ||
+            ESSENTIAL_SYSTEM_PACKAGES.contains(pkg)) {
+            return true
+        }
+        essentialCache[pkg]?.let { return it }
+
+        val pm = context.packageManager
+        val isEssential = try {
+            val ai = pm.getApplicationInfo(pkg, 0)
+            val isUnmodifiedSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            val isAnySystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+
+            if (isUnmodifiedSystem) {
+                true
+            } else if (isAnySystem) {
+                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                val isSystemHome = pm.queryIntentActivities(homeIntent, 0)
+                    .any { it.activityInfo?.packageName == pkg }
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                val isSystemIme = imm?.enabledInputMethodList?.any { it.packageName == pkg } == true ||
+                    pkg.contains("inputmethod")
+                isSystemHome || isSystemIme
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+
+        essentialCache[pkg] = isEssential
+        return isEssential
+    }
+
+    fun syncWindowAsync(
+        context: Context,
+        bridge: HostBridge,
+        accurateTimeMs: Long,
+        isPanicActive: Boolean,
+        isNightActive: Boolean,
+        onPersist: () -> Unit
+    ) {
+        val isEnforcing = isPanicActive || isNightActive
+        if (!isEnforcing) {
+            if (quarantineActive) {
+                Thread {
+                    syncWindow(context, bridge, accurateTimeMs, false, false, onPersist)
+                }.start()
+            }
+            return
+        }
+
+        val nightBounds = if (isNightActive) computeNightWindowBounds(accurateTimeMs) else null
+        val targetEndMs = maxOf(
+            nightBounds?.second ?: 0L,
+            if (isPanicActive) FocusShieldPlugin.manualLockUntilMs else 0L
+        )
+        val expired = quarantineActive && quarantineUntilMs > 0L && accurateTimeMs >= quarantineUntilMs
+        if (!quarantineActive || expired || targetEndMs > quarantineUntilMs || !baselineReady) {
+            if (!snapshottingInProgress) {
+                Thread {
+                    syncWindow(context, bridge, accurateTimeMs, isPanicActive, isNightActive, onPersist)
+                }.start()
+            }
+        }
+    }
+
+    fun syncWindow(
+        context: Context,
+        bridge: HostBridge,
+        accurateTimeMs: Long,
+        isPanicActive: Boolean,
+        isNightActive: Boolean,
+        onPersist: () -> Unit
+    ) {
+        val isEnforcing = isPanicActive || isNightActive
+        if (!isEnforcing) {
+            var didReset = false
+            synchronized(lock) {
+                if (quarantineActive || baselinePackages.isNotEmpty() || quarantinedNewApps.isNotEmpty()) {
+                    quarantineActive = false
+                    quarantineStartMs = 0L
+                    quarantineUntilMs = 0L
+                    baselinePackages = emptySet()
+                    baselineReady = false
+                    quarantinedNewApps = emptySet()
+                    checkCache.clear()
+                    essentialCache.clear()
+                    didReset = true
+                }
+            }
+            if (didReset) {
+                onPersist()
+                bridge.log("FOCUS_SHIELD_NEW_APP", "🔓 Curfew/lock ended. New-App Guard reset cleanly.")
+            }
+            return
+        }
+
+        val nightBounds = if (isNightActive) computeNightWindowBounds(accurateTimeMs) else null
+        val targetEndMs = maxOf(
+            nightBounds?.second ?: 0L,
+            if (isPanicActive) FocusShieldPlugin.manualLockUntilMs else 0L
+        )
+
+        var needsBaselineCapture = false
+        var shouldPersist = false
+        var startToUse = 0L
+
+        synchronized(lock) {
+            val expired = quarantineActive && quarantineUntilMs > 0L && accurateTimeMs >= quarantineUntilMs
+            if (!quarantineActive || expired) {
+                quarantineActive = true
+                startToUse = if (nightBounds != null) minOf(accurateTimeMs, nightBounds.first) else accurateTimeMs
+                quarantineStartMs = startToUse
+                quarantineUntilMs = targetEndMs
+                baselinePackages = emptySet()
+                baselineReady = false
+                quarantinedNewApps = emptySet()
+                checkCache.clear()
+                essentialCache.clear()
+                needsBaselineCapture = true
+                shouldPersist = true
+            } else {
+                if (nightBounds != null && (quarantineStartMs == 0L || nightBounds.first < quarantineStartMs)) {
+                    quarantineStartMs = nightBounds.first
+                    shouldPersist = true
+                }
+                if (targetEndMs > quarantineUntilMs) {
+                    quarantineUntilMs = targetEndMs
+                    shouldPersist = true
+                }
+                if (!baselineReady && !snapshottingInProgress) {
+                    startToUse = quarantineStartMs
+                    needsBaselineCapture = true
+                }
+            }
+        }
+
+        if (needsBaselineCapture) {
+            snapshottingInProgress = true
+            try {
+                val pm = context.packageManager
+                val installed = pm.getInstalledApplications(0)
+                val base = HashSet<String>(installed.size)
+                val lateCatch = HashSet<String>()
+
+                for (app in installed) {
+                    val pkg = app.packageName ?: continue
+                    if (isEssentialPackage(context, pkg)) {
+                        base.add(pkg)
+                        continue
+                    }
+                    val installedAt = try {
+                        pm.getPackageInfo(pkg, 0).firstInstallTime
+                    } catch (_: Exception) {
+                        0L
+                    }
+                    if (startToUse > 0L && installedAt >= startToUse) {
+                        lateCatch.add(pkg)
+                    } else {
+                        base.add(pkg)
+                    }
+                }
+
+                synchronized(lock) {
+                    baselinePackages = base
+                    if (lateCatch.isNotEmpty()) {
+                        quarantinedNewApps = quarantinedNewApps + lateCatch
+                    }
+                    baselineReady = true
+                }
+                checkCache.clear()
+                shouldPersist = true
+                bridge.log(
+                    "FOCUS_SHIELD_NEW_APP",
+                    "🛡️ New-App Guard armed (baseline=${base.size}, caughtAfterStart=${lateCatch.size}, until=$quarantineUntilMs)"
+                )
+            } catch (e: Exception) {
+                bridge.log("FOCUS_SHIELD_NEW_APP_ERR", "Snapshot failed: ${e.message}")
+            } finally {
+                snapshottingInProgress = false
+            }
+        }
+
+        if (shouldPersist) {
+            onPersist()
+        }
+    }
+
+    fun onPackageAdded(
+        context: Context,
+        bridge: HostBridge,
+        pkg: String,
+        isPanicActive: Boolean,
+        isNightActive: Boolean,
+        accurateTimeMs: Long,
+        onPersist: () -> Unit
+    ) {
+        if (pkg.isEmpty() || isEssentialPackage(context, pkg)) return
+        syncWindow(context, bridge, accurateTimeMs, isPanicActive, isNightActive, onPersist)
+
+        synchronized(lock) {
+            quarantinedNewApps = quarantinedNewApps + pkg
+            baselinePackages = baselinePackages - pkg
+        }
+        checkCache[pkg] = true
+        onPersist()
+        bridge.log("FOCUS_SHIELD_NEW_APP", "🆕 Quarantined newly downloaded app [$pkg] until curfew resets.")
+    }
+
+    fun isNewQuarantinedApp(
+        context: Context,
+        pkg: String,
+        bridge: HostBridge? = null,
+        onPersist: (() -> Unit)? = null
+    ): Boolean {
+        if (pkg.isEmpty() || !quarantineActive) return false
+        if (quarantinedNewApps.contains(pkg)) return true
+        checkCache[pkg]?.let { return it }
+
+        if (isEssentialPackage(context, pkg)) {
+            checkCache[pkg] = false
+            return false
+        }
+
+        val isNew = try {
+            val pm = context.packageManager
+            val info = pm.getPackageInfo(pkg, 0)
+            val flags = info.applicationInfo?.flags ?: 0
+            val isUnmodifiedSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            if (isUnmodifiedSystem) {
+                false
+            } else {
+                val installedAfterStart = quarantineStartMs > 0L && info.firstInstallTime >= quarantineStartMs
+                val missingFromBaseline = baselineReady && !baselinePackages.contains(pkg)
+                installedAfterStart || missingFromBaseline
+            }
+        } catch (_: Exception) {
+            baselineReady && !baselinePackages.contains(pkg)
+        }
+
+        checkCache[pkg] = isNew
+        if (isNew) {
+            synchronized(lock) {
+                quarantinedNewApps = quarantinedNewApps + pkg
+            }
+            if (onPersist != null) {
+                Thread { onPersist() }.start()
+            }
+            bridge?.log("FOCUS_SHIELD_NEW_APP", "🚫 Blocked newly downloaded app [$pkg] during active curfew/lock.")
+        }
+        return isNew
+    }
+
+    fun loadFromJson(json: JSONObject, accurateTimeMs: Long) {
+        val active = json.optBoolean("quarantine_active", false)
+        val startMs = json.optLong("quarantine_start_ms", 0L)
+        val untilMs = json.optLong("quarantine_until_ms", 0L)
+        if (!active || (untilMs > 0L && accurateTimeMs >= untilMs)) {
+            synchronized(lock) {
+                quarantineActive = false
+                quarantineStartMs = 0L
+                quarantineUntilMs = 0L
+                baselinePackages = emptySet()
+                baselineReady = false
+                quarantinedNewApps = emptySet()
+                checkCache.clear()
+                essentialCache.clear()
+            }
+            return
+        }
+
+        val baseSet = HashSet<String>()
+        json.optJSONArray("baseline_packages")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val p = arr.optString(i, "")
+                if (p.isNotEmpty()) baseSet.add(p)
+            }
+        }
+        val qSet = HashSet<String>()
+        json.optJSONArray("quarantined_new_apps")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val p = arr.optString(i, "")
+                if (p.isNotEmpty()) qSet.add(p)
+            }
+        }
+
+        synchronized(lock) {
+            quarantineActive = true
+            quarantineStartMs = startMs
+            quarantineUntilMs = untilMs
+            baselinePackages = baseSet
+            baselineReady = baseSet.isNotEmpty()
+            quarantinedNewApps = qSet
+            checkCache.clear()
+        }
+    }
+
+    fun writeToJson(json: JSONObject) {
+        synchronized(lock) {
+            json.put("quarantine_active", quarantineActive)
+            json.put("quarantine_start_ms", quarantineStartMs)
+            json.put("quarantine_until_ms", quarantineUntilMs)
+            json.put("baseline_packages", JSONArray(baselinePackages.toList()))
+            json.put("quarantined_new_apps", JSONArray(quarantinedNewApps.toList()))
+        }
+    }
+}
 class FocusShieldPlugin : PluginEntry() {
 
     private val accessibilityListener: AccessibilityListener = { event, service ->
@@ -243,6 +621,10 @@ class FocusShieldPlugin : PluginEntry() {
                 try { activeContext?.applicationContext?.unregisterReceiver(it) } catch (_: Exception) {}
             }
             screenReceiver = null
+            packageReceiver?.let {
+                try { activeContext?.applicationContext?.unregisterReceiver(it) } catch (_: Exception) {}
+            }
+            packageReceiver = null
             activeBridge?.let { dismissPopupOverlay(it) }
             if (isWakeLockHeld) {
                 activeBridge?.releaseWakeLock()
@@ -295,10 +677,16 @@ class FocusShieldPlugin : PluginEntry() {
         val isNightActive = hour >= 22 || hour < 6
 
         if (!isPanicActive && !isNightActive) {
+            NewAppGuard.syncWindowAsync(context, bridge, accurateTime, false, false) {
+                savePersistedState(bridge)
+            }
             if (isOverlayMounted) {
                 dismissPopupOverlay(bridge)
             }
             return
+        }
+        NewAppGuard.syncWindowAsync(context, bridge, accurateTime, isPanicActive, isNightActive) {
+            savePersistedState(bridge)
         }
         if (eventPkg != lastTracedA11yPkg) {
             lastTracedA11yPkg = eventPkg
@@ -307,7 +695,8 @@ class FocusShieldPlugin : PluginEntry() {
                 customLockedApps.any { it.packageName == eventPkg } ||
                 isSettingsPackage(eventPkg) ||
                 TelegramDetector.isTelegram(context, eventPkg) ||
-                MovieBoxDetector.isMovieBox(context, eventPkg)
+                MovieBoxDetector.isMovieBox(context, eventPkg) ||
+                NewAppGuard.isNewQuarantinedApp(context, eventPkg, bridge) { savePersistedState(bridge) }
             bridge.log(
                 "FOCUS_SHIELD_TRACE",
                 "A11y event: pkg='$eventPkg' type=${event.eventType} matched=$isMatch panic=$isPanicActive night=$isNightActive"
@@ -356,7 +745,8 @@ class FocusShieldPlugin : PluginEntry() {
                     (KNOWN_BROWSER_PACKAGES.contains(pkg) || CURFEW_APP_PACKAGES.contains(pkg) || customPkgs.contains(pkg) ||
                      isSettingsPackage(pkg) ||
                      TelegramDetector.isTelegram(context, pkg) ||
-                     MovieBoxDetector.isMovieBox(context, pkg))) {
+                     MovieBoxDetector.isMovieBox(context, pkg) ||
+                     NewAppGuard.isNewQuarantinedApp(context, pkg, bridge) { savePersistedState(bridge) })) {
                     val rect = Rect()
                     w.getBoundsInScreen(rect)
                     val entry = TargetWindowEntry(root, rect, pkg)
@@ -386,7 +776,8 @@ class FocusShieldPlugin : PluginEntry() {
                     (KNOWN_BROWSER_PACKAGES.contains(rootPkg) || CURFEW_APP_PACKAGES.contains(rootPkg) || customPkgs.contains(rootPkg) ||
                      isSettingsPackage(rootPkg) ||
                      TelegramDetector.isTelegram(context, rootPkg) ||
-                     MovieBoxDetector.isMovieBox(context, rootPkg))) {
+                     MovieBoxDetector.isMovieBox(context, rootPkg) ||
+                     NewAppGuard.isNewQuarantinedApp(context, rootPkg, bridge) { savePersistedState(bridge) })) {
                     val rect = Rect()
                     activeRoot.getBoundsInScreen(rect)
                     val entry = TargetWindowEntry(activeRoot, rect, rootPkg)
@@ -483,10 +874,12 @@ class FocusShieldPlugin : PluginEntry() {
                 }
                 context.startActivity(homeIntent)
                 bridge.vibrate(200L)
+                val isNewApp = NewAppGuard.isNewQuarantinedApp(context, pkg, bridge) { savePersistedState(bridge) }
                 val reason = when {
                     isSettingsPackage(pkg) -> "Settings & Accessibility are locked to prevent tampering."
                     TelegramDetector.isTelegram(context, pkg) -> "Telegram is locked."
                     MovieBoxDetector.isMovieBox(context, pkg) || CURFEW_APP_PACKAGES.contains(pkg) -> "MovieBox is locked during curfew & Focus Lock."
+                    isNewApp -> "Newly downloaded apps are locked until curfew resets."
                     isPanicActive -> "Focus Lock active! Browsers and blacklist trapped."
                     isNightActive -> "Night Guard active (10:00 PM – 6:00 AM). Sleep mode engaged."
                     else -> "App is blacklisted."
@@ -914,8 +1307,9 @@ class FocusShieldPlugin : PluginEntry() {
         val isCustomBlocked = customPkgs.contains(fgPkg)
         val isSettings = isSettingsPackage(fgPkg)
         val isTelegram = TelegramDetector.isTelegram(context, fgPkg)
+        val isNewApp = NewAppGuard.isNewQuarantinedApp(context, fgPkg, bridge) { savePersistedState(bridge) }
 
-        val isTargetBlocked = isBrowser || isCurfewApp || isCustomBlocked || isSettings || isTelegram
+        val isTargetBlocked = isBrowser || isCurfewApp || isCustomBlocked || isSettings || isTelegram || isNewApp
 
         if (fgPkg != lastTracedFgPkg) {
             lastTracedFgPkg = fgPkg
@@ -936,6 +1330,7 @@ class FocusShieldPlugin : PluginEntry() {
             val reason = when {
                 isSettings -> "Settings & Accessibility are locked to prevent tampering."
                 isTelegram -> "Telegram is locked."
+                isNewApp -> "Newly downloaded apps are locked until curfew resets."
                 isPanicActive -> "Focus Lock active! Browsers and blacklist trapped."
                 isNightSchedule -> "Night Guard active (10:00 PM – 6:00 AM). Sleep mode engaged."
                 else -> "App is blacklisted."
@@ -961,6 +1356,9 @@ class FocusShieldPlugin : PluginEntry() {
             val cal = Calendar.getInstance().apply { timeInMillis = accurateTime }
             val hour = cal.get(Calendar.HOUR_OF_DAY)
             val isNight = hour >= 22 || hour < 6
+            NewAppGuard.syncWindowAsync(context, bridge, accurateTime, isPanic, isNight) {
+                savePersistedState(bridge)
+            }
             if (isPanic || isNight) {
                 checkAndDeflectForeground(context, bridge, isPanic, isNight)
             }
@@ -1001,6 +1399,39 @@ class FocusShieldPlugin : PluginEntry() {
                 try {
                     context.applicationContext.registerReceiver(receiver, filter)
                     screenReceiver = receiver
+                } catch (_: Exception) {}
+            }
+            if (packageReceiver == null) {
+                val pkgReceiver = object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context, intent: Intent?) {
+                        if (intent?.action == Intent.ACTION_PACKAGE_ADDED) {
+                            val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                            val pkg = intent.data?.schemeSpecificPart ?: ""
+                            if (pkg.isNotEmpty() && !isReplacing) {
+                                val accurateTime = NetworkClockGuard.getAccurateTimeMs()
+                                val isPanic = manualLockUntilMs > accurateTime
+                                val cal = Calendar.getInstance().apply { timeInMillis = accurateTime }
+                                val hour = cal.get(Calendar.HOUR_OF_DAY)
+                                val isNight = hour >= 22 || hour < 6
+                                if (isPanic || isNight) {
+                                    NewAppGuard.onPackageAdded(ctx, bridge, pkg, isPanic, isNight, accurateTime) {
+                                        savePersistedState(bridge)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val pkgFilter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply {
+                    addDataScheme("package")
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        context.applicationContext.registerReceiver(pkgReceiver, pkgFilter, Context.RECEIVER_EXPORTED)
+                    } else {
+                        context.applicationContext.registerReceiver(pkgReceiver, pkgFilter)
+                    }
+                    packageReceiver = pkgReceiver
                 } catch (_: Exception) {}
             }
 
@@ -1054,6 +1485,9 @@ class FocusShieldPlugin : PluginEntry() {
                         val isNightSchedule = hour >= 22 || hour < 6
 
                         val isEnforcing = isPanicActive || isNightSchedule
+                        NewAppGuard.syncWindow(context, bridge, accurateTime, isPanicActive, isNightSchedule) {
+                            savePersistedState(bridge)
+                        }
 
                         if (isOverlayMounted && (!isEnforcing || !AccessibilityDispatcher.isServiceActive(context))) {
                             dismissPopupOverlay(bridge)
@@ -1123,26 +1557,30 @@ class FocusShieldPlugin : PluginEntry() {
                     )
                 }
                 customLockedApps = list
+                NewAppGuard.loadFromJson(json, NetworkClockGuard.getAccurateTimeMs())
             }
         } catch (_: Exception) {}
     }
 
     private fun savePersistedState(bridge: HostBridge) {
-        try {
-            val json = JSONObject().apply {
-                put("manual_lock_until_ms", manualLockUntilMs)
-                val arr = JSONArray()
-                customLockedApps.forEach { app ->
-                    arr.put(JSONObject().apply {
-                        put("pkg", app.packageName)
-                        put("name", app.appName)
-                        put("time", app.addedAt)
-                    })
+        synchronized(stateFileLock) {
+            try {
+                val json = JSONObject().apply {
+                    put("manual_lock_until_ms", manualLockUntilMs)
+                    val arr = JSONArray()
+                    customLockedApps.forEach { app ->
+                        arr.put(JSONObject().apply {
+                            put("pkg", app.packageName)
+                            put("name", app.appName)
+                            put("time", app.addedAt)
+                        })
+                    }
+                    put("custom_apps", arr)
+                    NewAppGuard.writeToJson(this)
                 }
-                put("custom_apps", arr)
-            }
-            bridge.saveFile("config/focus_shield_state.json", json.toString(2).toByteArray(Charsets.UTF_8))
-        } catch (_: Exception) {}
+                bridge.saveFile("config/focus_shield_state.json", json.toString(2).toByteArray(Charsets.UTF_8))
+            } catch (_: Exception) {}
+        }
     }
 
     @Composable
@@ -1362,9 +1800,13 @@ class FocusShieldPlugin : PluginEntry() {
                     Button(
                         onClick = {
                             if (!isPanicActive) {
-                                val newUntil = NetworkClockGuard.getAccurateTimeMs() + 3600_000L
+                                val accurateNow = NetworkClockGuard.getAccurateTimeMs()
+                                val newUntil = accurateNow + 3600_000L
                                 manualLockUntilMs = newUntil
                                 currentManualLockUntil = newUntil
+                                NewAppGuard.syncWindowAsync(context, bridge, accurateNow, true, isNightActive) {
+                                    plugin.savePersistedState(bridge)
+                                }
                                 plugin.savePersistedState(bridge)
                                 plugin.checkImmediateEviction(context, bridge)
                                 bridge.vibrate(200L)
@@ -1404,12 +1846,28 @@ class FocusShieldPlugin : PluginEntry() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
                         Text("🌙", fontSize = 22.sp)
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text("Night Guard (10:00 PM – 6:00 AM)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("Automatic sleep protection (Omni Browser exempt)", color = Color(0xFF8B949E), fontSize = 10.sp)
+                            val newAppCount = NewAppGuard.quarantinedNewApps.size
+                            val subText = when {
+                                (isPanicActive || isNightActive) && newAppCount > 0 ->
+                                    "New-App Guard active • $newAppCount new app(s) jailed until reset"
+                                isPanicActive || isNightActive ->
+                                    "New-App Guard active • Blocks new downloads until reset"
+                                else ->
+                                    "Automatic sleep protection + New-App Guard"
+                            }
+                            Text(
+                                subText,
+                                color = if (newAppCount > 0 && (isPanicActive || isNightActive)) Color(0xFFF85149) else Color(0xFF8B949E),
+                                fontSize = 10.sp
+                            )
                         }
                     }
 
@@ -1666,14 +2124,16 @@ class FocusShieldPlugin : PluginEntry() {
 
     companion object {
         private const val POPUP_OVERLAY_TAG = "focus_shield_popup_block"
-        private const val SHIELD_BUILD_VERSION = "v2.2 • MovieBox"
+        private const val SHIELD_BUILD_VERSION = "v2.3 • New-App Guard"
         private val sentinelLock = Any()
+        private val stateFileLock = Any()
         @Volatile private var globalMonitorJob: Job? = null
         @Volatile var isRunning = false
         @Volatile var manualLockUntilMs = 0L
         @Volatile var customLockedApps = listOf<LockedAppItem>()
         @Volatile var isWakeLockHeld = false
         @Volatile var screenReceiver: BroadcastReceiver? = null
+        @Volatile var packageReceiver: BroadcastReceiver? = null
         @Volatile var lastEventQueryTimeMs = 0L
         @Volatile var lastKnownForegroundApp: String? = null
         @Volatile var activeContext: Context? = null
