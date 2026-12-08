@@ -195,6 +195,23 @@ object VpnDispatcher {
     }
 
     fun stopService(context: Context) {
+        val waiters = synchronized(pendingReadyCallbacks) {
+            val copy = pendingReadyCallbacks.toList()
+            pendingReadyCallbacks.clear()
+            copy
+        }
+        if (waiters.isNotEmpty()) {
+            Handler(Looper.getMainLooper()).post {
+                waiters.forEach { cb -> try { cb(null) } catch (_: Exception) {} }
+            }
+        }
+        val handle = activeHandle
+        if (handle != null) {
+            try {
+                handle.stopVpnService()
+                return
+            } catch (_: Exception) {}
+        }
         try {
             val intent = Intent().apply {
                 setClassName(context.packageName, "com.omni.hub.services.OmniVpnService")
