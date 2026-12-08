@@ -141,6 +141,24 @@ class ScrollLockPlugin : PluginEntry() {
         }
         activeBridge?.log("SCROLL_LOCK", "🛡️ ScrollLock UI session dismissed. Background sentinel monitoring & session timers preserved.")
     }
+    override fun onSystemEvent(event: String, payload: Map<String, Any>) {
+        if (event == "FORCE_TEARDOWN") {
+            isRunning = false
+            globalMonitorJob?.cancel()
+            globalMonitorJob = null
+            AccessibilityDispatcher.removeListener(accessibilityListener)
+            screenReceiver?.let {
+                try { activeContext?.applicationContext?.unregisterReceiver(it) } catch (_: Exception) {}
+            }
+            screenReceiver = null
+            dismissSirenNotification(activeContext ?: return)
+            if (isWakeLockHeld) {
+                activeBridge?.releaseWakeLock()
+                isWakeLockHeld = false
+            }
+            activeBridge?.let { savePersistedState(it) }
+        }
+    }
 
     private fun hasUsageStatsPermission(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
