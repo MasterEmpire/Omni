@@ -38,7 +38,17 @@ class OmniVpnService : VpnService(), VpnServiceHandle {
 
         if (action == ACTION_STOP_VPN) {
             OmniLogger.log("VPN_SVC", "Received ACTION_STOP_VPN")
+            markVpnWantedFalse()
+            clearPluginPendingNotification()
             VpnDispatcher.detachService()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent == null && !isVpnWanted()) {
+            OmniLogger.log("VPN_SVC", "Sticky restart blocked (vpn_wanted=false)")
+            clearPluginPendingNotification()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -53,8 +63,8 @@ class OmniVpnService : VpnService(), VpnServiceHandle {
 
         VpnDispatcher.attachService(this)
 
-        if (intent == null && VpnDispatcher.getListener() == null) {
-            OmniLogger.log("VPN_SVC", "Sticky restart detected; waking vpn plugin")
+        if (intent == null && VpnDispatcher.getListener() == null && isVpnWanted()) {
+            OmniLogger.log("VPN_SVC", "Sticky restart detected; resuming wanted vpn plugin")
             try {
                 val loaded = PluginLoader.loadFromDir(applicationContext, "vpn", "com.omni.plugin.vpn.VpnPlugin")
                 val bridge = HostBridgeImpl(applicationContext, loaded.dataDir, "vpn") {}
@@ -68,6 +78,30 @@ class OmniVpnService : VpnService(), VpnServiceHandle {
         }
 
         return START_STICKY
+    }
+
+    private fun isVpnWanted(): Boolean {
+        return try {
+            getSharedPreferences("omni_vpn_prefs", Context.MODE_PRIVATE).getBoolean("vpn_wanted", false)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun markVpnWantedFalse() {
+        try {
+            getSharedPreferences("omni_vpn_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("vpn_wanted", false)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun clearPluginPendingNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(8850)
+        } catch (_: Exception) {}
     }
 
     override fun establish(config: VpnTunnelConfig): ParcelFileDescriptor? {
@@ -136,6 +170,8 @@ class OmniVpnService : VpnService(), VpnServiceHandle {
     override fun protectDatagram(socket: DatagramSocket): Boolean = protect(socket)
 
     override fun stopVpnService() {
+        markVpnWantedFalse()
+        clearPluginPendingNotification()
         VpnDispatcher.detachService()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -143,6 +179,8 @@ class OmniVpnService : VpnService(), VpnServiceHandle {
 
     override fun onRevoke() {
         OmniLogger.log("VPN_SVC", "VPN revoked by OS or competing VPN")
+        markVpnWantedFalse()
+        clearPluginPendingNotification()
         VpnDispatcher.detachService()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
