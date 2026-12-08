@@ -171,4 +171,8 @@ data class VpnRuntimeState(
     val cycleMode: BundleCycleMode = BundleCycleMode.DAILY,
     val historyCycles: List<UsageHistoryCycle> = emptyList(),
     val todayBytes: Long = 0L
+,
+    val adultDomainCount: Int = 0,
+    val adultLastSyncMs: Long = 0L,
+    val adultSyncing: Boolean = false
 )
