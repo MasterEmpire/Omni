@@ -323,15 +323,61 @@ class AdultContentFilter(
         )
 
         private val BUILTIN_ADULT_DOMAINS = listOf(
+            // User-specified permanent blocks & companion CDNs
+            "bsky.app", "bsky.social", "bsky.network",
+            "mastodon.social", "pawoo.net", "baraag.net",
+            "misskey.io", "misskeyusercontent.jp",
+            "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media",
+            "ok.ru", "okcdn.ru", "mycdn.me",
+            "pixiv.net", "pximg.net",
+            "deviantart.com", "deviantart.net", "wixmp.com",
+            "newgrounds.com", "ngfiles.com",
+            "flickr.com", "staticflickr.com", "liveflickr.com",
+            "furaffinity.net", "facdn.net",
+            "inkbunny.net", "pillowfort.social",
+            "lemmynsfw.com", "lemmy.world",
+            "itch.io", "itch.zone",
+            "steampowered.com", "steamcommunity.com", "steamstatic.com", "steamusercontent.com",
+            "patreon.com", "patreonusercontent.com",
+            "subscribestar.com", "subscribestar.adult",
+            "boosty.to",
+            "vimeo.com", "vimeocdn.com",
+            "dailymotion.com", "dailymotion.net", "dmcdn.net",
+            "odysee.com", "odycdn.com", "lbry.com", "bitchute.com",
+            "blogspot.com", "blogger.com", "wordpress.com", "wp.com",
+            "soundgasm.net",
+            "sotwe.com", "twstalker.com",
+            "threads.net", "threads.com",
+
+            // Major adult tube, cam & creator platforms
             "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
             "youporn.com", "tube8.com", "spankbang.com", "eporner.com", "hqporner.com",
             "beeg.com", "chaturbate.com", "stripchat.com", "bongacams.com", "livejasmin.com",
             "cam4.com", "myfreecams.com", "onlyfans.com", "fansly.com", "brazzers.com",
             "bangbros.com", "realitykings.com", "naughtyamerica.com", "evilangel.com",
-            "rule34.xxx", "nhentai.net", "hanime.tv", "hentaihaven.xxx", "e-hentai.org",
-            "gelbooru.com", "danbooru.donmai.us", "motherless.com", "txxx.com", "tnaflix.com",
-            "sunporno.com", "drtuber.com", "porn.com", "sex.com", "4tube.com",
-            "youjizz.com", "nuvid.com", "keezmovies.com", "extremetube.com", "xxxbunker.com"
+            "motherless.com", "txxx.com", "tnaflix.com", "sunporno.com", "drtuber.com",
+            "porn.com", "sex.com", "4tube.com", "youjizz.com", "nuvid.com",
+            "keezmovies.com", "extremetube.com", "xxxbunker.com", "porntrex.com", "sxyprn.com",
+            "thisvid.com", "daftsex.com", "efukt.com", "heavy-r.com", "imagefap.com",
+            "missav.com", "missav.ws", "jable.tv", "supjav.com", "netflav.com", "javhd.com",
+
+            // NSFW boorus, hentai, leaks, imageboards, viewers & unfiltered AI
+            "rule34.xxx", "rule34.paheal.net", "paheal.net", "rule34video.com",
+            "nhentai.net", "hanime.tv", "hentaihaven.xxx", "hentai.tv", "hentai2read.com",
+            "e-hentai.org", "exhentai.org", "hitomi.la", "tsumino.com", "fakku.net",
+            "nutaku.net", "luscious.net", "hentaifoundry.com", "iwara.tv",
+            "gelbooru.com", "danbooru.donmai.us", "e621.net", "e926.net",
+            "yande.re", "konachan.com", "konachan.net", "sankakucomplex.com",
+            "xbooru.com", "hypnohub.net", "derpibooru.org",
+            "coomer.su", "coomer.party", "coomer.st", "kemono.su", "kemono.party", "kemono.cr",
+            "simpcity.su", "f95zone.to", "erome.com", "scrolller.com", "redgifs.com",
+            "bunkr.si", "bunkr.sk", "bunkr.cr", "cyberdrop.me", "saint2.su", "fapello.com",
+            "thothub.to", "thothub.tv", "eroprofile.com",
+            "literotica.com", "archiveofourown.org", "chyoa.com", "nifty.org", "asstr.org",
+            "4chan.org", "4cdn.org", "8kun.top", "tumblr.com",
+            "nitter.net", "xcancel.com", "twiiit.com", "picuki.com", "imginn.com",
+            "civitai.com", "pixai.art", "tensor.art", "yodayo.com",
+            "janitorai.com", "crushon.ai", "spicychat.ai", "candy.ai"
         )
 
         private fun fnv1a64(s: String, start: Int, end: Int): Long {
