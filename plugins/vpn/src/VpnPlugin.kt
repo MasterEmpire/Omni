@@ -132,12 +132,15 @@ class VpnPlugin : PluginEntry() {
             )
             VpnDispatcher.setListener(object : VpnSessionListener {
                 override fun onVpnHandleReady(handle: VpnServiceHandle) {
-                    if (userRequestedStop || db?.wasVpnWanted() != true) {
+                    if (userRequestedStop || (db?.wasVpnWanted() != true && !isForcedVpnLocked(ctx))) {
                         handle.stopVpnService()
                         return
                     }
                     if (engine?.start(handle) == true) {
                         db?.setVpnWanted(true)
+                        mainHandler.post {
+                            runtimeState = runtimeState.copy(isRunning = true, isStarting = false)
+                        }
                     }
                 }
 
@@ -153,6 +156,27 @@ class VpnPlugin : PluginEntry() {
                     }
                 }
             })
+
+            // Live state recovery on plugin reload or startup
+            val activeHandle = VpnDispatcher.getActiveHandle()
+            if (activeHandle != null) {
+                val wanted = database.wasVpnWanted() || isForcedVpnLocked(ctx)
+                if (wanted) {
+                    userRequestedStop = false
+                    if (engine?.start(activeHandle) == true) {
+                        database.setVpnWanted(true)
+                        runtimeState = runtimeState.copy(isRunning = true, isStarting = false)
+                    }
+                } else {
+                    userRequestedStop = true
+                    activeHandle.stopVpnService()
+                    runtimeState = runtimeState.copy(isRunning = false, isStarting = false)
+                }
+            } else if (database.wasVpnWanted() || isForcedVpnLocked(ctx)) {
+                if (bridge.isVpnPrepared() && !runtimeState.isRunning) {
+                    startVpn(bridge)
+                }
+            }
         }
         refreshAllUiData()
     }
@@ -438,6 +462,11 @@ class VpnPlugin : PluginEntry() {
         ensureInitialized(ctx, bridge, vpnDataDir)
 
         when (event) {
+            "FORCE_TEARDOWN" -> {
+                userRequestedStop = false
+                VpnDispatcher.setListener(null)
+                engine?.stop()
+            }
             "START_VPN" -> {
                 if (!runtimeState.isRunning && !runtimeState.isStarting && engine?.isRunningNow() != true && !bridge.isVpnServiceRunning()) {
                     startVpn(bridge)
@@ -502,7 +531,9 @@ class VpnPlugin : PluginEntry() {
         val curProfile = engine?.currentProfile ?: attribution?.resolveCurrentProfile() ?: runtimeState.profile
         val wifiDef = database.isWifiAllowByDefault()
         val (allowedApps, blockedApps) = computeAppCounts(curProfile, wifiDef)
+        val isEngRunning = engine?.isRunningNow() ?: runtimeState.isRunning
         runtimeState = runtimeState.copy(
+            isRunning = isEngRunning,
             profile = curProfile,
             allowedAppsCount = allowedApps,
             blockedAppsCount = blockedApps,
