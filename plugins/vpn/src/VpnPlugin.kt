@@ -436,6 +436,8 @@ class VpnPlugin : PluginEntry() {
                             globalThrottleKbps = kbps
                         )
                         engine?.syncThrottleConfig()
+                        bridge.vibrate(35L)
+                        bridge.showToast(if (enabled) "Global speed limit: $kbps KB/s" else "Global speed limit off")
                     },
                     onSetAppThrottle = { app, isThrottled, kbps ->
                         for (i in appsState.indices) {
@@ -443,6 +445,15 @@ class VpnPlugin : PluginEntry() {
                                 appsState[i] = appsState[i].copy(isThrottled = isThrottled, throttleKbps = kbps)
                             }
                         }
+                        bridge.vibrate(35L)
+                        val label = if (!isThrottled) {
+                            "${app.appName}: Full speed"
+                        } else if (kbps > 0) {
+                            "${app.appName}: Limited to $kbps KB/s"
+                        } else {
+                            "${app.appName}: Limited to ${runtimeState.globalThrottleKbps} KB/s"
+                        }
+                        bridge.showToast(label)
                         ioExecutor.execute {
                             db?.setAppThrottle(app.packages, app.appName, isThrottled, kbps)
                             engine?.syncThrottleConfig()
