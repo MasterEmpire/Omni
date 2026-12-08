@@ -1856,7 +1856,7 @@ private fun AppsTab(
                             }
                             onSetAppPolicy(app, NetworkProfile.WIFI, next)
                         },
-                        onClick = {
+                        onToggleMobile = {
                             val next = cycleAction(app.mobileAction)
                             onSetAppPolicy(app, NetworkProfile.MOBILE, next)
                         },
