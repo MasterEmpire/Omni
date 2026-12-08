@@ -2,7 +2,9 @@ package com.omni.plugin.vpn.engine
 
 import android.util.LruCache
 import java.net.InetAddress
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class DnsSniffer(private val onResolved: (ip: String, hostname: String?) -> Unit) {
 
@@ -17,7 +19,13 @@ class DnsSniffer(private val onResolved: (ip: String, hostname: String?) -> Unit
     private val lock = Any()
     private val cache = LruCache<String, CacheEntry>(1024)
     private val inFlight = HashSet<String>()
-    private val resolverExecutor = Executors.newFixedThreadPool(3)
+    private val resolverExecutor = ThreadPoolExecutor(
+        3,
+        3,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue()
+    ).apply { allowCoreThreadTimeOut(true) }
 
     fun peek(ip: String): CacheEntry? {
         synchronized(lock) {
