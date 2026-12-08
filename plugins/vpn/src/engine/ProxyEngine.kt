@@ -68,6 +68,7 @@ class ProxyEngine(
     private val bytesOutCounter = AtomicLong(0L)
     private val bytesInCounter = AtomicLong(0L)
     private val logIdSeq = AtomicLong(1L)
+    val logRevision = AtomicLong(0L)
 
     private val globalInSec = AtomicLong(0L)
     private val globalOutSec = AtomicLong(0L)
@@ -354,6 +355,7 @@ class ProxyEngine(
         synchronized(accessLogs) {
             accessLogs.clear()
         }
+        logRevision.incrementAndGet()
         emitState(force = true)
     }
 
@@ -514,7 +516,7 @@ class ProxyEngine(
                 val hasUrgentWork = tcpSessions.values.any {
                     it.state == TcpState.CONNECTING || it.unackedSegments.isNotEmpty()
                 }
-                val liveMeterNeeded = isUiActive && (curSpeedDownBps > 0L || curSpeedUpBps > 0L || prevTickHadSpeed)
+                val liveMeterNeeded = isUiActive && (stateDirty || curSpeedDownBps > 0L || curSpeedUpBps > 0L || prevTickHadSpeed)
                 val selectTimeout = when {
                     hasUrgentWork -> 250L
                     liveMeterNeeded -> 1000L
@@ -797,6 +799,15 @@ class ProxyEngine(
         if (pkt.payloadLength > 0 && !s.finFromApp) {
             val seqDiff = (s.rcvNxt - pkt.seqNum) and 0xFFFFFFFFL
             if (seqDiff == 0L) {
+                if (!s.sniInspected) {
+                    s.sniInspected = true
+                    if (db.isDnsSniffing()) {
+                        val sni = PacketCodec.extractTlsSni(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
+                        if (!sni.isNullOrBlank()) {
+                            dnsSniffer.putForwardMapping(s.key.dstIpStr, sni)
+                        }
+                    }
+                }
                 s.appToSockBuf.write(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
                 s.rcvNxt = (s.rcvNxt + pkt.payloadLength.toLong()) and 0xFFFFFFFFL
                 sendTcpAck(s)
@@ -1371,10 +1382,19 @@ class ProxyEngine(
                 }
             }
         }
-        if (updated) stateDirty = true
+        if (updated) {
+            logRevision.incrementAndGet()
+            stateDirty = true
+            if (isUiActive) {
+                try { selector?.wakeup() } catch (_: Exception) {}
+            }
+        }
     }
     private fun recordLog(appInfo: UidAppInfo, pkt: ParsedPacket, decision: FilterDecision) {
         val host = dnsSniffer.peek(pkt.dstIpStr)?.hostname
+        if (host == null && isUiActive && db.isDnsSniffing() && pkt.dstPort != 53) {
+            dnsSniffer.startReverseLookup(pkt.dstIp, pkt.dstIpStr)
+        }
         val item = AccessLogItem(
             id = logIdSeq.getAndIncrement(),
             timestamp = System.currentTimeMillis(),
@@ -1394,5 +1414,6 @@ class ProxyEngine(
                 accessLogs.removeAt(accessLogs.lastIndex)
             }
         }
+        logRevision.incrementAndGet()
     }
 }
