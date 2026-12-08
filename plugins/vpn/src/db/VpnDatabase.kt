@@ -233,6 +233,16 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
                 )
                 """.trimIndent()
             )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS throttled_apps (
+                    pkg_key TEXT PRIMARY KEY,
+                    app_name TEXT NOT NULL,
+                    kbps INTEGER NOT NULL DEFAULT 0,
+                    added_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_usage(date_key)")
         }
 
@@ -290,6 +300,51 @@ class VpnDatabase(private val context: Context, dataDirPath: String) {
     fun setAutoLockdownOnCap(enabled: Boolean) { prefs.edit().putBoolean("auto_lockdown_cap", enabled).apply() }
     fun isAutoLockdownTriggered(): Boolean = prefs.getBoolean("auto_lockdown_triggered", false)
     fun setAutoLockdownTriggered(triggered: Boolean) { prefs.edit().putBoolean("auto_lockdown_triggered", triggered).apply() }
+    fun isGlobalThrottleEnabled(): Boolean = prefs.getBoolean("global_throttle_enabled", false)
+    fun setGlobalThrottleEnabled(enabled: Boolean) { prefs.edit().putBoolean("global_throttle_enabled", enabled).apply() }
+
+    fun getGlobalThrottleKbps(): Int = prefs.getInt("global_throttle_kbps", 35).coerceAtLeast(5)
+    fun setGlobalThrottleKbps(kbps: Int) { prefs.edit().putInt("global_throttle_kbps", kbps.coerceIn(5, 5000)).apply() }
+
+    @Synchronized
+    fun getThrottledApps(): Map<String, Int> {
+        val map = HashMap<String, Int>()
+        try {
+            helper.readableDatabase.rawQuery("SELECT pkg_key, kbps FROM throttled_apps", null).use { c ->
+                while (c.moveToNext()) {
+                    map[c.getString(0)] = c.getInt(1)
+                }
+            }
+        } catch (_: Exception) {}
+        return map
+    }
+
+    @Synchronized
+    fun setAppThrottle(packages: List<String>, appName: String, isThrottled: Boolean, kbps: Int = 0) {
+        val db = helper.writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            if (isThrottled) {
+                for (pkg in packages) {
+                    val cv = ContentValues().apply {
+                        put("pkg_key", pkg)
+                        put("app_name", appName)
+                        put("kbps", kbps.coerceAtLeast(0))
+                        put("added_at", now)
+                    }
+                    db.insertWithOnConflict("throttled_apps", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            } else {
+                for (pkg in packages) {
+                    db.delete("throttled_apps", "pkg_key=?", arrayOf(pkg))
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     fun getWifiCycleBytes(): Long = prefs.getLong("wifi_cycle_bytes", 0L)
     fun setWifiCycleBytes(bytes: Long) { prefs.edit().putLong("wifi_cycle_bytes", bytes.coerceAtLeast(0L)).apply() }
