@@ -155,11 +155,17 @@ object PluginLoader {
         pluginId: String,
         fallbackEntryClass: String? = null
     ): LoadedPlugin {
+        var wasStaleReload = false
         // Fast-path: Return cached singleton instance only if disk bytecode has not been updated
         pluginCache[pluginId]?.let { cached ->
             val dexFile = File(cached.baseDir, "classes.dex")
             if (dexFile.exists() && dexFile.lastModified() > cached.loadedAt) {
-                OmniLogger.log("LOADER", "🔄 [STALENESS_SENTRY] Newer classes.dex on disk for [$pluginId]. Evicting cached classloader!")
+                OmniLogger.log("LOADER", "🔄 [STALENESS_SENTRY] Newer classes.dex on disk for [$pluginId]. Tearing down & evicting cached classloader!")
+                wasStaleReload = true
+                PluginTaskEngine.stopForPluginReload(context, pluginId)
+                try {
+                    cached.instance.onSystemEvent("FORCE_TEARDOWN", emptyMap())
+                } catch (_: Exception) {}
                 invalidate(pluginId)
             } else {
                 return cached
@@ -223,6 +229,9 @@ object PluginLoader {
             icon = manifest?.iconPath
         )
         pluginCache[pluginId] = loaded
+        if (wasStaleReload && PluginTaskEngine.isDaemonEnabled(context, pluginId)) {
+            PluginTaskEngine.executeHeadless(context.applicationContext, pluginId, finalClass)
+        }
         return loaded
     }
 }
