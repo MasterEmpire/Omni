@@ -148,6 +148,14 @@ class TeleAlertPlugin : PluginEntry() {
         }
         activeBridge?.log("TELE_ALERT", "🛑 TeleAlert instance dismissed and listeners cleanly detached.")
     }
+    override fun onSystemEvent(event: String, payload: Map<String, Any>) {
+        if (event == "FORCE_TEARDOWN") {
+            activeContext?.let { stopSentinel(it) }
+            if (activePluginInstance == this) {
+                activePluginInstance = null
+            }
+        }
+    }
 
     private fun stopSentinel(context: Context) {
         synchronized(sentinelLock) {
