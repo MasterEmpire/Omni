@@ -123,13 +123,15 @@ fun VpnRootScreen(
     onArchiveCycle: () -> Unit,
     onDeleteHistoryCycle: (Long) -> Unit,
     onSyncAdultList: () -> Unit = {},
+    onUpdateGlobalThrottle: (Boolean, Int) -> Unit = { _, _ -> },
+    onSetAppThrottle: (AppPolicyItem, Boolean, Int) -> Unit = { _, _, _ -> },
     onClose: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(VpnTab.SHIELD) }
     var selectedAppDetail by remember { mutableStateOf<AppPolicyItem?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showVipManager by remember { mutableStateOf(false) }
-    var appFilterMode by remember { mutableIntStateOf(0) }
+    var appFilterMode by remember { mutableIntStateOf(1) }
 
     // Keep detail view synced when app list refreshes
     val syncedApp = remember(apps, selectedAppDetail) {
@@ -150,6 +152,9 @@ fun VpnRootScreen(
                 onBack = { selectedAppDetail = null },
                 onSetPolicy = { prof, act -> onSetAppPolicy(syncedApp, prof, act) },
                 onToggleVip = { onToggleAppVip(syncedApp) },
+                globalThrottleEnabled = state.globalThrottleEnabled,
+                globalThrottleKbps = state.globalThrottleKbps,
+                onToggleThrottle = { throttled, kbps -> onSetAppThrottle(syncedApp, throttled, kbps) },
                 onAddRule = { host, port, proto, wifi, mobile ->
                     onAddCustomRule(syncedApp.packages, syncedApp.appName, host, port, proto, wifi, mobile, 0)
                 },
@@ -223,6 +228,10 @@ fun VpnRootScreen(
                             onSetAppPolicy = onSetAppPolicy,
                             onMuteHog = onMuteHog,
                             onToggleCellularLockdown = onToggleCellularLockdown,
+                            onChokeSpeed = { app ->
+                                val nextThrottled = !app.isThrottled
+                                onSetAppThrottle(app, nextThrottled, 0)
+                            },
                             onOpenVipManager = { showVipManager = true },
                             onOpenPending = {
                                 appFilterMode = 1
@@ -263,6 +272,10 @@ fun VpnRootScreen(
                             onFilterModeChange = { appFilterMode = it },
                             onRefresh = onRefreshApps,
                             onSetAppPolicy = onSetAppPolicy,
+                            onToggleThrottle = { app ->
+                                val nextThrottled = !app.isThrottled
+                                onSetAppThrottle(app, nextThrottled, 0)
+                            },
                             onResolvePending = onResolvePending,
                             onClearAllPending = onClearPending,
                             onOpenApp = { selectedAppDetail = it }
@@ -309,6 +322,7 @@ fun VpnRootScreen(
             onUpdateCycleMode = onUpdateCycleMode,
             onUpdateMobileCapMb = onUpdateMobileCapMb,
             onUpdateAutoLockdownOnCap = onUpdateAutoLockdownOnCap,
+            onUpdateGlobalThrottle = onUpdateGlobalThrottle,
             onOpenVipManager = { showSettingsSheet = false; showVipManager = true },
             onSyncAdultList = onSyncAdultList,
             onResetUsageStats = onResetUsageStats,
@@ -336,6 +350,7 @@ private fun ShieldOverviewTab(
     onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
     onMuteHog: (String) -> Unit,
     onToggleCellularLockdown: (Boolean) -> Unit,
+    onChokeSpeed: (AppPolicyItem) -> Unit,
     onOpenVipManager: () -> Unit,
     onOpenPending: () -> Unit,
     onOpenAllowed: () -> Unit,
@@ -659,13 +674,30 @@ private fun ShieldOverviewTab(
                                 }
                                 if (matchedApp != null) {
                                     Button(
+                                        onClick = { onChokeSpeed(matchedApp) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (matchedApp.isThrottled) VpnPalette.AppleGreen.copy(alpha = 0.2f) else VpnPalette.AppleAmber.copy(alpha = 0.2f)
+                                        ),
+                                        border = BorderStroke(1.dp, if (matchedApp.isThrottled) VpnPalette.AppleGreen else VpnPalette.AppleAmber),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(vertical = 6.dp),
+                                        modifier = Modifier.weight(1f).height(34.dp)
+                                    ) {
+                                        Text(
+                                            text = if (matchedApp.isThrottled) "FULL SPEED" else "CHOKE SPEED",
+                                            color = if (matchedApp.isThrottled) VpnPalette.AppleGreen else VpnPalette.AppleAmber,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Button(
                                         onClick = { onSetAppPolicy(matchedApp, state.profile, RuleAction.DENY) },
                                         colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleRed),
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(vertical = 6.dp),
                                         modifier = Modifier.weight(1f).height(34.dp)
                                     ) {
-                                        Text("CHOKE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text("BLOCK", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -1585,6 +1617,7 @@ private fun AppsTab(
     onFilterModeChange: (Int) -> Unit,
     onRefresh: () -> Unit,
     onSetAppPolicy: (AppPolicyItem, NetworkProfile?, RuleAction) -> Unit,
+    onToggleThrottle: (AppPolicyItem) -> Unit,
     onResolvePending: (PendingConnection, Boolean, Boolean) -> Unit,
     onClearAllPending: () -> Unit,
     onOpenApp: (AppPolicyItem) -> Unit
@@ -1823,10 +1856,11 @@ private fun AppsTab(
                             }
                             onSetAppPolicy(app, NetworkProfile.WIFI, next)
                         },
-                        onToggleMobile = {
+                        onClick = {
                             val next = cycleAction(app.mobileAction)
                             onSetAppPolicy(app, NetworkProfile.MOBILE, next)
                         },
+                        onToggleThrottle = { onToggleThrottle(app) },
                         onClick = { onOpenApp(app) }
                     )
                 }
@@ -1842,6 +1876,7 @@ private fun AppPolicyRow(
     effectiveWifiAction: RuleAction,
     onToggleWifi: () -> Unit,
     onToggleMobile: () -> Unit,
+    onToggleThrottle: () -> Unit,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1892,7 +1927,23 @@ private fun AppPolicyRow(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (app.isThrottled) VpnPalette.AppleAmber.copy(alpha = 0.20f) else VpnPalette.SurfaceElevated,
+                    border = BorderStroke(0.8.dp, if (app.isThrottled) VpnPalette.AppleAmber else VpnPalette.Hairline),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onToggleThrottle() }
+                ) {
+                    Text(
+                        text = if (app.isThrottled) (if (app.throttleKbps > 0) "🐢 ${app.throttleKbps}K" else "🐢 Choke") else "⚡ Full",
+                        color = if (app.isThrottled) VpnPalette.AppleAmber else VpnPalette.TextTertiary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
+                    )
+                }
                 ActionToggleChip(label = "Wi-Fi", action = effectiveWifiAction, onClick = onToggleWifi)
                 ActionToggleChip(label = "Cell", action = app.mobileAction, onClick = onToggleMobile)
                 Spacer(Modifier.width(2.dp))
@@ -1950,6 +2001,9 @@ private fun AppDetailScreen(
     onBack: () -> Unit,
     onSetPolicy: (NetworkProfile?, RuleAction) -> Unit,
     onToggleVip: () -> Unit,
+    globalThrottleEnabled: Boolean,
+    globalThrottleKbps: Int,
+    onToggleThrottle: (Boolean, Int) -> Unit,
     onAddRule: (host: String, port: Int, proto: Int, wifi: RuleAction, mobile: RuleAction) -> Unit,
     onDeleteRule: (Long) -> Unit
 ) {
@@ -2050,7 +2104,128 @@ private fun AppDetailScreen(
                 }
             }
 
+                        item {
+                Text("Traffic Speed Choke (Sludge Mode)", color = VpnPalette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
             item {
+                var localThrottled by remember(app.isThrottled) { mutableStateOf(app.isThrottled) }
+                var localKbpsText by remember(app.throttleKbps) {
+                    mutableStateOf(if (app.throttleKbps > 0) app.throttleKbps.toString() else "")
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (localThrottled) VpnPalette.AppleAmber.copy(alpha = 0.12f) else VpnPalette.SurfaceCard,
+                    border = BorderStroke(1.dp, if (localThrottled) VpnPalette.AppleAmber.copy(alpha = 0.5f) else VpnPalette.Hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (localThrottled) "🐢 Speed Choke Active" else "Speed Choke (Sludge Mode)",
+                                    color = if (localThrottled) VpnPalette.AppleAmber else VpnPalette.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (localThrottled) {
+                                        val rate = localKbpsText.toIntOrNull()?.takeIf { it > 0 } ?: globalThrottleKbps
+                                        "Strangled to ${rate} KB/s • Videos buffer forever, text works"
+                                    } else {
+                                        "Restricts connection speed to kill video feeds & save data"
+                                    },
+                                    color = VpnPalette.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = localThrottled,
+                                onCheckedChange = { checked ->
+                                    localThrottled = checked
+                                    val kb = localKbpsText.toIntOrNull() ?: 0
+                                    onToggleThrottle(checked, kb)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = VpnPalette.AppleAmber
+                                )
+                            )
+                        }
+
+                        if (localThrottled) {
+                            HorizontalDivider(color = VpnPalette.Hairline)
+                            Text("Speed Limit", color = VpnPalette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(30 to "30K (Text)", 60 to "60K", 128 to "128K", 0 to "Global (${globalThrottleKbps}K)").forEach { (kb, lbl) ->
+                                    val isCur = if (kb == 0) localKbpsText.isEmpty() || localKbpsText == "0" else localKbpsText == kb.toString()
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isCur) VpnPalette.AppleAmber else VpnPalette.SurfaceElevated,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                localKbpsText = if (kb == 0) "" else kb.toString()
+                                                onToggleThrottle(true, kb)
+                                            }
+                                    ) {
+                                        Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = lbl,
+                                                color = if (isCur) Color.Black else Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = localKbpsText,
+                                    onValueChange = { raw ->
+                                        localKbpsText = raw.filter { it.isDigit() }.take(5)
+                                    },
+                                    placeholder = { Text("Global default (${globalThrottleKbps} KB/s)", color = VpnPalette.TextTertiary, fontSize = 11.sp) },
+                                    label = { Text("Custom Speed (KB/s)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = VpnPalette.TextPrimary,
+                                        unfocusedTextColor = VpnPalette.TextPrimary,
+                                        focusedBorderColor = VpnPalette.AppleAmber,
+                                        unfocusedBorderColor = VpnPalette.Hairline
+                                    )
+                                )
+                                Button(
+                                    onClick = {
+                                        val kb = localKbpsText.toIntOrNull() ?: 0
+                                        onToggleThrottle(true, kb)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleAmber),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Set", color = Color.Black, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2829,6 +3004,7 @@ private fun VpnSettingsDialog(
     onUpdateCycleMode: (BundleCycleMode) -> Unit,
     onUpdateMobileCapMb: (Int) -> Unit,
     onUpdateAutoLockdownOnCap: (Boolean) -> Unit,
+    onUpdateGlobalThrottle: (Boolean, Int) -> Unit,
     onOpenVipManager: () -> Unit,
     onSyncAdultList: () -> Unit,
     onResetUsageStats: () -> Unit,
@@ -2921,6 +3097,82 @@ private fun VpnSettingsDialog(
                     }
                 }
 
+                // Global Data Saver / Speed Choke
+                var globalThrottleOn by remember(state.globalThrottleEnabled) { mutableStateOf(state.globalThrottleEnabled) }
+                var globalSpeedText by remember(state.globalThrottleKbps) { mutableStateOf(state.globalThrottleKbps.toString()) }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (globalThrottleOn) VpnPalette.AppleAmber.copy(alpha = 0.12f) else VpnPalette.SurfaceCard,
+                    border = BorderStroke(0.8.dp, if (globalThrottleOn) VpnPalette.AppleAmber.copy(alpha = 0.5f) else VpnPalette.Hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "🐢 Global Speed Choke",
+                                    color = if (globalThrottleOn) VpnPalette.AppleAmber else VpnPalette.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (globalThrottleOn) "All apps throttled to ${globalSpeedText.ifEmpty { "35" }} KB/s" else "Off • Normal full-speed connection",
+                                    color = VpnPalette.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = globalThrottleOn,
+                                onCheckedChange = { checked ->
+                                    globalThrottleOn = checked
+                                    val spd = globalSpeedText.toIntOrNull()?.coerceIn(5, 5000) ?: 35
+                                    onUpdateGlobalThrottle(checked, spd)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = VpnPalette.AppleAmber
+                                )
+                            )
+                        }
+
+                        if (globalThrottleOn) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = globalSpeedText,
+                                    onValueChange = { raw -> globalSpeedText = raw.filter { it.isDigit() }.take(5) },
+                                    label = { Text("Speed Limit (KB/s)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = VpnPalette.TextPrimary,
+                                        unfocusedTextColor = VpnPalette.TextPrimary,
+                                        focusedBorderColor = VpnPalette.AppleAmber,
+                                        unfocusedBorderColor = VpnPalette.Hairline
+                                    )
+                                )
+                                Button(
+                                    onClick = {
+                                        val spd = globalSpeedText.toIntOrNull()?.coerceIn(5, 5000) ?: 35
+                                        onUpdateGlobalThrottle(true, spd)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VpnPalette.AppleAmber),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Apply", color = Color.Black, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
                 SettingSwitchRow("Emergency Lockdown (★ VIPs Only)", state.cellularLockdown, onToggleCellularLockdown)
 
                 Row(
