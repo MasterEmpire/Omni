@@ -207,26 +207,27 @@ class VaultManager(
                 val vault = VaultManager(context, bridge)
                 val map = vault.loadAiAnalytics().toMutableMap()
                 val cur = map[profileId] ?: com.omni.plugin.browser.models.ProfileAiAnalytics(profileId = profileId)
-                val wasAlreadyLocked = cur.needsVerification
+                if (cur.needsVerification) {
+                    return Pair(false, map)
+                }
 
                 val newRecord = com.omni.plugin.browser.models.VerificationEventRecord(
                     timestamp = now,
                     reason = cleanReason,
                     unlockedAt = 0L
                 )
-                val updatedHistory = cur.verificationHistory + newRecord
 
                 val updated = cur.copy(
                     needsVerification = true,
-                    verificationRequiredAt = if (cur.verificationRequiredAt > 0L && wasAlreadyLocked) cur.verificationRequiredAt else now,
+                    verificationRequiredAt = now,
                     verificationReason = cleanReason,
                     lastActiveDay = today,
-                    verificationHistory = updatedHistory
+                    verificationHistory = cur.verificationHistory + newRecord
                 )
                 map[profileId] = updated
                 vault.saveAiAnalytics(map)
                 onAnalyticsUpdatedListener?.invoke(map)
-                return Pair(!wasAlreadyLocked, map)
+                return Pair(true, map)
             }
         }
 
