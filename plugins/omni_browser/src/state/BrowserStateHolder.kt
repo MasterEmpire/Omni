@@ -144,6 +144,7 @@ class BrowserStateHolder(
     // Temporary Popup Tab & Opener Tracking
     val popupTabs = mutableSetOf<String>()
     val tabOpenerMap = mutableMapOf<String, String>()
+    private var activeCreatingPopupParentId: String? = null
 
     // Dialog Visibility States
     var showSettingsDialog by mutableStateOf(false)
