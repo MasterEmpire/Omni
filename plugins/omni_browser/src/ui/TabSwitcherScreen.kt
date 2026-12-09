@@ -1086,8 +1086,8 @@ fun ProfilesManagerDialog(
 
                                             val strikes = aData?.totalVerificationStrikes ?: 0
                                             val statusText = when {
-                                                isVerifyLocked -> "🔒 Verify Gate" + if (repeatStrikes) " (🚨 ${strikes}x strike!)" else ""
-                                                isQuotaActive -> "🔴 Quota Hit"
+                                                isVerifyLocked -> "🔒 Verify Gate • $todayCount today" + if (repeatStrikes) " (🚨 ${strikes}x strike!)" else ""
+                                                isQuotaActive -> "🔴 Quota Hit • $todayCount today ($totalCount total)"
                                                 else -> "🟢 $todayCount today ($totalCount total)"
                                             }
                                             Text(
