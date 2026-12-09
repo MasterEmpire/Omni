@@ -331,6 +331,45 @@ class WebViewPoolManager(
         }
         return hibernated
     }
+    fun nukeAllTabs(containerLayout: FrameLayout?): Int {
+        var nuked = 0
+        val allTabIds = pool.keys.toList()
+        for (tabId in allTabIds) {
+            val wv = pool.remove(tabId) ?: continue
+            cleanupTabResources(tabId, "nuclear_boost")
+            try {
+                wv.stopLoading()
+                wv.onPause()
+                wv.clearCache(false)
+                wv.clearHistory()
+                containerLayout?.removeView(wv)
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.loadUrl("about:blank")
+                wv.destroy()
+                nuked++
+            } catch (_: Exception) {}
+        }
+        val pendingIds = pendingPurge.keys.toList()
+        for (pId in pendingIds) {
+            val pwv = pendingPurge.remove(pId) ?: continue
+            cleanupTabResources(pId, "nuclear_boost_pending")
+            try {
+                pwv.stopLoading()
+                pwv.onPause()
+                pwv.clearCache(false)
+                pwv.clearHistory()
+                containerLayout?.removeView(pwv)
+                (pwv.parent as? ViewGroup)?.removeView(pwv)
+                pwv.loadUrl("about:blank")
+                pwv.destroy()
+                nuked++
+            } catch (_: Exception) {}
+        }
+        containerLayout?.removeAllViews()
+        tabDesktopModes.clear()
+        tabLabBridges.clear()
+        return nuked
+    }
 @SuppressLint("SetJavaScriptEnabled")
     fun createConfiguredWebView(
         tabId: String,
