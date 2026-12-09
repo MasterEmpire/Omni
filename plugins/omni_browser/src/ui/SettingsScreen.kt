@@ -45,6 +45,7 @@ fun SettingsScreen(
     readAloudEnabled: Boolean,
     showReadAloudPill: Boolean,
     groqApiKey: String = "",
+    showAiNavArrows: Boolean = true,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onSolveNow: () -> Unit,
@@ -65,7 +66,8 @@ fun SettingsScreen(
         geminiVoiceName: String,
         readAloudEnabled: Boolean,
         showReadAloudPill: Boolean,
-        groqApiKey: String
+        groqApiKey: String,
+        showAiNavArrows: Boolean
     ) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -88,6 +90,7 @@ fun SettingsScreen(
     var tempReadAloudEnabled by remember { mutableStateOf(readAloudEnabled) }
     var tempShowReadAloudPill by remember { mutableStateOf(showReadAloudPill) }
     var tempGroqApiKey by remember { mutableStateOf(groqApiKey) }
+    var tempShowAiNavArrows by remember { mutableStateOf(showAiNavArrows) }
 
     var showGeminiKey by remember { mutableStateOf(false) }
     var showGroqKey by remember { mutableStateOf(false) }
@@ -111,7 +114,8 @@ fun SettingsScreen(
             tempGeminiVoiceName,
             tempReadAloudEnabled,
             tempShowReadAloudPill,
-            tempGroqApiKey.trim()
+            tempGroqApiKey.trim(),
+            tempShowAiNavArrows
         )
     }
 
@@ -129,7 +133,7 @@ fun SettingsScreen(
     }
 
     val showAppearance = matches("appearance", "layout", "menu", "bottom", "top", "bar", "grid", "dark", "theme")
-    val showAiVoice = matches("ai studio", "read aloud", "voice", "gemini", "live", "pill", "auto-read", "persona", "aoede", "puck", "kore", "fenrir", "back guard", "api key", "groq", "vocab", "expressions", "flashcards")
+    val showAiVoice = matches("ai studio", "read aloud", "voice", "gemini", "live", "pill", "auto-read", "persona", "aoede", "puck", "kore", "fenrir", "back guard", "api key", "groq", "vocab", "expressions", "flashcards", "jump", "navigation", "arrows", "bubble", "scroll")
     val showNetwork = matches("data", "saver", "extreme", "medium", "audio", "background", "media", "upload", "file", "picker", "nexus", "system")
     val showDev = matches("developer", "eruda", "devtools", "console", "port", "localhost", "captcha", "nocaptcha", "solver", "api key")
     val showBackup = matches("backup", "export", "restore", "zip", "vault", "privacy", "cookies", "cache", "clear")
@@ -331,6 +335,19 @@ fun SettingsScreen(
                                     accent = Color(0xFF00E5FF),
                                     onCheckedChange = {
                                         tempShowReadAloudPill = it
+                                        commitNow()
+                                    }
+                                )
+                                HorizontalDivider(color = Color(0xFF2B303A))
+                            }
+                            if (matches("jump", "navigation", "arrows", "bubble", "scroll", "ai studio", "read aloud")) {
+                                SettingsSwitchRow(
+                                    title = "Show Floating Chat Jump Arrows",
+                                    subtitle = "Draggable ▲ / ▼ overlay to jump between your bubbles (hold for top/bottom)",
+                                    checked = tempShowAiNavArrows,
+                                    accent = Color(0xFF00E5FF),
+                                    onCheckedChange = {
+                                        tempShowAiNavArrows = it
                                         commitNow()
                                     }
                                 )
