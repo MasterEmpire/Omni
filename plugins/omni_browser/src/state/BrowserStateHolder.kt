@@ -1060,11 +1060,12 @@ if ("full_source" in remaining) {
                     tab?.url?.contains("127.0.0.1:$localServerPort") == true ||
                     activePlaybookTabIds.contains(id)
                 val isMediaActive = isBackgroundAudioEnabled && id == activeMediaTabId
+                val isPopupOpener = tabOpenerMap.containsValue(id) || id == activeCreatingPopupParentId
 
-                if (!isVipAi && !isPlaybookOrLocal && !isMediaActive) {
+                if (!isVipAi && !isPlaybookOrLocal && !isMediaActive && !isPopupOpener) {
                     wv.onPause()
                 } else {
-                    // God-Mode VIP: Never pause AI Studio, ChatGPT, Gemini, or Playbook tabs in background
+                    // Keep VIP AI tabs, playbooks, media tabs, and active OAuth popup openers running
                     wv.onResume()
                     wv.resumeTimers()
                 }
@@ -1135,7 +1136,7 @@ if ("full_source" in remaining) {
                     childTab?.url?.contains("gemini.google.com") == true ||
                     childTab?.url?.contains("/playbooks/") == true ||
                     childTab?.url?.contains("localhost:$localServerPort") == true ||
-                    (childTab != null && activePlaybookTabIds.contains(childTab.id))
+                    (childTab != null && (activePlaybookTabIds.contains(childTab.id) || tabOpenerMap.containsValue(childTab.id) || childTab.id == activeCreatingPopupParentId))
 
                 if (isChildVipAi) {
                     child.visibility = android.view.View.INVISIBLE
@@ -3983,20 +3984,27 @@ poolManager.pool.remove(targetId)?.let { wv ->
         val parentIdx = tabs.indexOfFirst { it.id == (parentTab?.id ?: activeTabId) }
         val inheritedProfileId = parentTab?.profileId ?: selectedProfileId
         val insertAt = if (parentIdx >= 0) parentIdx + 1 else tabs.size
-
-        createNewTab(targetUrl = "about:blank", targetProfileId = inheritedProfileId, insertAtIndex = insertAt)
-        val newId = activeTabId
         val resolvedParentId = parentTab?.id ?: sourceTabId
+
+        isHomeOverlayOpen = false
+        activeCreatingPopupParentId = resolvedParentId
+        try {
+            createNewTab(targetUrl = "about:blank", targetProfileId = inheritedProfileId, insertAtIndex = insertAt)
+        } finally {
+            activeCreatingPopupParentId = null
+        }
+        val newId = activeTabId
 
         tabOpenerMap[newId] = resolvedParentId
         popupTabs.add(newId)
 
-        // Watchdog: If a site-opened blank popup never loads real content or triggers navigation within 4s, clean it up
+        // Watchdog: Only clean up truly dead blank popups after 12s (never interrupt active OAuth redirects)
         coroutineScope.launch {
-            delay(4000)
+            delay(12000)
             val wv = poolManager.pool[newId]
             val wvUrl = wv?.url ?: ""
-            if (popupTabs.contains(newId) && (wvUrl.isEmpty() || wvUrl == "about:blank") && wv?.canGoBack() == false) {
+            val prog = tabProgressMap[newId] ?: 0
+            if (popupTabs.contains(newId) && (wvUrl.isEmpty() || wvUrl == "about:blank") && wv?.canGoBack() == false && prog <= 10) {
                 bridge.log("POPUP_CLEANUP", "🧹 Watchdog auto-dismissing orphaned blank popup tab [$newId]")
                 closeTab(newId, suppressUndo = true)
             }
