@@ -129,6 +129,7 @@ class BrowserStateHolder(
 
     var containerLayout: FrameLayout? = null
     var currentWebView: WebView? = null
+    var isCurrentTabHibernated by mutableStateOf(false)
     val activePlaybookTabIds = mutableStateListOf<String>()
     var isBackgroundOverlayHosting by mutableStateOf(false)
     var customFullscreenView by mutableStateOf<android.view.View?>(null)
@@ -824,6 +825,157 @@ if ("full_source" in remaining) {
             bridge.log("APP_BOOST", "⚡ Boost complete: $summary | newLoad=${memoryLoadPercent}%")
         }
     }
+    fun nuclearBoostApp() {
+        bridge.vibrate(55L)
+        val rt = Runtime.getRuntime()
+        val usedHeapBefore = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+
+        // 1. Flush all cookies & persist permanent tab session BEFORE detonation
+        try {
+            CookieManager.getInstance().flush()
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)) {
+                val store = androidx.webkit.ProfileStore.getInstance()
+                profiles.forEach { prof ->
+                    if (prof.id != "default") {
+                        try { store.getOrCreateProfile(prof.id).cookieManager.flush() } catch (_: Exception) {}
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        val dormantTabs = tabs.map { it.copy(thumbnail = null, stateBundle = null) }
+        tabs = dormantTabs
+        vaultManager.saveSession(dormantTabs, activeTabId, selectedProfileId)
+
+        // 2. Exit fullscreen/immersive & clear all transient UI/jobs/overlays/audio/tasks
+        if (customFullscreenView != null) {
+            exitCustomFullscreen()
+        }
+        if (isBrowserImmersiveMode) {
+            isBrowserImmersiveMode = false
+            bridge.setImmersiveMode(false)
+        }
+
+        undoJob?.cancel()
+        undoJob = null
+        showUndoBanner = false
+        lastClosedTabsSnapshot = null
+        lastActiveTabIdSnapshot = null
+
+        downloadBannerJob?.cancel()
+        showDownloadBanner = false
+
+        cxpPillDismissJob?.cancel()
+        showCxpPill = false
+        cxpPillStatus = null
+
+        suggestionJob?.cancel()
+        suggestions = emptyList()
+        isSearchFocused = false
+        showZoomBar = false
+        showMenu = false
+        isTabSwitcherOpen = false
+        showSettingsDialog = false
+        showDownloadsDialog = false
+        showSmartNotesDialog = false
+        showStudioLabDialog = false
+        showVocabDialog = false
+        showAutomationDialog = false
+        showAutomationResultDialog = false
+
+        showAutoPilotConfirmDialog = false
+        pendingAutoPilotPayload = null
+        pendingAutoPilotActionType = null
+        pendingAutoPilotSourceTabId = null
+        pendingPullSourceTabIds.clear()
+        isAutoPilotUserArmed = false
+        isLiveAutoPilotEnabled = false
+
+        isBackgroundGeneratingActive = false
+        isAnyAiTabGenerating = false
+        isAiReadyNoticeVisible = false
+        lastGeneratingAiTabId = null
+
+        voiceEngine.stop()
+        voicePlaybackState = "IDLE"
+        voiceActiveTurnId = null
+        voiceChunkProgress = ""
+
+        bridge.stopMediaPlayback()
+        isMediaPlaying = false
+        currentMediaTitle = ""
+        currentMediaArtist = ""
+        activeMediaTabId = null
+
+        activePlaybookTabIds.clear()
+        isBackgroundOverlayHosting = false
+        backgroundHostOverlayView?.removeAllViews()
+        backgroundHostOverlayView = null
+        bridge.dismissOverlay("omni_bg_webview_anchor")
+        bridge.dismissOverlay("omni_night_dimmer")
+        bridge.dismissOverlay("omni_keep_screen_awake")
+
+        // 3. Kill all IPC AI sessions, automators, headless puppets & EVERY tab WebView (0 exceptions)
+        com.omni.plugin.browser.OmniBrowser.clearAllIpcSessions()
+        automator.stop(containerLayout)
+        val nukedPuppets = com.omni.plugin.browser.engine.AiStudioAutomator.nukeAllHeadlessWebViews(bridge)
+        val nukedTabs = poolManager.nukeAllTabs(containerLayout)
+
+        currentWebView = null
+        isCurrentTabHibernated = true
+        isHomeOverlayOpen = true
+        isLoading = false
+        loadProgress = 0f
+        tabProgressMap.clear()
+        canGoBack = false
+        canGoForward = false
+
+        val activeTab = tabs.find { it.id == activeTabId }
+        currentUrl = activeTab?.url ?: "about:blank"
+        urlInputText = ""
+        pageTitle = activeTab?.title ?: "New Tab"
+
+        // 4. Wipe all in-memory caches & release browser-owned WakeLocks / foreground tasks
+        faviconCache.clear()
+        smartNotes = emptyList()
+        smartNoteFolders = emptyList()
+        unlockedSmartNoteIds.clear()
+        unifiedNotesStore.releaseCache()
+        resetFocusLockCache()
+
+        bridge.stopForegroundTask()
+        bridge.releaseWakeLock()
+
+        // 5. Force JVM garbage collection & report delta
+        coroutineScope.launch {
+            withContext(Dispatchers.Default) {
+                try {
+                    System.runFinalization()
+                    System.gc()
+                } catch (_: Exception) {}
+                delay(180)
+            }
+            val usedHeapAfter = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+            val freedMb = ((usedHeapBefore - usedHeapAfter).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
+            refreshMemoryLoad()
+
+            isBoostFlashActive = true
+            boostFlashJob?.cancel()
+            boostFlashJob = coroutineScope.launch {
+                delay(4000)
+                isBoostFlashActive = false
+            }
+
+            val stats = buildList {
+                if (nukedTabs > 0) add("$nukedTabs WebView${if (nukedTabs == 1) "" else "s"}")
+                if (nukedPuppets > 0) add("$nukedPuppets puppet${if (nukedPuppets == 1) "" else "s"}")
+                if (freedMb > 0) add("~${freedMb} MB freed")
+            }.joinToString(" • ").ifEmpty { "0 WebViews in RAM" }
+
+            bridge.showToast("☢️ Nuclear Boost! $stats (${memoryLoadPercent}% load)")
+            bridge.log("NUCLEAR_BOOST", "☢️ Nuclear wipe complete: $stats | load=${memoryLoadPercent}%")
+        }
+    }
     fun changeSelectedProfile(newProfileId: String) {
         selectedProfileId = newProfileId
         val currentTab = tabs.find { it.id == activeTabId }
@@ -885,6 +1037,7 @@ if ("full_source" in remaining) {
 
     fun attachTabWebView(targetTabId: String) {
         val container = containerLayout ?: return
+        isCurrentTabHibernated = false
         val now = System.currentTimeMillis()
         tabs = tabs.map { if (it.id == targetTabId) it.copy(lastAccessedTime = now) else it }
 
@@ -1444,6 +1597,10 @@ poolManager.pool.remove(targetId)?.let { wv ->
             isLoading = true
             loadProgress = 0.05f
             tabProgressMap[activeTabId] = 5
+            if (currentWebView == null) {
+                attachTabWebView(activeTabId)
+                return
+            }
         }
 
         syncDataSaver()
@@ -3433,6 +3590,9 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 isHomeOverlayOpen = false
                 if (currentUrl != "about:blank") {
                     urlInputText = currentUrl
+                    if (currentWebView == null) {
+                        attachTabWebView(activeTabId)
+                    }
                 }
                 true
             }
@@ -3941,12 +4101,17 @@ poolManager.pool.remove(targetId)?.let { wv ->
     }
 
     fun reloadCurrentPage() {
-        if (currentWebView != null && currentUrl != "about:blank") {
-            val wvUrl = currentWebView?.url
-            if (wvUrl == null || wvUrl == "about:blank" || wvUrl.isEmpty()) {
-                currentWebView?.loadUrl(currentUrl)
+        if (currentUrl != "about:blank") {
+            if (currentWebView == null) {
+                isHomeOverlayOpen = false
+                attachTabWebView(activeTabId)
             } else {
-                currentWebView?.reload()
+                val wvUrl = currentWebView?.url
+                if (wvUrl == null || wvUrl == "about:blank" || wvUrl.isEmpty()) {
+                    currentWebView?.loadUrl(currentUrl)
+                } else {
+                    currentWebView?.reload()
+                }
             }
         }
     }
