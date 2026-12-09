@@ -208,6 +208,22 @@ class OmniBrowser : PluginEntry() {
                 activeSolverAutomator = null
             }
         }
+        fun clearAllIpcSessions() {
+            solverAbortFlag = true
+            try {
+                activeSolverAutomator?.isAborted = true
+                activeSolverAutomator?.stop(null)
+            } catch (_: Exception) {}
+            activeSolverAutomator = null
+            val keys = ipcAiSessions.keys.toList()
+            keys.forEach { key ->
+                ipcAiSessions.remove(key)?.let { session ->
+                    try {
+                        session.automator.closeSession(session.sessionId)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
     }
 
     override fun onSystemEvent(event: String, payload: Map<String, Any>) {
@@ -909,6 +925,9 @@ class OmniBrowser : PluginEntry() {
                 "home" -> {
                     if (state.currentUrl != "about:blank") {
                         state.isHomeOverlayOpen = !state.isHomeOverlayOpen
+                        if (!state.isHomeOverlayOpen && state.currentWebView == null) {
+                            state.attachTabWebView(state.activeTabId)
+                        }
                     }
                 }
                 "back" -> {
@@ -971,6 +990,7 @@ class OmniBrowser : PluginEntry() {
                 "quick_toggle" -> state.switchToThirdRecentTab()
                 "tabs" -> state.togglePreviousTab()
                 "site_cache" -> state.clearCurrentSiteCache()
+                "boost" -> state.nuclearBoostApp()
             }
         }
 
@@ -1105,7 +1125,7 @@ class OmniBrowser : PluginEntry() {
                                     frame.visibility = targetVisibility
                                     state.bridge.log("TOUCH_SHIELD", "WebView container visibility -> ${if (state.isTabSwitcherOpen) "INVISIBLE (Shielded from touch)" else "VISIBLE"}")
                                 }
-                                if (!state.isBackgroundOverlayHosting && state.containerLayout != null && state.currentWebView == null) {
+                                if (!state.isBackgroundOverlayHosting && !state.isCurrentTabHibernated && state.containerLayout != null && state.currentWebView == null) {
                                     state.attachTabWebView(state.activeTabId)
                                 }
                             },
@@ -1125,6 +1145,9 @@ class OmniBrowser : PluginEntry() {
                                     state.isHomeOverlayOpen = false
                                     if (state.currentUrl != "about:blank") {
                                         state.urlInputText = state.currentUrl
+                                        if (state.currentWebView == null) {
+                                            state.attachTabWebView(state.activeTabId)
+                                        }
                                     }
                                 },
                                 onShortcutClick = { item ->
@@ -1279,6 +1302,7 @@ class OmniBrowser : PluginEntry() {
                     memoryLoadPercent = state.memoryLoadPercent,
                     isBoostFlashActive = state.isBoostFlashActive,
                     onBoostApp = { state.boostApp() },
+                    onNuclearBoost = { state.nuclearBoostApp() },
                     isAiReadyNotice = state.isAiReadyNoticeVisible,
                     onOpenVocab = { state.openVocabDeck() },
                     isBrowserImmersiveActive = state.isBrowserImmersiveMode,
