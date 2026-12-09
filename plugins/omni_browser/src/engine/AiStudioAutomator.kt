@@ -137,6 +137,27 @@ class AiStudioAutomator(
             }
             return bustedCount
         }
+        fun nukeAllHeadlessWebViews(bridge: HostBridge? = null): Int {
+            val snapshot = (liveHeadlessWebViews.toList() + headlessRegistry.keys.toList()).distinct()
+            var count = 0
+            for (wv in snapshot) {
+                val rec = headlessRegistry[wv]
+                if (rec != null) {
+                    val owner = rec.automatorRef.get()
+                    owner?.sessions?.get(rec.sessionId)?.isAborted = true
+                    owner?.sessions?.remove(rec.sessionId)
+                }
+                destroyWebViewSafely(wv)
+                count++
+            }
+            liveHeadlessWebViews.clear()
+            headlessRegistry.clear()
+            onLivePoolChanged?.invoke()
+            if (count > 0) {
+                bridge?.log("NUCLEAR_BOOST", "☢️ Nuked $count headless puppet WebView(s)")
+            }
+            return count
+        }
     }
     val sessions = java.util.concurrent.ConcurrentHashMap<String, ActivePuppetSession>()
     private var defaultSessionId: String? = null
