@@ -2027,3 +2027,80 @@ fun UndoBanner(
         }
     }
 }
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AiStudioJumpPillOverlay(
+    visible: Boolean,
+    onJumpUp: () -> Unit,
+    onJumpDown: () -> Unit,
+    onTeleportTop: () -> Unit,
+    onTeleportBottom: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+        modifier = modifier.offset {
+            IntOffset(dragOffsetX.roundToInt(), dragOffsetY.roundToInt())
+        }
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF161B22).copy(alpha = 0.92f),
+            border = BorderStroke(1.2.dp, Color(0xFF58A6FF).copy(alpha = 0.65f)),
+            shadowElevation = 10.dp,
+            modifier = Modifier.pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    dragOffsetX += dragAmount.x
+                    dragOffsetY += dragAmount.y
+                }
+            }
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(3.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onJumpUp,
+                            onLongClick = onTeleportTop
+                        )
+                ) {
+                    Icon(
+                        Icons.Default.KeyboardArrowUp,
+                        contentDescription = "Previous Prompt (Hold for Top)",
+                        tint = Color(0xFF8AB4F8),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                HorizontalDivider(color = Color(0xFF30363D), modifier = Modifier.width(20.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onJumpDown,
+                            onLongClick = onTeleportBottom
+                        )
+                ) {
+                    Icon(
+                        Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Next Prompt (Hold for Bottom)",
+                        tint = Color(0xFF8AB4F8),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
