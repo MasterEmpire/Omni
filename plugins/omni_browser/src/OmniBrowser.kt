@@ -1460,6 +1460,7 @@ class OmniBrowser : PluginEntry() {
                     readAloudEnabled = state.readAloudEnabled,
                     showReadAloudPill = state.showReadAloudPill,
                     groqApiKey = state.groqApiKey,
+                    showAiNavArrows = state.showAiNavArrows,
                     onExportBackup = { state.exportBackup() },
                     onRestoreBackup = {
                         restoreCallback = { uri -> state.restoreBackup(uri) }
@@ -1475,7 +1476,7 @@ class OmniBrowser : PluginEntry() {
                         state.showSettingsDialog = false
                         state.showMenuCustomizerDialog = true
                     },
-                    onApplyAll = { key, auto, dark, port, eruda, audio, mode, picker, blockBack, gemKey, autoRead, gemVoice, readEnabled, showPill, groqKey ->
+                    onApplyAll = { key, auto, dark, port, eruda, audio, mode, picker, blockBack, gemKey, autoRead, gemVoice, readEnabled, showPill, groqKey, showNavArrows ->
                         val darkChanged = dark != state.forceDarkWebPages
                         val erudaTurnedOn = eruda && !state.isErudaEnabled
                         val audioTurnedOff = !audio && state.isBackgroundAudioEnabled
@@ -1495,6 +1496,7 @@ class OmniBrowser : PluginEntry() {
                         state.readAloudEnabled = readEnabled
                         state.showReadAloudPill = showPill
                         state.groqApiKey = groqKey
+                        state.showAiNavArrows = showNavArrows
 
                         if (!readEnabled) {
                             state.stopVoiceReadAloud()
@@ -1515,7 +1517,7 @@ class OmniBrowser : PluginEntry() {
                         state.vaultManager.saveSolverConfig(
                             key, auto, dark, port, eruda, state.isDesktopMode, audio, mode, picker, blockBack,
                             state.activeMenuItems, state.hiddenMenuItems, gemKey, autoRead, gemVoice,
-                            readEnabled, showPill, groqKey
+                            readEnabled, showPill, groqKey, showNavArrows
                         )
                     },
                     onClose = { state.showSettingsDialog = false },
@@ -2048,6 +2050,19 @@ class OmniBrowser : PluginEntry() {
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 10.dp)
+                    .zIndex(34f)
+            )
+            AiStudioJumpPillOverlay(
+                visible = state.showAiNavArrows &&
+                    !state.isTabSwitcherOpen && !state.isHomeOverlayOpen && !state.showSettingsDialog &&
+                    state.currentUrl.contains("aistudio.google.com"),
+                onJumpUp = { state.jumpAiStudioBubble("up", teleport = false) },
+                onJumpDown = { state.jumpAiStudioBubble("down", teleport = false) },
+                onTeleportTop = { state.jumpAiStudioBubble("up", teleport = true) },
+                onTeleportBottom = { state.jumpAiStudioBubble("down", teleport = true) },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp, top = 128.dp)
                     .zIndex(34f)
             )
             BottomBarExpandFab(
