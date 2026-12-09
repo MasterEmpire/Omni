@@ -2318,11 +2318,11 @@ poolManager.pool.remove(targetId)?.let { wv ->
         bridge.log("AUTOPILOT_PULL", "📦 [STAGE 3: DELIVER] Pulled $fileCount file(s) from IDE (${dumpText.length} chars) -> delivering to originating tab [$studioTabId].")
 
         val bytes = dumpText.toByteArray(Charsets.UTF_8)
-        val threshold = 30 * 1024 // 30KB
+        val threshold = 15 * 1024 // 15KB
 
         if (bytes.size > threshold) {
-            bridge.log("AUTOPILOT_PULL", "📎 Size ${bytes.size} bytes > 30KB. Attaching file directly into AI Studio...")
-            bridge.showToast("📎 Pulled files > 30KB: Attaching as context file...")
+            bridge.log("AUTOPILOT_PULL", "📎 Size ${bytes.size} bytes > 15KB. Attaching file directly into AI Studio...")
+            bridge.showToast("📎 Pulled files > 15KB: Attaching as context file...")
             val ts = System.currentTimeMillis()
             val filename = "project_context_$ts.txt"
             val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
@@ -2331,14 +2331,14 @@ poolManager.pool.remove(targetId)?.let { wv ->
             val escapedName = org.json.JSONObject.quote(filename)
             val escapedB64 = org.json.JSONObject.quote(b64)
 
-            val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, $escapedName, $escapedB64, 'text/plain'); }"
+            val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, $escapedName, $escapedB64, 'text/plain', true); }"
             studioWv.evaluateJavascript(deliveryScript, null)
         } else {
-            bridge.log("AUTOPILOT_PULL", "📝 Size ${bytes.size} bytes <= 700KB. Injecting text into prompt...")
+            bridge.log("AUTOPILOT_PULL", "📝 Size ${bytes.size} bytes <= 15KB. Injecting text into prompt...")
             bridge.showToast("📝 Injecting $fileCount project file(s)...")
             val fullPrompt = "[Project Files Delivered (${fileCount} files)]:\n\n$dumpText"
             val escapedPrompt = org.json.JSONObject.quote(fullPrompt)
-            val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, null, null, null); }"
+            val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, null, null, null, false); }"
             studioWv.evaluateJavascript(deliveryScript, null)
         }
     }
