@@ -1661,6 +1661,7 @@ fun buildAiStudioJumpNavScript(direction: String, teleport: Boolean): String {
     try {
         const dir = "$dir";
         const isTeleport = $isTeleport;
+        const jumpToken = (window.__omniJumpToken = (window.__omniJumpToken || 0) + 1);
 
         if (!document.getElementById('omni-jump-highlight-css')) {
             const st = document.createElement('style');
@@ -1709,10 +1710,6 @@ fun buildAiStudioJumpNavScript(direction: String, teleport: Boolean): String {
         }
 
         function findScroller(bubbles) {
-            const known = Array.from(document.querySelectorAll('ms-autoscroll-container, .chat-view-container, .chat-history, ms-chat-session'));
-            for (const el of known) {
-                if (el.scrollHeight > el.clientHeight + 20) return el;
-            }
             let cur = bubbles.length > 0 ? bubbles[0].parentElement : null;
             while (cur && cur !== document.body && cur !== document.documentElement) {
                 const style = window.getComputedStyle(cur);
@@ -1722,6 +1719,10 @@ fun buildAiStudioJumpNavScript(direction: String, teleport: Boolean): String {
                 }
                 cur = cur.parentElement;
             }
+            const known = Array.from(document.querySelectorAll('ms-autoscroll-container, .chat-view-container, .chat-history, ms-chat-session'));
+            for (const el of known) {
+                if (el.scrollHeight > el.clientHeight + 20) return el;
+            }
             return document.scrollingElement || document.documentElement;
         }
 
@@ -1729,28 +1730,74 @@ fun buildAiStudioJumpNavScript(direction: String, teleport: Boolean): String {
         const scroller = findScroller(bubbles);
         if (!scroller) return;
 
-        const isDocScroller = (scroller === document.documentElement || scroller === document.body || scroller === document.scrollingElement);
-        const scrollerTop = isDocScroller ? 0 : scroller.getBoundingClientRect().top;
-        const currentTop = scroller.scrollTop;
-        const topPadding = 16;
-        const tolerance = 24;
+        function isDocScrollerEl(s) {
+            return s === document.documentElement || s === document.body || s === document.scrollingElement;
+        }
 
-        function getRelTop(el) {
-            return (el.getBoundingClientRect().top - scrollerTop) + currentTop;
+        function getScrollerMetrics() {
+            const isDoc = isDocScrollerEl(scroller);
+            const top = isDoc ? 0 : scroller.getBoundingClientRect().top;
+            const height = isDoc ? window.innerHeight : scroller.clientHeight;
+            return { top: top, height: Math.max(200, height || window.innerHeight) };
+        }
+
+        function getDesiredOffsetInScroller(el, scrollerHeight) {
+            const h = el.getBoundingClientRect().height || 80;
+            if (h < scrollerHeight * 0.56) {
+                return Math.max(64, Math.round((scrollerHeight - h) / 2));
+            }
+            return Math.max(64, Math.round(scrollerHeight * 0.16));
+        }
+
+        function scrollBubbleToCenterAndSettle(targetEl) {
+            if (!targetEl || !targetEl.isConnected) return;
+            const m0 = getScrollerMetrics();
+            const desired0 = getDesiredOffsetInScroller(targetEl, m0.height);
+            const curTopInView0 = targetEl.getBoundingClientRect().top - m0.top;
+            const delta0 = curTopInView0 - desired0;
+            const useInstant0 = Math.abs(delta0) > m0.height * 1.4;
+
+            scroller.scrollTo({
+                top: Math.max(0, scroller.scrollTop + delta0),
+                behavior: useInstant0 ? 'auto' : 'smooth'
+            });
+
+            if (!useInstant0) {
+                highlightBubble(targetEl);
+            }
+
+            [130, 320, 620].forEach(function(waitMs, idx) {
+                setTimeout(function() {
+                    if (window.__omniJumpToken !== jumpToken || !targetEl.isConnected) return;
+                    const m = getScrollerMetrics();
+                    const desired = getDesiredOffsetInScroller(targetEl, m.height);
+                    const curTopInView = targetEl.getBoundingClientRect().top - m.top;
+                    const rem = curTopInView - desired;
+                    if (Math.abs(rem) > 26) {
+                        scroller.scrollTo({
+                            top: Math.max(0, scroller.scrollTop + rem),
+                            behavior: Math.abs(rem) > m.height * 0.9 ? 'auto' : 'smooth'
+                        });
+                    }
+                    if (idx === 0 || Math.abs(rem) > 120) {
+                        highlightBubble(targetEl);
+                    }
+                }, waitMs);
+            });
         }
 
         if (isTeleport) {
             if (dir === 'up') {
                 scroller.scrollTo({ top: 0, behavior: 'auto' });
-                if (bubbles.length > 0) {
-                    setTimeout(function() {
-                        const fresh = getUserBubbles();
-                        if (fresh.length > 0) highlightBubble(fresh[0]);
-                    }, 120);
-                }
+                setTimeout(function() {
+                    if (window.__omniJumpToken !== jumpToken) return;
+                    const fresh = getUserBubbles();
+                    if (fresh.length > 0) highlightBubble(fresh[0]);
+                }, 120);
             } else {
                 scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'auto' });
                 setTimeout(function() {
+                    if (window.__omniJumpToken !== jumpToken) return;
                     const fresh = getUserBubbles();
                     if (fresh.length > 0) highlightBubble(fresh[fresh.length - 1]);
                 }, 120);
@@ -1758,42 +1805,64 @@ fun buildAiStudioJumpNavScript(direction: String, teleport: Boolean): String {
             return;
         }
 
-        const positions = bubbles.map(function(el) {
-            return { el: el, top: getRelTop(el) };
+        const metrics = getScrollerMetrics();
+        const tolerance = 28;
+        const candidates = bubbles.map(function(el) {
+            return {
+                el: el,
+                topInView: el.getBoundingClientRect().top - metrics.top,
+                desired: getDesiredOffsetInScroller(el, metrics.height)
+            };
         });
 
         if (dir === 'up') {
             let target = null;
-            for (let i = positions.length - 1; i >= 0; i--) {
-                if (positions[i].top < (currentTop + topPadding - tolerance)) {
-                    target = positions[i];
+            for (let i = candidates.length - 1; i >= 0; i--) {
+                if (candidates[i].topInView < (candidates[i].desired - tolerance)) {
+                    target = candidates[i];
                     break;
                 }
             }
             if (target) {
-                scroller.scrollTo({ top: Math.max(0, target.top - topPadding), behavior: 'smooth' });
-                highlightBubble(target.el);
-            } else if (currentTop > 10) {
-                scroller.scrollTo({ top: Math.max(0, currentTop - Math.round(scroller.clientHeight * 0.85)), behavior: 'smooth' });
-            } else if (positions.length > 0) {
-                highlightBubble(positions[0].el);
+                scrollBubbleToCenterAndSettle(target.el);
+            } else if (scroller.scrollTop > 10) {
+                scroller.scrollTo({
+                    top: Math.max(0, scroller.scrollTop - Math.round(metrics.height * 0.85)),
+                    behavior: 'auto'
+                });
+                setTimeout(function() {
+                    if (window.__omniJumpToken !== jumpToken) return;
+                    const fresh = getUserBubbles();
+                    const m = getScrollerMetrics();
+                    let nextTarget = null;
+                    for (let i = fresh.length - 1; i >= 0; i--) {
+                        const tv = fresh[i].getBoundingClientRect().top - m.top;
+                        const des = getDesiredOffsetInScroller(fresh[i], m.height);
+                        if (tv < des - tolerance) {
+                            nextTarget = fresh[i];
+                            break;
+                        }
+                    }
+                    if (nextTarget) scrollBubbleToCenterAndSettle(nextTarget);
+                }, 150);
+            } else if (candidates.length > 0) {
+                scrollBubbleToCenterAndSettle(candidates[0].el);
             }
         } else {
             let target = null;
-            for (let i = 0; i < positions.length; i++) {
-                if (positions[i].top > (currentTop + topPadding + tolerance)) {
-                    target = positions[i];
+            for (let i = 0; i < candidates.length; i++) {
+                if (candidates[i].topInView > (candidates[i].desired + tolerance)) {
+                    target = candidates[i];
                     break;
                 }
             }
             if (target) {
-                scroller.scrollTo({ top: Math.max(0, target.top - topPadding), behavior: 'smooth' });
-                highlightBubble(target.el);
-            } else if (currentTop + scroller.clientHeight < scroller.scrollHeight - 24) {
+                scrollBubbleToCenterAndSettle(target.el);
+            } else if (scroller.scrollTop + metrics.height < scroller.scrollHeight - 24) {
                 scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-                if (positions.length > 0) highlightBubble(positions[positions.length - 1].el);
-            } else if (positions.length > 0) {
-                highlightBubble(positions[positions.length - 1].el);
+                if (candidates.length > 0) highlightBubble(candidates[candidates.length - 1].el);
+            } else if (candidates.length > 0) {
+                scrollBubbleToCenterAndSettle(candidates[candidates.length - 1].el);
             }
         }
     } catch(_) {}
