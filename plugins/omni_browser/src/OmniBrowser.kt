@@ -1517,7 +1517,8 @@ class OmniBrowser : PluginEntry() {
                         state.vaultManager.saveSolverConfig(
                             key, auto, dark, port, eruda, state.isDesktopMode, audio, mode, picker, blockBack,
                             state.activeMenuItems, state.hiddenMenuItems, gemKey, autoRead, gemVoice,
-                            readEnabled, showPill, groqKey, showNavArrows
+                            readEnabled, showPill, groqKey, showNavArrows,
+                            state.aiNavArrowOffsetX, state.aiNavArrowOffsetY
                         )
                     },
                     onClose = { state.showSettingsDialog = false },
@@ -1638,6 +1639,7 @@ class OmniBrowser : PluginEntry() {
                     cards = state.vocabCards,
                     selectedTopic = state.vocabTopic,
                     topics = state.vocabTopics,
+                    nextRotatedTopic = state.nextRotatedVocabTopic(),
                     reviewsToday = state.vocabReviewsToday,
                     isFetching = state.isVocabFetching,
                     errorText = state.vocabError,
@@ -1645,6 +1647,7 @@ class OmniBrowser : PluginEntry() {
                     isAiGenerating = state.isAnyAiTabGenerating,
                     isAiReadyNotice = state.isAiReadyNoticeVisible,
                     onSelectTopic = { state.selectVocabTopic(it) },
+                    onGenerateRotated = { state.fetchNextRotatedVocabBatch() },
                     onAddCustomTopic = { state.addCustomVocabTopic(it) },
                     onRemoveTopic = { state.removeCustomVocabTopic(it) },
                     onRecordQuizAttempt = { state.recordVocabReview() },
@@ -2056,6 +2059,9 @@ class OmniBrowser : PluginEntry() {
                 visible = state.showAiNavArrows &&
                     !state.isTabSwitcherOpen && !state.isHomeOverlayOpen && !state.showSettingsDialog &&
                     state.currentUrl.contains("aistudio.google.com"),
+                initialOffsetX = state.aiNavArrowOffsetX,
+                initialOffsetY = state.aiNavArrowOffsetY,
+                onOffsetSaved = { x, y -> state.saveAiNavArrowPosition(x, y) },
                 onJumpUp = { state.jumpAiStudioBubble("up", teleport = false) },
                 onJumpDown = { state.jumpAiStudioBubble("down", teleport = false) },
                 onTeleportTop = { state.jumpAiStudioBubble("up", teleport = true) },
