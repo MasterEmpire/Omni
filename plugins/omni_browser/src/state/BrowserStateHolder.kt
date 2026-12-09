@@ -199,6 +199,8 @@ class BrowserStateHolder(
     var readAloudEnabled by mutableStateOf(true)
     var showReadAloudPill by mutableStateOf(true)
     var showAiNavArrows by mutableStateOf(true)
+    var aiNavArrowOffsetX by mutableFloatStateOf(0f)
+    var aiNavArrowOffsetY by mutableFloatStateOf(0f)
     var voicePlaybackState by mutableStateOf("IDLE")
     var voiceActiveTurnId by mutableStateOf<String?>(null)
     var voiceChunkProgress by mutableStateOf("")
@@ -464,6 +466,8 @@ class BrowserStateHolder(
             showReadAloudPill = config.showReadAloudPill
             groqApiKey = config.groqApiKey
             showAiNavArrows = config.showAiNavArrows
+            aiNavArrowOffsetX = config.aiNavArrowOffsetX
+            aiNavArrowOffsetY = config.aiNavArrowOffsetY
             poolManager.updateForceDark(config.forceDark)
             syncDataSaver()
             
@@ -1653,7 +1657,9 @@ poolManager.pool.remove(targetId)?.let { wv ->
             readAloudEnabled = readAloudEnabled,
             showReadAloudPill = showReadAloudPill,
             groqApiKey = groqApiKey,
-            showAiNavArrows = showAiNavArrows
+            showAiNavArrows = showAiNavArrows,
+            aiNavArrowOffsetX = aiNavArrowOffsetX,
+            aiNavArrowOffsetY = aiNavArrowOffsetY
         )
         val statusMsg = if (forceDarkWebPages) "🌙 Dark Mode Enabled" else "☀️ Light Mode Enabled"
         bridge.showToast(statusMsg)
@@ -1778,7 +1784,9 @@ poolManager.pool.remove(targetId)?.let { wv ->
             readAloudEnabled = readAloudEnabled,
             showReadAloudPill = showReadAloudPill,
             groqApiKey = groqApiKey,
-            showAiNavArrows = showAiNavArrows
+            showAiNavArrows = showAiNavArrows,
+            aiNavArrowOffsetX = aiNavArrowOffsetX,
+            aiNavArrowOffsetY = aiNavArrowOffsetY
         )
         syncDataSaver()
         val effective = getEffectiveDataSaverMode()
@@ -3089,11 +3097,6 @@ poolManager.pool.remove(targetId)?.let { wv ->
         vocabError = null
         showVocabDialog = true
 
-        val pendingCount = vocabCards.count { it.status != "MASTERED" }
-        val hasOnlyStarters = vocabCards.all { it.id.startsWith("starter_") }
-        if ((pendingCount < 5 || hasOnlyStarters) && (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank())) {
-            fetchNextRotatedVocabBatch()
-        }
     }
 
     fun recordVocabReview() {
@@ -3107,9 +3110,6 @@ poolManager.pool.remove(targetId)?.let { wv ->
         val idx = vocabTopics.indexOfFirst { it.equals(topic, ignoreCase = true) }
         if (idx >= 0) vocabRotateIdx = idx
         persistVocabDeckAndArchive(vocabCards)
-        if (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank()) {
-            fetchVocabBatch(topic, force = true)
-        }
     }
 
     fun addCustomVocabTopic(rawTopic: String) {
@@ -3121,6 +3121,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
             vocabTopics = vocabTopics + clean
         }
         selectVocabTopic(targetTopic)
+        bridge.showToast("Added topic '$targetTopic'")
     }
 
     fun removeCustomVocabTopic(topic: String) {
@@ -3138,17 +3139,22 @@ poolManager.pool.remove(targetId)?.let { wv ->
         bridge.showToast("Removed topic '$topic'")
     }
 
+    fun nextRotatedVocabTopic(): String {
+        val pool = vocabTopics.ifEmpty { com.omni.plugin.browser.storage.DEFAULT_VOCAB_TOPICS }
+        val nextIdx = (vocabRotateIdx + 1) % pool.size
+        return pool[nextIdx]
+    }
+
     fun fetchNextRotatedVocabBatch() {
         val pool = vocabTopics.ifEmpty { com.omni.plugin.browser.storage.DEFAULT_VOCAB_TOPICS }
         vocabRotateIdx = (vocabRotateIdx + 1) % pool.size
         val nextTopic = pool[vocabRotateIdx]
         vocabTopic = nextTopic
-        fetchVocabBatch(nextTopic, force = false)
+        fetchVocabBatch(nextTopic, force = true)
     }
 
     fun fetchVocabBatch(topic: String = vocabTopic, force: Boolean = true) {
         if (isVocabFetching) return
-        if (!force && vocabCards.count { it.status != "MASTERED" && !it.id.startsWith("starter_") } >= 5) return
         isVocabFetching = true
         vocabError = null
 
@@ -3168,11 +3174,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 val merged = if (force) uniqueNew + withoutStarters else withoutStarters + uniqueNew
                 vocabSeenPhrases = vocabSeenPhrases + uniqueNew.map { it.phrase }
                 persistVocabDeckAndArchive(merged)
-                if (force) {
-                    bridge.showToast("✨ Loaded ${uniqueNew.size} fresh cards ($topic)")
-                } else if (uniqueNew.isNotEmpty()) {
-                    bridge.showToast("🔄 Auto-refilled ${uniqueNew.size} from $topic")
-                }
+                bridge.showToast("✨ Loaded ${uniqueNew.size} fresh cards ($topic)")
             }.onFailure { err ->
                 vocabError = err.message ?: "Failed generating cards"
             }
@@ -3194,11 +3196,6 @@ poolManager.pool.remove(targetId)?.let { wv ->
         vocabReviewsToday++
         vocabSeenPhrases = vocabSeenPhrases + target.phrase
         persistVocabDeckAndArchive(updatedList)
-
-        val pendingCount = vocabCards.count { it.status != "MASTERED" && !it.id.startsWith("starter_") }
-        if (pendingCount < 5 && (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank())) {
-            fetchNextRotatedVocabBatch()
-        }
     }
 
     fun toggleVocabFavorite(cardId: String) {
@@ -4227,6 +4224,33 @@ poolManager.pool.remove(targetId)?.let { wv ->
         if (!currentUrl.contains("aistudio.google.com")) return
         bridge.vibrate(if (teleport) 40L else 18L)
         wv.evaluateJavascript(buildAiStudioJumpNavScript(direction, teleport), null)
+    }
+    fun saveAiNavArrowPosition(x: Float, y: Float) {
+        aiNavArrowOffsetX = x
+        aiNavArrowOffsetY = y
+        vaultManager.saveSolverConfig(
+            apiKey = solverApiKey,
+            autoSolve = autoSolveEnabled,
+            forceDark = forceDarkWebPages,
+            localPort = localServerPort,
+            erudaEnabled = isErudaEnabled,
+            desktopMode = isDesktopMode,
+            backgroundAudio = isBackgroundAudioEnabled,
+            dataSaverMode = dataSaverMode,
+            filePickerProvider = filePickerProvider,
+            blockAiStudioBack = blockAiStudioBack,
+            activeMenuItems = activeMenuItems,
+            hiddenMenuItems = hiddenMenuItems,
+            geminiApiKey = geminiApiKey,
+            autoReadAloud = autoReadAloud,
+            geminiVoiceName = geminiVoiceName,
+            readAloudEnabled = readAloudEnabled,
+            showReadAloudPill = showReadAloudPill,
+            groqApiKey = groqApiKey,
+            showAiNavArrows = showAiNavArrows,
+            aiNavArrowOffsetX = x,
+            aiNavArrowOffsetY = y
+        )
     }
     fun openTabSwitcher(focusManager: androidx.compose.ui.focus.FocusManager? = null) {
         if (isSearchFocused) {
