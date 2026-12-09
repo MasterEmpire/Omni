@@ -1653,6 +1653,153 @@ val AI_STUDIO_READ_ALOUD_SCRIPT = """
     injectTurnButtons();
 })();
 """.trimIndent()
+fun buildAiStudioJumpNavScript(direction: String, teleport: Boolean): String {
+    val dir = if (direction == "up") "up" else "down"
+    val isTeleport = if (teleport) "true" else "false"
+    return """
+(function() {
+    try {
+        const dir = "$dir";
+        const isTeleport = $isTeleport;
+
+        if (!document.getElementById('omni-jump-highlight-css')) {
+            const st = document.createElement('style');
+            st.id = 'omni-jump-highlight-css';
+            st.textContent = [
+                '@keyframes omniJumpPulse {',
+                '  0% { box-shadow: 0 0 0 2.5px #00E5FF, 0 0 22px rgba(0, 229, 255, 0.72); background-color: rgba(0, 229, 255, 0.16); }',
+                '  65% { box-shadow: 0 0 0 2px #00E5FF, 0 0 14px rgba(0, 229, 255, 0.35); background-color: rgba(0, 229, 255, 0.08); }',
+                '  100% { box-shadow: 0 0 0 0px transparent, 0 0 0px transparent; background-color: transparent; }',
+                '}',
+                '.omni-jump-highlight { animation: omniJumpPulse 1.25s ease-out forwards !important; border-radius: 14px !important; }'
+            ].join('\n');
+            (document.head || document.documentElement).appendChild(st);
+        }
+
+        function highlightBubble(el) {
+            if (!el) return;
+            const target = el.closest('ms-chat-turn') || el;
+            target.classList.remove('omni-jump-highlight');
+            void target.offsetWidth;
+            target.classList.add('omni-jump-highlight');
+            setTimeout(function() {
+                target.classList.remove('omni-jump-highlight');
+            }, 1300);
+        }
+
+        function getUserBubbles() {
+            const raw = Array.from(document.querySelectorAll(
+                '.chat-turn-container.user, ms-chat-turn .chat-turn-container.user, [data-turn-role="User"], [data-turn-role="user" i]'
+            ));
+            let deduped = raw.filter(function(el, idx) {
+                return raw.indexOf(el) === idx && !raw.some(function(other) {
+                    return other !== el && other.contains(el);
+                });
+            });
+            if (deduped.length === 0) {
+                deduped = Array.from(document.querySelectorAll('ms-chat-turn')).filter(function(t) {
+                    return t.querySelector('.user, [data-turn-role="User" i]') ||
+                           (t.getAttribute('data-turn-role') || '').toLowerCase() === 'user';
+                });
+            }
+            return deduped.filter(function(el) {
+                const r = el.getBoundingClientRect();
+                return r.height > 0 && r.width > 0;
+            });
+        }
+
+        function findScroller(bubbles) {
+            const known = Array.from(document.querySelectorAll('ms-autoscroll-container, .chat-view-container, .chat-history, ms-chat-session'));
+            for (const el of known) {
+                if (el.scrollHeight > el.clientHeight + 20) return el;
+            }
+            let cur = bubbles.length > 0 ? bubbles[0].parentElement : null;
+            while (cur && cur !== document.body && cur !== document.documentElement) {
+                const style = window.getComputedStyle(cur);
+                const ov = (style.overflowY || '').toLowerCase();
+                if ((ov === 'auto' || ov === 'scroll' || ov === 'overlay') && cur.scrollHeight > cur.clientHeight + 20) {
+                    return cur;
+                }
+                cur = cur.parentElement;
+            }
+            return document.scrollingElement || document.documentElement;
+        }
+
+        const bubbles = getUserBubbles();
+        const scroller = findScroller(bubbles);
+        if (!scroller) return;
+
+        const isDocScroller = (scroller === document.documentElement || scroller === document.body || scroller === document.scrollingElement);
+        const scrollerTop = isDocScroller ? 0 : scroller.getBoundingClientRect().top;
+        const currentTop = scroller.scrollTop;
+        const topPadding = 16;
+        const tolerance = 24;
+
+        function getRelTop(el) {
+            return (el.getBoundingClientRect().top - scrollerTop) + currentTop;
+        }
+
+        if (isTeleport) {
+            if (dir === 'up') {
+                scroller.scrollTo({ top: 0, behavior: 'auto' });
+                if (bubbles.length > 0) {
+                    setTimeout(function() {
+                        const fresh = getUserBubbles();
+                        if (fresh.length > 0) highlightBubble(fresh[0]);
+                    }, 120);
+                }
+            } else {
+                scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'auto' });
+                setTimeout(function() {
+                    const fresh = getUserBubbles();
+                    if (fresh.length > 0) highlightBubble(fresh[fresh.length - 1]);
+                }, 120);
+            }
+            return;
+        }
+
+        const positions = bubbles.map(function(el) {
+            return { el: el, top: getRelTop(el) };
+        });
+
+        if (dir === 'up') {
+            let target = null;
+            for (let i = positions.length - 1; i >= 0; i--) {
+                if (positions[i].top < (currentTop + topPadding - tolerance)) {
+                    target = positions[i];
+                    break;
+                }
+            }
+            if (target) {
+                scroller.scrollTo({ top: Math.max(0, target.top - topPadding), behavior: 'smooth' });
+                highlightBubble(target.el);
+            } else if (currentTop > 10) {
+                scroller.scrollTo({ top: Math.max(0, currentTop - Math.round(scroller.clientHeight * 0.85)), behavior: 'smooth' });
+            } else if (positions.length > 0) {
+                highlightBubble(positions[0].el);
+            }
+        } else {
+            let target = null;
+            for (let i = 0; i < positions.length; i++) {
+                if (positions[i].top > (currentTop + topPadding + tolerance)) {
+                    target = positions[i];
+                    break;
+                }
+            }
+            if (target) {
+                scroller.scrollTo({ top: Math.max(0, target.top - topPadding), behavior: 'smooth' });
+                highlightBubble(target.el);
+            } else if (currentTop + scroller.clientHeight < scroller.scrollHeight - 24) {
+                scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+                if (positions.length > 0) highlightBubble(positions[positions.length - 1].el);
+            } else if (positions.length > 0) {
+                highlightBubble(positions[positions.length - 1].el);
+            }
+        }
+    } catch(_) {}
+})();
+    """.trimIndent()
+}
 
 val DOM_SNAPSHOT_SCRIPT = """
 (function() {
