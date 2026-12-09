@@ -39,6 +39,7 @@ data class BrowserConfig(
     val readAloudEnabled: Boolean = true,
     val showReadAloudPill: Boolean = true,
     val groqApiKey: String = "",
+    val showAiNavArrows: Boolean = true,
     val activeMenuItems: List<String> = emptyList(),
     val hiddenMenuItems: List<String> = emptyList()
 )
@@ -744,7 +745,8 @@ class VaultManager(
         geminiVoiceName: String = "Default",
         readAloudEnabled: Boolean = true,
         showReadAloudPill: Boolean = true,
-        groqApiKey: String = ""
+        groqApiKey: String = "",
+        showAiNavArrows: Boolean = true
     ) {
         try {
             val cfg = JSONObject().apply {
@@ -765,6 +767,7 @@ class VaultManager(
                 put("readAloudEnabled", readAloudEnabled)
                 put("showReadAloudPill", showReadAloudPill)
                 put("groqApiKey", groqApiKey)
+                put("showAiNavArrows", showAiNavArrows)
                 put("activeMenuItems", JSONArray(activeMenuItems))
                 put("hiddenMenuItems", JSONArray(hiddenMenuItems))
             }
@@ -807,6 +810,7 @@ class VaultManager(
                 readAloudEnabled = json.optBoolean("readAloudEnabled", true),
                 showReadAloudPill = json.optBoolean("showReadAloudPill", true),
                 groqApiKey = json.optString("groqApiKey", ""),
+                showAiNavArrows = json.optBoolean("showAiNavArrows", true),
                 activeMenuItems = aMenu,
                 hiddenMenuItems = hMenu
             )
