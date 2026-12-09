@@ -624,19 +624,21 @@ object LiveAutoPilotEngine {
                 return binaryExts.some(ext => n.endsWith(ext));
             }
 
-            window.__omniDeliverPythonResult = async function(textResult, fileName, fileBase64, mimeType) {
+            window.__omniDeliverPythonResult = async function(textResult, fileName, fileBase64, mimeType, forceFileUpload) {
                 if (window.OmniPythonBridge && window.OmniPythonBridge.log) {
-                    window.OmniPythonBridge.log('LIVE_AUTO_JS', 'Delivering python output to AI Studio (' + (textResult ? textResult.length : 0) + ' chars, file=' + fileName + ')...');
+                    window.OmniPythonBridge.log('LIVE_AUTO_JS', 'Delivering output to AI Studio (' + (textResult ? textResult.length : 0) + ' chars, file=' + fileName + ', forceUpload=' + !!forceFileUpload + ')...');
                 }
 
                 let effectivePrompt = textResult || '';
                 let needsMediaUpload = false;
 
-                // 1. Direct [AIS_METADATA] for text/code results (0ms upload wait)
+                // 1. Direct [AIS_METADATA] only for small (<=15KB) text/code outputs unless forceFileUpload is set
                 if (fileName && fileBase64) {
-                    if (!isPythonBinaryFile(fileName, mimeType)) {
+                    const b64Clean = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+                    const approxBytes = Math.floor((b64Clean.length * 3) / 4);
+                    if (!forceFileUpload && approxBytes <= (15 * 1024) && !isPythonBinaryFile(fileName, mimeType)) {
                         try {
-                            const binStr = atob(fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64);
+                            const binStr = atob(b64Clean);
                             const bytes = new Uint8Array(binStr.length);
                             for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
                             const textBody = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -652,7 +654,7 @@ object LiveAutoPilotEngine {
                     }
                 }
 
-                // 2. Binary Media Attachments (Images, audio, video, zip, pdf) via DataTransfer
+                // 2. Real File Upload (Binary media, >15KB text files, or forceFileUpload) via DataTransfer
                 if (needsMediaUpload && fileName && fileBase64) {
                     try {
                         const fileInput = document.querySelector('input[data-test-upload-file-input], input[type="file"].file-input, input[type="file"]');
@@ -666,19 +668,26 @@ object LiveAutoPilotEngine {
                             dt.items.add(file);
                             fileInput.files = dt.files;
                             fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+                            fileInput.dispatchEvent(new Event('input', { bubbles: true }));
                             await delay(1200);
 
                             let upTicks = 0;
-                            while (upTicks < 60) {
-                                const prog = document.querySelector('mat-progress-bar, mat-spinner, ms-prompt-box .loading-indicator, .media-upload-progress');
+                            while (upTicks < 80) {
+                                const prog = document.querySelector('mat-progress-bar, mat-spinner, ms-prompt-box .loading-indicator, .media-upload-progress, [role="progressbar"]');
                                 if (!prog) break;
                                 await delay(500);
                                 upTicks++;
                             }
+                            await delay(500);
+                            if (window.OmniPythonBridge && window.OmniPythonBridge.log) {
+                                window.OmniPythonBridge.log('LIVE_AUTO_JS', '📎 Uploaded real file "' + fileName + '" (' + byteArray.length + ' bytes) via file input');
+                            }
+                        } else if (window.OmniPythonBridge && window.OmniPythonBridge.log) {
+                            window.OmniPythonBridge.log('LIVE_AUTO_JS_ERR', 'No file input found in DOM for "' + fileName + '"');
                         }
                     } catch(e) {
                         if (window.OmniPythonBridge && window.OmniPythonBridge.log) {
-                            window.OmniPythonBridge.log('LIVE_AUTO_JS_ERR', 'Failed attaching binary media: ' + e.message);
+                            window.OmniPythonBridge.log('LIVE_AUTO_JS_ERR', 'Failed attaching file: ' + e.message);
                         }
                     }
                 }
@@ -712,7 +721,7 @@ object LiveAutoPilotEngine {
                     safeInjectText(promptArea, effectivePrompt);
                     await delay(650 + Math.floor(Math.random() * 750));
                     let readyWait = 0;
-                    while (readyWait < 25) {
+                    while (readyWait < 40) {
                         const submitBtn = document.querySelector('ms-run-button button:not(.stoppable), button.ctrl-enter-submits:not(.stoppable), button[type="submit"]:not(.stoppable)');
                         if (submitBtn && isRunButtonReady(submitBtn)) {
                             await humanTap(submitBtn);
