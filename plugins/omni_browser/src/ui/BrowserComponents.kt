@@ -2031,14 +2031,29 @@ fun UndoBanner(
 @Composable
 fun AiStudioJumpPillOverlay(
     visible: Boolean,
+    initialOffsetX: Float = 0f,
+    initialOffsetY: Float = 0f,
+    onOffsetSaved: (Float, Float) -> Unit = { _, _ -> },
     onJumpUp: () -> Unit,
     onJumpDown: () -> Unit,
     onTeleportTop: () -> Unit,
     onTeleportBottom: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var dragOffsetX by remember { mutableFloatStateOf(0f) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val minX = with(density) { -(config.screenWidthDp.dp.toPx() - 56.dp.toPx()).coerceAtLeast(0f) }
+    val maxX = with(density) { 8.dp.toPx() }
+    val minY = with(density) { -(config.screenHeightDp.dp.toPx() * 0.48f) }
+    val maxY = with(density) { (config.screenHeightDp.dp.toPx() * 0.36f) }
+
+    var dragOffsetX by remember { mutableFloatStateOf(initialOffsetX.coerceIn(minX, maxX)) }
+    var dragOffsetY by remember { mutableFloatStateOf(initialOffsetY.coerceIn(minY, maxY)) }
+
+    LaunchedEffect(initialOffsetX, initialOffsetY) {
+        dragOffsetX = initialOffsetX.coerceIn(minX, maxX)
+        dragOffsetY = initialOffsetY.coerceIn(minY, maxY)
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -2053,12 +2068,16 @@ fun AiStudioJumpPillOverlay(
             color = Color(0xFF161B22).copy(alpha = 0.92f),
             border = BorderStroke(1.2.dp, Color(0xFF58A6FF).copy(alpha = 0.65f)),
             shadowElevation = 10.dp,
-            modifier = Modifier.pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    dragOffsetX += dragAmount.x
-                    dragOffsetY += dragAmount.y
-                }
+            modifier = Modifier.pointerInput(minX, maxX, minY, maxY) {
+                detectDragGestures(
+                    onDragEnd = { onOffsetSaved(dragOffsetX, dragOffsetY) },
+                    onDragCancel = { onOffsetSaved(dragOffsetX, dragOffsetY) },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(minX, maxX)
+                        dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(minY, maxY)
+                    }
+                )
             }
         ) {
             Column(
