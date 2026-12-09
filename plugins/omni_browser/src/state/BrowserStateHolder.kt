@@ -198,6 +198,7 @@ class BrowserStateHolder(
     var geminiVoiceName by mutableStateOf("Default")
     var readAloudEnabled by mutableStateOf(true)
     var showReadAloudPill by mutableStateOf(true)
+    var showAiNavArrows by mutableStateOf(true)
     var voicePlaybackState by mutableStateOf("IDLE")
     var voiceActiveTurnId by mutableStateOf<String?>(null)
     var voiceChunkProgress by mutableStateOf("")
@@ -462,6 +463,7 @@ class BrowserStateHolder(
             readAloudEnabled = config.readAloudEnabled
             showReadAloudPill = config.showReadAloudPill
             groqApiKey = config.groqApiKey
+            showAiNavArrows = config.showAiNavArrows
             poolManager.updateForceDark(config.forceDark)
             syncDataSaver()
             
@@ -1650,7 +1652,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
             geminiVoiceName = geminiVoiceName,
             readAloudEnabled = readAloudEnabled,
             showReadAloudPill = showReadAloudPill,
-            groqApiKey = groqApiKey
+            groqApiKey = groqApiKey,
+            showAiNavArrows = showAiNavArrows
         )
         val statusMsg = if (forceDarkWebPages) "🌙 Dark Mode Enabled" else "☀️ Light Mode Enabled"
         bridge.showToast(statusMsg)
@@ -1774,7 +1777,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
             geminiVoiceName = geminiVoiceName,
             readAloudEnabled = readAloudEnabled,
             showReadAloudPill = showReadAloudPill,
-            groqApiKey = groqApiKey
+            groqApiKey = groqApiKey,
+            showAiNavArrows = showAiNavArrows
         )
         syncDataSaver()
         val effective = getEffectiveDataSaverMode()
@@ -4217,6 +4221,12 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     fun stopVoiceReadAloud() {
         voiceEngine.stop()
+    }
+    fun jumpAiStudioBubble(direction: String, teleport: Boolean) {
+        val wv = currentWebView ?: return
+        if (!currentUrl.contains("aistudio.google.com")) return
+        bridge.vibrate(if (teleport) 40L else 18L)
+        wv.evaluateJavascript(buildAiStudioJumpNavScript(direction, teleport), null)
     }
     fun openTabSwitcher(focusManager: androidx.compose.ui.focus.FocusManager? = null) {
         if (isSearchFocused) {
