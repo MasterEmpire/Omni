@@ -71,6 +71,40 @@ data class MenuLayoutConfig(
     val hasTopBar: Boolean = false,
     val hasTopLeft: Boolean = false
 )
+val DEFAULT_VOCAB_TOPICS = listOf(
+    "Everyday Idioms",
+    "Phrasal Verbs",
+    "Sharp & Persuasive",
+    "Tech & Coding",
+    "Natural Slang"
+)
+
+data class VocabDeckSnapshot(
+    val cards: List<com.omni.plugin.browser.models.VocabCard>,
+    val seenPhrases: Set<String>,
+    val selectedTopic: String,
+    val topics: List<String> = DEFAULT_VOCAB_TOPICS,
+    val rotateIndex: Int = 0,
+    val reviewDateKey: String = "",
+    val reviewsToday: Int = 0
+)
+
+fun partitionVocabCardsForStorage(
+    cards: List<com.omni.plugin.browser.models.VocabCard>,
+    maxTotal: Int = 1500
+): Pair<List<com.omni.plugin.browser.models.VocabCard>, List<com.omni.plugin.browser.models.VocabCard>> {
+    val ordered = (
+        cards.filter { it.isFavorite } +
+        cards.filter { !it.isFavorite && it.status != "MASTERED" } +
+        cards.filter { !it.isFavorite && it.status == "MASTERED" }.sortedByDescending { it.createdAt }
+    ).distinctBy { it.id }
+
+    return if (ordered.size <= maxTotal) {
+        Pair(ordered, emptyList())
+    } else {
+        Pair(ordered.take(maxTotal), ordered.drop(maxTotal))
+    }
+}
 
 class VaultManager(
     private val context: Context,
@@ -1170,15 +1204,14 @@ class VaultManager(
     fun saveVocabDeck(
         cards: List<com.omni.plugin.browser.models.VocabCard>,
         seenPhrases: Set<String>,
-        selectedTopic: String
+        selectedTopic: String,
+        topics: List<String> = DEFAULT_VOCAB_TOPICS,
+        rotateIndex: Int = 0,
+        reviewDateKey: String = "",
+        reviewsToday: Int = 0
     ) {
         try {
-            val keptCards = (
-                cards.filter { it.isFavorite } +
-                cards.filter { !it.isFavorite && it.status != "MASTERED" } +
-                cards.filter { !it.isFavorite && it.status == "MASTERED" }.take(60)
-            ).distinctBy { it.id }.take(240)
-
+            val (keptCards, _) = partitionVocabCardsForStorage(cards)
             val cardsArr = JSONArray()
             keptCards.forEach { c ->
                 cardsArr.put(JSONObject().apply {
@@ -1196,9 +1229,16 @@ class VaultManager(
                 })
             }
 
+            val cleanTopics = topics.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                .ifEmpty { DEFAULT_VOCAB_TOPICS }
+
             val root = JSONObject().apply {
                 put("selectedTopic", selectedTopic)
-                put("seenPhrases", JSONArray(seenPhrases.toList().takeLast(400)))
+                put("topics", JSONArray(cleanTopics))
+                put("rotateIndex", rotateIndex)
+                put("reviewDateKey", reviewDateKey)
+                put("reviewsToday", reviewsToday)
+                put("seenPhrases", JSONArray(seenPhrases.toList().takeLast(2500)))
                 put("cards", cardsArr)
             }
             bridge.saveFile("config/vocab_deck.json", root.toString().toByteArray(Charsets.UTF_8))
@@ -1206,11 +1246,25 @@ class VaultManager(
         } catch (_: Exception) {}
     }
 
-    fun loadVocabDeck(): Triple<List<com.omni.plugin.browser.models.VocabCard>, Set<String>, String>? {
+    fun loadVocabDeck(): VocabDeckSnapshot? {
         return try {
             val bytes = bridge.readFile("config/vocab_deck.json") ?: return null
             val root = JSONObject(String(bytes, Charsets.UTF_8))
             val topic = root.optString("selectedTopic", "Everyday Idioms").ifBlank { "Everyday Idioms" }
+            val loadedTopics = mutableListOf<String>()
+            root.optJSONArray("topics")?.let { tArr ->
+                for (i in 0 until tArr.length()) {
+                    val t = tArr.optString(i, "").trim()
+                    if (t.isNotEmpty() && loadedTopics.none { it.equals(t, ignoreCase = true) }) {
+                        loadedTopics.add(t)
+                    }
+                }
+            }
+            if (loadedTopics.isEmpty()) loadedTopics.addAll(DEFAULT_VOCAB_TOPICS)
+            if (loadedTopics.none { it.equals(topic, ignoreCase = true) }) {
+                loadedTopics.add(topic)
+            }
+
             val seenSet = mutableSetOf<String>()
             root.optJSONArray("seenPhrases")?.let { sArr ->
                 for (i in 0 until sArr.length()) {
@@ -1245,7 +1299,21 @@ class VaultManager(
                     )
                 }
             }
-            Triple(cards.filter { it.phrase.isNotEmpty() && it.meaning.isNotEmpty() }, seenSet, topic)
+
+            val todayKey = com.omni.plugin.browser.utils.getAnalyticsTodayKey()
+            val savedDate = root.optString("reviewDateKey", "")
+            val reviewsToday = if (savedDate == todayKey) root.optInt("reviewsToday", 0) else 0
+            val rotateIdx = root.optInt("rotateIndex", 0).coerceAtLeast(0) % loadedTopics.size
+
+            VocabDeckSnapshot(
+                cards = cards.filter { it.phrase.isNotEmpty() && it.meaning.isNotEmpty() },
+                seenPhrases = seenSet,
+                selectedTopic = topic,
+                topics = loadedTopics,
+                rotateIndex = rotateIdx,
+                reviewDateKey = todayKey,
+                reviewsToday = reviewsToday
+            )
         } catch (_: Exception) {
             null
         }
