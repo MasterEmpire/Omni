@@ -977,6 +977,7 @@ fun BrowserMenuOverlay(
     memoryLoadPercent: Int = 25,
     isBoostFlashActive: Boolean = false,
     onBoostApp: () -> Unit = {},
+    onNuclearBoost: () -> Unit = {},
     isAiReadyNotice: Boolean = false,
     onOpenVocab: () -> Unit = {},
     isBrowserImmersiveActive: Boolean = false,
@@ -1311,6 +1312,9 @@ fun BrowserMenuOverlay(
                                                                 if (itemId == "site_cache") {
                                                                     onDismiss()
                                                                     onClearSiteCache()
+                                                                } else if (itemId == "boost") {
+                                                                    onDismiss()
+                                                                    onNuclearBoost()
                                                                 }
                                                             }
                                                         )
