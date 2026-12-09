@@ -46,6 +46,7 @@ fun VocabDeckDialog(
     cards: List<VocabCard>,
     topics: List<String>,
     selectedTopic: String,
+    nextRotatedTopic: String = selectedTopic,
     reviewsToday: Int,
     isFetching: Boolean,
     errorText: String?,
@@ -56,6 +57,7 @@ fun VocabDeckDialog(
     onAddCustomTopic: (String) -> Unit,
     onRemoveTopic: (String) -> Unit,
     onFetchFresh: (String) -> Unit,
+    onGenerateRotated: () -> Unit = { onFetchFresh(nextRotatedTopic) },
     onMarkCard: (cardId: String, nextStatus: String) -> Unit,
     onRecordQuizAttempt: () -> Unit,
     onToggleFavorite: (cardId: String) -> Unit,
@@ -322,7 +324,7 @@ fun VocabDeckDialog(
                                     }
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        if (isFetching) "Loading..." else "Fresh 18",
+                                        if (isFetching) "Loading..." else "Generate 18",
                                         color = Color(0xFFBC8CFF),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
@@ -507,6 +509,55 @@ fun VocabDeckDialog(
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(8.dp)
                             )
+                        }
+                    }
+                    val realPendingCount = cards.count { it.status != "MASTERED" && !it.id.startsWith("starter_") }
+                    if (hasApiKey && (realPendingCount < 5 || cards.all { it.id.startsWith("starter_") })) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF3B1B1E),
+                            border = BorderStroke(1.dp, Color(0xFFF85149).copy(alpha = 0.78f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = if (realPendingCount == 0) "⚠️ Deck empty — 0 new cards left" else "⚠️ Low deck — only $realPendingCount card${if (realPendingCount == 1) "" else "s"} left",
+                                        color = Color(0xFFFF7B72),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Next rotation: $nextRotatedTopic",
+                                        color = Color(0xFFF28B82),
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = onGenerateRotated,
+                                    enabled = !isFetching,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF85149)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    if (isFetching) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                    } else {
+                                        Text("⚡ Generate", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
 
