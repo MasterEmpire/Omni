@@ -251,6 +251,10 @@ class BrowserStateHolder(
     var vocabCards by mutableStateOf<List<VocabCard>>(emptyList())
     var vocabSeenPhrases by mutableStateOf<Set<String>>(emptySet())
     var vocabTopic by mutableStateOf("Everyday Idioms")
+    var vocabTopics by mutableStateOf(com.omni.plugin.browser.storage.DEFAULT_VOCAB_TOPICS)
+    var vocabRotateIdx by mutableIntStateOf(0)
+    var vocabReviewDateKey by mutableStateOf("")
+    var vocabReviewsToday by mutableIntStateOf(0)
     var isVocabFetching by mutableStateOf(false)
     var vocabError by mutableStateOf<String?>(null)
     var isAnyAiTabGenerating by mutableStateOf(false)
@@ -2980,17 +2984,102 @@ poolManager.pool.remove(targetId)?.let { wv ->
             refreshSmartNotes(force = false)
         }
     }
+    private fun syncVocabReviewDay() {
+        val today = getAnalyticsTodayKey()
+        if (vocabReviewDateKey != today) {
+            vocabReviewDateKey = today
+            vocabReviewsToday = 0
+        }
+    }
+
+    private fun archiveDroppedVocabToNotes(dropped: List<VocabCard>) {
+        if (dropped.isEmpty()) return
+        val formattedEntries = buildString {
+            dropped.forEach { card ->
+                appendLine("• ${card.phrase} [${card.topic} • ${card.tone}]")
+                appendLine("  ${card.meaning}")
+                if (card.example1.isNotEmpty()) appendLine("  Ex: \"${card.example1}\"")
+                if (card.example2.isNotEmpty()) appendLine("  Ex: \"${card.example2}\"")
+                appendLine()
+            }
+        }.trim()
+
+        coroutineScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                val snap = unifiedNotesStore.loadIfNeeded(false)
+                val archiveNotes = snap.activeNotes.filter {
+                    it.title.startsWith("Vocab Spark Archive", ignoreCase = true)
+                }
+                val appendTarget = archiveNotes.firstOrNull { it.content.length < 24_000 }
+                val targetTitle: String
+                val targetContent: String
+                val existingId: String?
+
+                if (appendTarget != null) {
+                    targetTitle = appendTarget.title
+                    targetContent = if (appendTarget.content.isBlank()) formattedEntries else "${appendTarget.content.trimEnd()}\n\n$formattedEntries"
+                    existingId = appendTarget.id
+                } else {
+                    val nextPart = archiveNotes.size + 1
+                    targetTitle = if (nextPart == 1) "Vocab Spark Archive" else "Vocab Spark Archive #$nextPart"
+                    targetContent = formattedEntries
+                    existingId = null
+                }
+
+                unifiedNotesStore.upsertNote(
+                    title = targetTitle,
+                    content = targetContent,
+                    existingId = existingId,
+                    colorId = "purple",
+                    folderId = null,
+                    isPinned = false
+                )
+            }
+            smartNotes = updated
+            bridge.showToast("📝 Archived ${dropped.size} older vocab(s) to Omni Notes")
+            bridge.log("VOCAB_ARCHIVE", "Archived ${dropped.size} overflow vocab cards to Omni Notes")
+        }
+    }
+
+    private fun persistVocabDeckAndArchive(cardsToSave: List<VocabCard>) {
+        syncVocabReviewDay()
+        val (kept, dropped) = com.omni.plugin.browser.storage.partitionVocabCardsForStorage(cardsToSave)
+        vocabCards = kept
+        vaultManager.saveVocabDeck(
+            cards = kept,
+            seenPhrases = vocabSeenPhrases,
+            selectedTopic = vocabTopic,
+            topics = vocabTopics,
+            rotateIndex = vocabRotateIdx,
+            reviewDateKey = vocabReviewDateKey,
+            reviewsToday = vocabReviewsToday
+        )
+        if (dropped.isNotEmpty()) {
+            archiveDroppedVocabToNotes(dropped)
+        }
+    }
+
     fun openVocabDeck() {
         if (vocabCards.isEmpty()) {
             val loaded = vaultManager.loadVocabDeck()
             if (loaded != null) {
-                vocabCards = loaded.first
-                vocabSeenPhrases = loaded.second
-                vocabTopic = loaded.third
+                vocabCards = loaded.cards
+                vocabSeenPhrases = loaded.seenPhrases
+                vocabTopic = loaded.selectedTopic
+                vocabTopics = loaded.topics
+                vocabRotateIdx = loaded.rotateIndex
+                vocabReviewDateKey = loaded.reviewDateKey
+                vocabReviewsToday = loaded.reviewsToday
             } else {
+                vocabTopics = com.omni.plugin.browser.storage.DEFAULT_VOCAB_TOPICS
+                vocabTopic = vocabTopics.first()
+                vocabRotateIdx = 0
+                syncVocabReviewDay()
                 vocabCards = groqVocabService.starterCards(vocabTopic)
                 vocabSeenPhrases = vocabCards.map { it.phrase }.toSet()
             }
+        } else {
+            syncVocabReviewDay()
         }
         isAiReadyNoticeVisible = false
         vocabError = null
@@ -2999,16 +3088,58 @@ poolManager.pool.remove(targetId)?.let { wv ->
         val pendingCount = vocabCards.count { it.status != "MASTERED" }
         val hasOnlyStarters = vocabCards.all { it.id.startsWith("starter_") }
         if ((pendingCount < 5 || hasOnlyStarters) && (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank())) {
-            fetchVocabBatch(vocabTopic, force = false)
+            fetchNextRotatedVocabBatch()
         }
+    }
+
+    fun recordVocabReview() {
+        syncVocabReviewDay()
+        vocabReviewsToday++
+        persistVocabDeckAndArchive(vocabCards)
     }
 
     fun selectVocabTopic(topic: String) {
         vocabTopic = topic
-        vaultManager.saveVocabDeck(vocabCards, vocabSeenPhrases, topic)
+        val idx = vocabTopics.indexOfFirst { it.equals(topic, ignoreCase = true) }
+        if (idx >= 0) vocabRotateIdx = idx
+        persistVocabDeckAndArchive(vocabCards)
         if (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank()) {
             fetchVocabBatch(topic, force = true)
         }
+    }
+
+    fun addCustomVocabTopic(rawTopic: String) {
+        val clean = rawTopic.trim()
+        if (clean.isEmpty()) return
+        val existing = vocabTopics.find { it.equals(clean, ignoreCase = true) }
+        val targetTopic = existing ?: clean
+        if (existing == null) {
+            vocabTopics = vocabTopics + clean
+        }
+        selectVocabTopic(targetTopic)
+    }
+
+    fun removeCustomVocabTopic(topic: String) {
+        if (vocabTopics.size <= 1) {
+            bridge.showToast("Keep at least 1 topic")
+            return
+        }
+        val updated = vocabTopics.filter { !it.equals(topic, ignoreCase = true) }
+        vocabTopics = updated
+        if (vocabTopic.equals(topic, ignoreCase = true)) {
+            vocabTopic = updated.first()
+        }
+        vocabRotateIdx = vocabRotateIdx.coerceIn(0, (updated.size - 1).coerceAtLeast(0))
+        persistVocabDeckAndArchive(vocabCards)
+        bridge.showToast("Removed topic '$topic'")
+    }
+
+    fun fetchNextRotatedVocabBatch() {
+        val pool = vocabTopics.ifEmpty { com.omni.plugin.browser.storage.DEFAULT_VOCAB_TOPICS }
+        vocabRotateIdx = (vocabRotateIdx + 1) % pool.size
+        val nextTopic = pool[vocabRotateIdx]
+        vocabTopic = nextTopic
+        fetchVocabBatch(nextTopic, force = false)
     }
 
     fun fetchVocabBatch(topic: String = vocabTopic, force: Boolean = true) {
@@ -3031,11 +3162,12 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 val existingLower = withoutStarters.map { it.phrase.lowercase(Locale.US) }.toSet()
                 val uniqueNew = newCards.filter { it.phrase.lowercase(Locale.US) !in existingLower }
                 val merged = if (force) uniqueNew + withoutStarters else withoutStarters + uniqueNew
-                vocabCards = merged
                 vocabSeenPhrases = vocabSeenPhrases + uniqueNew.map { it.phrase }
-                vaultManager.saveVocabDeck(merged, vocabSeenPhrases, topic)
+                persistVocabDeckAndArchive(merged)
                 if (force) {
                     bridge.showToast("✨ Loaded ${uniqueNew.size} fresh cards ($topic)")
+                } else if (uniqueNew.isNotEmpty()) {
+                    bridge.showToast("🔄 Auto-refilled ${uniqueNew.size} from $topic")
                 }
             }.onFailure { err ->
                 vocabError = err.message ?: "Failed generating cards"
@@ -3054,20 +3186,20 @@ poolManager.pool.remove(targetId)?.let { wv ->
             val mastered = remaining.filter { it.status == "MASTERED" }
             pending + updatedCard + mastered
         }
-        vocabCards = updatedList
+        syncVocabReviewDay()
+        vocabReviewsToday++
         vocabSeenPhrases = vocabSeenPhrases + target.phrase
-        vaultManager.saveVocabDeck(updatedList, vocabSeenPhrases, vocabTopic)
+        persistVocabDeckAndArchive(updatedList)
 
-        val pendingCount = updatedList.count { it.status != "MASTERED" && !it.id.startsWith("starter_") }
+        val pendingCount = vocabCards.count { it.status != "MASTERED" && !it.id.startsWith("starter_") }
         if (pendingCount < 5 && (groqApiKey.isNotBlank() || geminiApiKey.isNotBlank())) {
-            fetchVocabBatch(vocabTopic, force = false)
+            fetchNextRotatedVocabBatch()
         }
     }
 
     fun toggleVocabFavorite(cardId: String) {
         val updated = vocabCards.map { if (it.id == cardId) it.copy(isFavorite = !it.isFavorite) else it }
-        vocabCards = updated
-        vaultManager.saveVocabDeck(updated, vocabSeenPhrases, vocabTopic)
+        persistVocabDeckAndArchive(updated)
     }
 
     fun saveVocabCardToNotes(card: VocabCard) {
