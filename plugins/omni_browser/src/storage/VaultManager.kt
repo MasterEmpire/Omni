@@ -40,6 +40,8 @@ data class BrowserConfig(
     val showReadAloudPill: Boolean = true,
     val groqApiKey: String = "",
     val showAiNavArrows: Boolean = true,
+    val aiNavArrowOffsetX: Float = 0f,
+    val aiNavArrowOffsetY: Float = 0f,
     val activeMenuItems: List<String> = emptyList(),
     val hiddenMenuItems: List<String> = emptyList()
 )
@@ -746,7 +748,9 @@ class VaultManager(
         readAloudEnabled: Boolean = true,
         showReadAloudPill: Boolean = true,
         groqApiKey: String = "",
-        showAiNavArrows: Boolean = true
+        showAiNavArrows: Boolean = true,
+        aiNavArrowOffsetX: Float = 0f,
+        aiNavArrowOffsetY: Float = 0f
     ) {
         try {
             val cfg = JSONObject().apply {
@@ -768,6 +772,8 @@ class VaultManager(
                 put("showReadAloudPill", showReadAloudPill)
                 put("groqApiKey", groqApiKey)
                 put("showAiNavArrows", showAiNavArrows)
+                put("aiNavArrowOffsetX", aiNavArrowOffsetX.toDouble())
+                put("aiNavArrowOffsetY", aiNavArrowOffsetY.toDouble())
                 put("activeMenuItems", JSONArray(activeMenuItems))
                 put("hiddenMenuItems", JSONArray(hiddenMenuItems))
             }
@@ -811,6 +817,8 @@ class VaultManager(
                 showReadAloudPill = json.optBoolean("showReadAloudPill", true),
                 groqApiKey = json.optString("groqApiKey", ""),
                 showAiNavArrows = json.optBoolean("showAiNavArrows", true),
+                aiNavArrowOffsetX = json.optDouble("aiNavArrowOffsetX", 0.0).toFloat(),
+                aiNavArrowOffsetY = json.optDouble("aiNavArrowOffsetY", 0.0).toFloat(),
                 activeMenuItems = aMenu,
                 hiddenMenuItems = hMenu
             )
