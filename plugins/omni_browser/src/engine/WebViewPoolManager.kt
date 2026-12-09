@@ -837,6 +837,9 @@ class WebViewPoolManager(
                     if (!url.isNullOrBlank() && url != "about:blank") {
                         cleanupTabResources(tabId, "navigated")
                     }
+                    if (url != null && (url.contains("accounts.google.com") || url.contains("/auth/") || url.contains("oauth", ignoreCase = true) || url.contains("access_token="))) {
+                        view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT
+                    }
                     extractHostSafe(url).takeIf { it.isNotEmpty() }?.let { currentPageHost = it }
                     if (url != null) listener.onPageStarted(tabId, url)
                     if (url != null && url.contains("aistudio.google.com")) {
@@ -886,7 +889,13 @@ class WebViewPoolManager(
                     if (isDataSaverActive) {
                         view?.evaluateJavascript(DATA_SAVER_POLYFILL, null)
                     }
-                    CookieManager.getInstance().flush()
+                    if (profileId != "default" && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                        try {
+                            ProfileStore.getInstance().getOrCreateProfile(profileId).cookieManager.flush()
+                        } catch (_: Exception) {}
+                    } else {
+                        CookieManager.getInstance().flush()
+                    }
                 }
             }
 
