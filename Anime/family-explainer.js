@@ -5,10 +5,10 @@
   const { DEG, clamp, f, deepClone, deepMerge } = C;
 
   const esc = (str) => String(str ?? "")
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, """);
+    .replace(/&/g, "\x26amp;")
+    .replace(/</g, "\x26lt;")
+    .replace(/>/g, "\x26gt;")
+    .replace(/"/g, "\x26quot;");
 
   function wrapLines(text, maxPx = 175, fontCss = "700 13px 'Noto Sans Ethiopic', Inter, sans-serif", maxLines = 4) {
     if (C.wrapTextCanvas) return C.wrapTextCanvas(text, maxPx, fontCss, maxLines);
