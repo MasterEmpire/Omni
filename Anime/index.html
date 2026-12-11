@@ -412,6 +412,10 @@
     .ik-handle { cursor: grab; }
     .ik-handle:active { cursor: grabbing; }
     code { color: #f2c58a; font-family: monospace; font-size: 11px; }
+    body.fast-preview #paperGrainRect { display: none !important; }
+    body.fast-preview #characterSvg [filter*="inkBleed"],
+    body.fast-preview #characterSvg [filter*="pencilTooth"],
+    body.fast-preview #particlesLayer [filter] { filter: none !important; }
 
     @media (max-width: 960px) {
       html, body { height: auto; min-height: 100dvh; overflow-x: hidden; overflow-y: auto; }
