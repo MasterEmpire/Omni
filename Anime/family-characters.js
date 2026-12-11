@@ -739,7 +739,16 @@
       const L1 = (armCfg.upperLen ?? L1Base) * scale;
       const L2 = (armCfg.foreLen ?? L2Base) * scale;
       if (armCfg.mode === "ik") {
-        const ik = solveTwoBoneIK(shoulder, { x: armCfg.targetX, y: armCfg.targetY }, L1, L2, armCfg.flipElbow);
+        let target = { x: armCfg.targetX, y: armCfg.targetY };
+        if (armCfg.ikAnchor === "palm") {
+          const ikPre = solveTwoBoneIK(shoulder, target, L1, L2, armCfg.flipElbow);
+          const dx = target.x - ikPre.joint.x;
+          const dy = target.y - ikPre.joint.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const palmOff = ((armCfg.handPose === "fist" ? 21 : 18) + 2) * scale;
+          target = { x: target.x - (dx / len) * palmOff, y: target.y - (dy / len) * palmOff };
+        }
+        const ik = solveTwoBoneIK(shoulder, target, L1, L2, armCfg.flipElbow);
         return { shoulder, elbow: ik.joint, wrist: ik.end, foreAngle: ik.angle2 };
       }
       const a1 = (armCfg.shoulderAngle + rootRot + torsoAngle * 0.6) * DEG;
@@ -763,6 +772,29 @@
       return { hip, knee, ankle, shinAngle: a2 / DEG, footAngle: rootRot + legCfg.footAngle };
     };
 
+    const armLSolved = solveArm(shoulderL, state.armL, p.upperArmL, p.foreArmL);
+    const armRSolved = solveArm(shoulderR, state.armR, p.upperArmR, p.foreArmR);
+
+    const makeHandAnchor = (armSolved, side, armCfg) => {
+      const rad = armSolved.foreAngle * DEG;
+      const cos = Math.cos(rad), sin = Math.sin(rad);
+      const flipY = side === "L" ? -1 : 1;
+      const ax = armSolved.wrist.x + cos * 2 * scale;
+      const ay = armSolved.wrist.y + sin * 2 * scale;
+      const pose = armCfg.handPose || "relaxed";
+      const lx = pose === "fist" ? 21 : 18;
+      const ly = 1 * flipY;
+      return {
+        x: ax + (lx * cos - ly * sin) * scale,
+        y: ay + (lx * sin + ly * cos) * scale,
+        angle: armSolved.foreAngle,
+        scale,
+        side,
+        handPose: pose,
+        zOrder: armCfg.zOrder || "front"
+      };
+    };
+
     return {
       scale, rootPos, rootRot, torsoAngle,
       headWorldAngle: rootRot + torsoAngle + state.head.tilt,
@@ -770,10 +802,15 @@
       shoulderL, shoulderR, hipL, hipR,
       fadeBottom: Boolean(state.legL?.fadeBottom),
       spring,
-      armL: solveArm(shoulderL, state.armL, p.upperArmL, p.foreArmL),
-      armR: solveArm(shoulderR, state.armR, p.upperArmR, p.foreArmR),
+      armL: armLSolved,
+      armR: armRSolved,
       legL: solveLeg(hipL, state.legL),
-      legR: solveLeg(hipR, state.legR)
+      legR: solveLeg(hipR, state.legR),
+      anchors: {
+        handL: makeHandAnchor(armLSolved, "L", state.armL),
+        handR: makeHandAnchor(armRSolved, "R", state.armR),
+        chest: { x: chestPos.x, y: chestPos.y, angle: rootRot + torsoAngle, scale }
+      }
     };
   }
 
@@ -1494,6 +1531,46 @@
       </g>
     `;
   }
+  function renderHandGripCap(rig, state, char, slotName) {
+    const side = slotName === "handL" ? "L" : "R";
+    const armSolved = side === "L" ? rig.armL : rig.armR;
+    const armCfg = side === "L" ? state.armL : state.armR;
+    if (!armSolved || !armCfg) return "";
+    const pal = char.palette;
+    const inkW = char.style.inkWidth;
+    const scale = rig.scale || 1;
+    const flipY = side === "L" ? -1 : 1;
+    const foreAngle = armSolved.foreAngle;
+    const anchorX = armSolved.wrist.x + Math.cos(foreAngle * DEG) * 2 * scale;
+    const anchorY = armSolved.wrist.y + Math.sin(foreAngle * DEG) * 2 * scale;
+    const pose = armCfg.handPose || "fist";
+
+    let capPaths = "";
+    if (pose === "open" || pose === "relaxed") {
+      capPaths = `
+        <path d="M 10 -6 C 17 -10, 25 -8, 27 -2 C 28 3, 22 6, 15 4"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.88)}" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 13 6 C 20 7, 26 9, 25 13 C 24 17, 17 17, 11 13"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linecap="round" stroke-linejoin="round" />
+      `;
+    } else {
+      capPaths = `
+        <path d="M 13 -12 C 21 -14, 30 -11, 31 -4 C 31 0, 25 2, 16 1 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.86)}" stroke-linejoin="round" />
+        <path d="M 14 -2 C 23 -3, 32 -1, 32 5 C 32 9, 24 11, 16 9 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.86)}" stroke-linejoin="round" />
+        <path d="M 13 7 C 21 7, 29 9, 28 14 C 27 18, 20 19, 13 15 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.86)}" stroke-linejoin="round" />
+        <path d="M 8 -5 C 16 -10, 24 -8, 27 -2 C 28 2, 23 6, 16 4"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.9)}" stroke-linecap="round" stroke-linejoin="round" />
+      `;
+    }
+    return `
+      <g transform="translate(${f(anchorX)}, ${f(anchorY)}) rotate(${f(foreAngle)}) scale(${f(scale)}, ${f(scale * flipY)})" filter="url(#inkBleed)">
+        ${capPaths}
+      </g>
+    `;
+  }
 
   function getCycleSpec(cfg) {
     const anim = cfg.animation || {};
@@ -1576,6 +1653,7 @@
     applyAnimation,
     solve,
     render,
+    renderHandGripCap,
     renderOverlay,
     getCycleSpec
   });
