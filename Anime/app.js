@@ -375,23 +375,44 @@ sliderInputs.push({ type: "select", path: sel.path, el: selectEl });
       let objectsHtml = "";
       let overlayHtml = "";
       lastSceneObjects = [];
+      const solvedById = {};
+      const prepared = [];
 
-      for (const { obj, idx } of sorted) {
+      const evalItem = (obj, idx) => {
         const resolved = resolveSceneItemState(obj);
-        if (!resolved) continue;
+        if (!resolved) return;
         const { fam, state: itemState } = resolved;
-        const bp = fam.resolveBlueprint(itemState);
         const uid = obj.id || `obj_${idx}`;
+        if (obj.attachTo && solvedById[obj.attachTo]) {
+          const parent = solvedById[obj.attachTo];
+          const anchor = parent.anchors?.[obj.attachSlot || "seat"] || parent.rootPos;
+          if (anchor) {
+            if (!itemState.root) itemState.root = {};
+            itemState.root.x = anchor.x + (obj.attachOffset?.x || 0);
+            itemState.root.y = anchor.y + (obj.attachOffset?.y || 0);
+            itemState.root.rotation = (itemState.root.rotation || 0) + (anchor.angle || 0);
+          }
+        }
+        const bp = fam.resolveBlueprint(itemState);
         const springState = getSpringFor(uid, fam);
         const animState = fam.applyAnimation(itemState, bp, t, {
           aliveEnabled, isCapturingGif, scene: baseState.scene
         });
         const solved = fam.solve(animState, bp, dt, { springState, physicsEnabled });
-        objectsHtml += fam.render(animState, solved, bp, { uid });
+        solvedById[uid] = solved;
+        prepared[idx] = { fam, bp, uid, animState, solved };
         lastSceneObjects[idx] = { fam, solved, animState };
+      };
 
-        if (showRigOverlay && !isCapturingGif && fam.renderOverlay) {
-          overlayHtml += `<g data-obj-idx="${idx}">${fam.renderOverlay(solved, animState, bp)}</g>`;
+      for (const { obj, idx } of sorted) { if (!obj.attachTo) evalItem(obj, idx); }
+      for (const { obj, idx } of sorted) { if (obj.attachTo) evalItem(obj, idx); }
+
+      for (const { idx } of sorted) {
+        const item = prepared[idx];
+        if (!item) continue;
+        objectsHtml += item.fam.render(item.animState, item.solved, item.bp, { uid: item.uid });
+        if (showRigOverlay && !isCapturingGif && item.fam.renderOverlay) {
+          overlayHtml += `<g data-obj-idx="${idx}">${item.fam.renderOverlay(item.solved, item.animState, item.bp)}</g>`;
         }
       }
 
