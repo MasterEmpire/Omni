@@ -332,10 +332,14 @@
         <div class="divider"></div>
         <div class="toolbar-group" id="presetButtons">
           <button data-preset="angry" class="active">Angry (Base)</button>
+          <button data-preset="idle">Idle</button>
           <button data-preset="laughing">Laughing</button>
           <button data-preset="walking">Walking</button>
           <button data-preset="running">Running</button>
+          <button data-preset="sitting">Sitting</button>
           <button data-preset="lying">Lying Down</button>
+          <button data-preset="waving">Waving</button>
+          <button data-preset="lookAround">Look Around</button>
           <button data-preset="shocked">Shocked</button>
           <button data-preset="thinking">Thinking</button>
         </div>
@@ -343,6 +347,7 @@
         <div class="toolbar-group">
           <button id="btnRigOverlay" class="secondary">Show Core Points</button>
           <button id="btnPause">Pause Anim</button>
+          <button id="btnAlive" class="active">Alive Motion</button>
           <button id="btnPhysics" class="active">Spring Physics</button>
           <button id="btnSaveGif" class="primary">Save GIF</button>
         </div>
@@ -694,7 +699,7 @@
         characterOverrides: {},
         root: { x: 196, y: 345, rotation: 0, scale: 1 },
         torso: { lean: -2, squash: 1, turn: 0 },
-        head: { tilt: -3, turn: 0.14 },
+        head: { tilt: -3, turn: 0.14, pitch: 0 },
         armL: {
           mode: "fk", shoulderAngle: 142, elbowAngle: -98,
           targetX: 122, targetY: 344, flipElbow: true,
@@ -818,7 +823,7 @@
         }),
         thinking: deepMerge(BASE_STATE, {
           torso: { lean: 3, squash: 1, turn: 0.08 },
-          head: { tilt: 11, turn: 0.24 },
+          head: { tilt: 11, turn: 0.24, pitch: 0.1 },
           armL: { shoulderAngle: 138, elbowAngle: -96, handPose: "hip", zOrder: "front" },
           armR: { mode: "fk", shoulderAngle: 30, elbowAngle: -146, handPose: "point", zOrder: "front" },
           legL: { hipAngle: 102, kneeAngle: 4, fadeBottom: true },
@@ -831,6 +836,70 @@
           cloth: { beretTilt: 5, hairWildness: 0.92 },
           animation: { mode: "breathe", speed: 0.7, intensity: 0.6, transitionMs: 450 },
           scene: { motionLines: "none", camera: { x: 195, y: 250, zoom: 1.0 } }
+        }),
+        idle: deepMerge(BASE_STATE, {
+          root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+          torso: { lean: 1, squash: 1, turn: 0.16 },
+          head: { tilt: 2, turn: 0.12, pitch: 0 },
+          armL: { shoulderAngle: 108, elbowAngle: -16, handPose: "relaxed", zOrder: "front" },
+          armR: { shoulderAngle: 72, elbowAngle: 14, handPose: "relaxed", zOrder: "back" },
+          legL: { hipAngle: 96, kneeAngle: 2, footAngle: 0, fadeBottom: false },
+          legR: { hipAngle: 84, kneeAngle: -2, footAngle: 0, fadeBottom: false },
+          face: {
+            browAnger: -0.05, browHeight: 0.1, eyeOpenL: 1.0, eyeOpenR: 1.0, eyeSquint: 0.05,
+            gazeX: 0.12, gazeY: 0, mouthOpen: 0.03, mouthCurve: 0.38, tongueOut: 0,
+            noseBlush: 0.28, eyeBags: 0.45, sweatDrops: 0
+          },
+          animation: { mode: "breathe", speed: 0.85, intensity: 0.7, transitionMs: 460 },
+          scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
+        }),
+        sitting: deepMerge(BASE_STATE, {
+          root: { x: 192, y: 356, rotation: 0, scale: 0.92 },
+          torso: { lean: -5, squash: 0.99, turn: 0.32 },
+          head: { tilt: 3, turn: 0.24, pitch: -0.08 },
+          armL: { shoulderAngle: 98, elbowAngle: -44, handPose: "relaxed", zOrder: "front" },
+          armR: { shoulderAngle: 64, elbowAngle: -28, handPose: "relaxed", zOrder: "back" },
+          legL: { mode: "fk", hipAngle: 12, kneeAngle: 82, footAngle: 8, fadeBottom: false },
+          legR: { mode: "fk", hipAngle: 22, kneeAngle: 72, footAngle: 6, fadeBottom: false },
+          face: {
+            browAnger: -0.1, browHeight: 0.15, eyeOpenL: 0.96, eyeOpenR: 0.96, eyeSquint: 0.08,
+            gazeX: 0.25, gazeY: 0.05, mouthOpen: 0.03, mouthCurve: 0.45, tongueOut: 0,
+            noseBlush: 0.32, eyeBags: 0.4, sweatDrops: 0
+          },
+          animation: { mode: "breathe", speed: 0.75, intensity: 0.65, transitionMs: 500 },
+          scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 275, zoom: 0.92 } }
+        }),
+        waving: deepMerge(BASE_STATE, {
+          root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+          torso: { lean: -4, squash: 1.01, turn: 0.14 },
+          head: { tilt: -6, turn: 0.1, pitch: 0.05 },
+          armL: { shoulderAngle: 122, elbowAngle: -78, handPose: "hip", zOrder: "front" },
+          armR: { shoulderAngle: -62, elbowAngle: -55, handPose: "open", zOrder: "front" },
+          legL: { hipAngle: 97, kneeAngle: 3, footAngle: 0, fadeBottom: false },
+          legR: { hipAngle: 83, kneeAngle: -3, footAngle: 0, fadeBottom: false },
+          face: {
+            browAnger: -0.25, browHeight: 0.35, eyeOpenL: 1.05, eyeOpenR: 1.05, eyeSquint: 0.25,
+            gazeX: 0.15, gazeY: -0.05, mouthOpen: 0.42, mouthCurve: 0.85, tongueOut: 0.3,
+            noseBlush: 0.45, eyeBags: 0.35, sweatDrops: 0
+          },
+          animation: { mode: "wave", speed: 1.0, intensity: 1.0, transitionMs: 420 },
+          scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
+        }),
+        lookAround: deepMerge(BASE_STATE, {
+          root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+          torso: { lean: 0, squash: 1, turn: 0 },
+          head: { tilt: 0, turn: 0, pitch: 0 },
+          armL: { shoulderAngle: 108, elbowAngle: -16, handPose: "relaxed", zOrder: "front" },
+          armR: { shoulderAngle: 72, elbowAngle: 14, handPose: "relaxed", zOrder: "back" },
+          legL: { hipAngle: 96, kneeAngle: 2, footAngle: 0, fadeBottom: false },
+          legR: { hipAngle: 84, kneeAngle: -2, footAngle: 0, fadeBottom: false },
+          face: {
+            browAnger: 0.05, browHeight: 0.2, eyeOpenL: 1.0, eyeOpenR: 1.0, eyeSquint: 0.05,
+            gazeX: 0, gazeY: 0, mouthOpen: 0.04, mouthCurve: 0.1, tongueOut: 0,
+            noseBlush: 0.3, eyeBags: 0.45, sweatDrops: 0
+          },
+          animation: { mode: "lookAround", speed: 1.0, intensity: 1.0, transitionMs: 450 },
+          scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
         })
       };
 
@@ -862,12 +931,14 @@
 
       let animPaused = false;
       let isCapturingGif = false;
+      let aliveEnabled = true;
       let physicsEnabled = true;
       let showRigOverlay = false;
       let simTime = 0;
       let lastFrameMs = performance.now();
       let fpsCounter = 60;
       let currentEvaluatedState = deepClone(BASE_STATE);
+      let lastSolvedRig = null;
 
       // DOM refs
       const svgEl = document.getElementById("characterSvg");
@@ -1069,6 +1140,42 @@
           s.root.y += Math.cos(w * 1.3) * 2.0 * amp;
           s.head.tilt += Math.sin(w * 0.9) * 3.0 * amp;
           s.armR.shoulderAngle += Math.sin(w * 1.1) * 5 * amp;
+        }
+        else if (mode === "wave") {
+          const w = phase * 6.8;
+          s.torso.squash += Math.sin(phase * 2.4) * 0.02 * amp;
+          s.head.tilt += Math.sin(w * 0.5) * 3.5 * amp;
+          s.armR.elbowAngle += Math.sin(w) * 24 * amp;
+          s.armR.shoulderAngle += Math.sin(w * 0.5) * 6 * amp;
+        }
+        else if (mode === "lookAround") {
+          const w = phase * 1.25;
+          const lookTurn = Math.sin(w) * 0.72 * amp;
+          const lookPitch = Math.sin(w * 1.6 + 0.7) * 0.55 * amp;
+          s.torso.turn = clamp((s.torso.turn || 0) + lookTurn * 0.35, -1, 1);
+          s.head.turn = clamp((s.head.turn || 0) + lookTurn, -1, 1);
+          s.head.pitch = clamp((s.head.pitch || 0) + lookPitch, -1, 1);
+          s.head.tilt += Math.sin(w * 2.0) * 8 * amp;
+          s.torso.lean += Math.sin(w * 0.8) * 3 * amp;
+          s.torso.squash += Math.sin(phase * 2.2) * 0.02 * amp;
+          s.face.gazeX = clamp(lookTurn * 0.85, -0.8, 0.8);
+          s.face.gazeY = clamp(-lookPitch * 0.65, -0.7, 0.7);
+        }
+
+        // Natural alive micro-motion: subtle idle breathing + realistic blinking
+        if (aliveEnabled) {
+          if (mode === "none") {
+            s.torso.squash += Math.sin(t * 2.1) * 0.014;
+            s.head.tilt += Math.sin(t * 1.5 - 0.5) * 1.1;
+          }
+          if (s.face.eyeOpenL > 0.6 && s.face.eyeSquint < 0.65) {
+            const blinkCycle = t % 3.8;
+            if (blinkCycle > 3.64) {
+              const b = Math.sin(((blinkCycle - 3.64) / 0.16) * Math.PI);
+              s.face.eyeOpenL = Math.max(0.06, s.face.eyeOpenL * (1 - b * 0.94));
+              s.face.eyeOpenR = Math.max(0.06, s.face.eyeOpenR * (1 - b * 0.94));
+            }
+          }
         }
         else if (mode === "customKeyframes" && Array.isArray(anim.keyframes) && anim.keyframes.length >= 2) {
           const kfs = [...anim.keyframes].sort((a, b) => a.time - b.time);
@@ -1388,7 +1495,7 @@
         return `<g ${maskAttr}>${limbSvg}${bootSvg}</g>`;
       }
 
-      function renderHatAndHair(char, state, turn, hLagLocalX, hLagLocalY) {
+      function renderHatAndHair(char, state, turn, pitch, hLagLocalX, hLagLocalY) {
         const pal = char.palette;
         const st = char.style;
         const inkW = st.inkWidth;
@@ -1441,8 +1548,8 @@
         }
 
         // 2. Hat
-        const beretY = -cl.beretLift * 18 + springState.beretLagY;
-        const beretRot = cl.beretTilt || 0;
+        const beretY = -cl.beretLift * 18 + springState.beretLagY - pitch * 7;
+        const beretRot = (cl.beretTilt || 0) - pitch * 4;
         const beretX = turn * 4;
         let hatSvg = "";
 
@@ -1501,8 +1608,11 @@
         const st = char.style;
         const fc = state.face;
         const turn = clamp(state.head?.turn ?? fc.turn ?? 0, -1, 1);
+        const pitch = clamp(state.head?.pitch ?? 0, -1, 1);
         const absT = Math.abs(turn);
         const turnPx = turn * 20;
+        const pitchPx = -pitch * 15;
+        const vertPersp = 1 - Math.abs(pitch) * 0.12;
         const faceSquashX = 1 - absT * 0.16;
         // Foreshorten far-side features as the head turns in 3D so they stay inside the skull contour
         const leftPersp = turn >= 0 ? (1 - absT * 0.10) : (1 - absT * 0.56);
@@ -1512,9 +1622,9 @@
         const hLagLocalX = (springState.hairLagX * Math.cos(invRot) - springState.hairLagY * Math.sin(invRot)) / hs;
         const hLagLocalY = (springState.hairLagX * Math.sin(invRot) + springState.hairLagY * Math.cos(invRot)) / hs;
 
-        const { backHairInner, bangsSvg, hatSvg } = renderHatAndHair(char, state, turn, hLagLocalX, hLagLocalY);
+        const { backHairInner, bangsSvg, hatSvg } = renderHatAndHair(char, state, turn, pitch, hLagLocalX, hLagLocalY);
 
-        const makeEye = (cx, cy, openVal, squintVal, persp) => {
+        const makeEye = (cx, cy, openVal, squintVal, persp = 1) => {
           const open = clamp(openVal, 0, 1.35);
           const sq = clamp(squintVal, 0, 1);
           if (st.eyeStyle === "visor") {
@@ -1541,11 +1651,11 @@
           `;
         };
 
-        const eyeLX = turnPx - 15 * leftPersp, eyeLY = -8;
-        const eyeRX = turnPx + 22 * rightPersp, eyeRY = -16;
+        const eyeLX = turnPx - 15 * leftPersp, eyeLY = -8 * vertPersp + pitchPx;
+        const eyeRX = turnPx + 22 * rightPersp, eyeRY = -16 * vertPersp + pitchPx;
 
         const anger = clamp(fc.browAnger, -1, 1);
-        const bHeight = clamp(fc.browHeight, -1, 1) * -10;
+        const bHeight = clamp(fc.browHeight, -1, 1) * -10 + pitchPx;
         const bLInnerY = -22 + anger * 6 + bHeight;
         const bLOuterY = -30 - anger * 2 + bHeight;
         const bRInnerY = -23 + anger * 6 + bHeight;
@@ -1559,16 +1669,17 @@
                 fill="none" stroke="${pal.ink}" stroke-width="1.8" stroke-linecap="round" opacity="${f(clamp((anger - 0.3) * 1.4, 0, 1))}" />
         ` : "";
 
-        // Nose (projects naturally toward profile edge when turned)
+        // Nose (projects naturally toward profile edge when turned + pitches vertically)
         const noseBaseX = turnPx + 12 * rightPersp;
         const noseDir = turn >= -0.15 ? 1 : -1;
+        const nY = pitchPx * 0.92;
         let noseSvg = "";
         if (st.noseStyle === "pointed") {
-          noseSvg = `<path d="M ${f(noseBaseX)} -14 L ${f(noseBaseX + 25 * noseDir)} 0 L ${f(noseBaseX - 1)} 8" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
+          noseSvg = `<path d="M ${f(noseBaseX)} ${f(-14 + nY)} L ${f(noseBaseX + 25 * noseDir)} ${f(nY - pitch * 4)} L ${f(noseBaseX - 1)} ${f(8 + nY)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
         } else if (st.noseStyle === "plate") {
-          noseSvg = `<polygon points="${f(noseBaseX - 2)},-8 ${f(noseBaseX + 10)},-8 ${f(noseBaseX + 13)},6 ${f(noseBaseX - 4)},6" fill="#6F7E87" stroke="${pal.ink}" stroke-width="2.2" />`;
+          noseSvg = `<polygon points="${f(noseBaseX - 2)},${f(-8 + nY)} ${f(noseBaseX + 10)},${f(-8 + nY)} ${f(noseBaseX + 13)},${f(6 + nY)} ${f(noseBaseX - 4)},${f(6 + nY)}" fill="#6F7E87" stroke="${pal.ink}" stroke-width="2.2" />`;
         } else {
-          noseSvg = `<path d="M ${f(noseBaseX + 5)} -11 C ${f(noseBaseX + 14)} -11, ${f(noseBaseX + 20)} -7, ${f(noseBaseX + 20)} -1 C ${f(noseBaseX + 20)} 5, ${f(noseBaseX + 12)} 9, ${f(noseBaseX + 3)} 8 C ${f(noseBaseX - 1)} 7, ${f(noseBaseX - 3)} 5, ${f(noseBaseX - 3)} 3"
+          noseSvg = `<path d="M ${f(noseBaseX + 5)} ${f(-11 + nY)} C ${f(noseBaseX + 14)} ${f(-11 + nY)}, ${f(noseBaseX + 20)} ${f(-7 + nY)}, ${f(noseBaseX + 20)} ${f(-1 + nY)} C ${f(noseBaseX + 20)} ${f(5 + nY)}, ${f(noseBaseX + 12)} ${f(9 + nY)}, ${f(noseBaseX + 3)} ${f(8 + nY)} C ${f(noseBaseX - 1)} ${f(7 + nY)}, ${f(noseBaseX - 3)} ${f(5 + nY)}, ${f(noseBaseX - 3)} ${f(3 + nY)}"
                           fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
         }
 
@@ -1588,8 +1699,8 @@
           `;
         }
 
-        // Mouth (foreshortened on far side + strictly bounded inside jaw)
-        const mCenterX = turnPx + 6 * rightPersp, mCenterY = 30;
+        // Mouth (foreshortened on far side + pitches vertically + bounded inside jaw)
+        const mCenterX = turnPx + 6 * rightPersp, mCenterY = 30 + pitchPx * 0.85;
         const mW = 24 * (fc.mouthWidth ?? 1);
         const mOpen = clamp(fc.mouthOpen, 0, 1);
         const mCurve = clamp(fc.mouthCurve, -1, 1);
@@ -1606,7 +1717,7 @@
           const topMidY = mCurve > 0
             ? lerp(mLeftY, mRightY, 0.5) + smileAmt * 2 - mOpen * 2
             : mCenterY - 12 - mCurve * 2 - mOpen * 5;
-          const botMidY = clamp(mCenterY + 5 + mOpen * 19 + mCurve * 2, 26, 52);
+          const botMidY = clamp(mCenterY + 5 + mOpen * 19 + mCurve * 2, mCenterY + 2, 54);
 
           const cavityPath = mCurve > 0
             ? `M ${f(mLeftX)} ${f(mLeftY)} Q ${f(mCenterX)} ${f(topMidY)} ${f(mRightX)} ${f(mRightY)} C ${f(mRightX - 1)} ${f(mRightY + 12)}, ${f(mCenterX + (mRightX - mCenterX) * 0.55)} ${f(botMidY)}, ${f(mCenterX)} ${f(botMidY)} C ${f(mCenterX - (mCenterX - mLeftX) * 0.55)} ${f(botMidY)}, ${f(mLeftX + 1)} ${f(mLeftY + 12)}, ${f(mLeftX)} ${f(mLeftY)} Z`
@@ -1615,7 +1726,9 @@
 
           const teethTopL = Math.min(mLeftY, topMidY) - 2;
           const teethTopR = Math.min(mRightY, topMidY) - 2;
-          const teethBotY = Math.max(mLeftY, mRightY, topMidY) + 7;
+          const teethBotY = mCurve > 0
+            ? Math.max(topMidY, (mLeftY + mRightY) * 0.5) + 7
+            : topMidY + 11;
 
           const tongueAmt = clamp(fc.tongueOut, 0, 1);
           const tongueSvg = tongueAmt > 0.05 ? `
@@ -1639,8 +1752,11 @@
           extrasSvg += `<path d="M ${f(mCenterX)} ${f(mCenterY - 14)} C ${f(mCenterX - 14)} ${f(mCenterY - 18)}, ${f(mCenterX - 26)} ${f(mCenterY - 6)}, ${f(mCenterX - 30)} ${f(mCenterY - 16)} M ${f(mCenterX)} ${f(mCenterY - 14)} C ${f(mCenterX + 14)} ${f(mCenterY - 18)}, ${f(mCenterX + 26)} ${f(mCenterY - 6)}, ${f(mCenterX + 30)} ${f(mCenterY - 16)}" fill="none" stroke="${pal.ink}" stroke-width="4.2" stroke-linecap="round" />`;
         }
 
-        const earOpacity = clamp(1 - Math.max(0, turn - 0.55) * 1.1, 0.2, 1);
+        const earOpacityL = clamp(1 - Math.max(0, -turn - 0.2) * 1.5, 0, 1);
+        const earOpacityR = clamp(1 - Math.max(0, turn - 0.2) * 1.5, 0, 1);
         const earX = -49 + turn * 11;
+        const earXR = 46 + turn * 11;
+        const earY = 23 + pitch * 9;
         const sweatAlpha = clamp(fc.sweatDrops ?? 0, 0, 1);
         const sweatSvg = sweatAlpha > 0.05 ? `
           <g opacity="${f(sweatAlpha)}" filter="url(#inkBleed)" fill="#FCF7EE" stroke="${pal.ink}" stroke-width="2.1" stroke-linejoin="round">
@@ -1663,10 +1779,23 @@
         const filterTooth = st.pencilTexture ? `filter="url(#pencilTooth)"` : "";
         const headShape = st.eyeStyle === "visor"
           ? `<rect x="-46" y="-56" width="90" height="114" rx="22" fill="${pal.skin}" />`
-          : `<path d="M -44 -20 C -48 -8, -45 3, -42 13 C ${f(earX)} 10, ${f(earX - 8)} 16, ${f(earX - 7)} 26 C ${f(earX - 6)} 35, -49 40, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z" fill="${pal.skin}" />`;
+          : `<path d="M -44 -20 C -48 -8, -45 3, -42 13 C -39 24, -40 34, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z" fill="${pal.skin}" />`;
         const headOutline = st.eyeStyle === "visor"
           ? `<rect x="-46" y="-56" width="90" height="114" rx="22" fill="none" stroke="${pal.ink}" stroke-width="3.0" />`
-          : `<path d="M -44 -20 C -48 -8, -45 3, -42 13 C ${f(earX)} 10, ${f(earX - 8)} 16, ${f(earX - 7)} 26 C ${f(earX - 6)} 35, -49 40, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z" fill="none" stroke="${pal.ink}" stroke-width="2.9" stroke-linejoin="round" />`;
+          : `<path d="M -44 -20 C -48 -8, -45 3, -42 13 C -39 24, -40 34, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z" fill="none" stroke="${pal.ink}" stroke-width="2.9" stroke-linejoin="round" />`;
+
+        const leftEarSvg = st.eyeStyle !== "visor" && earOpacityL > 0.05 ? `
+          <g opacity="${f(earOpacityL)}">
+            <path d="M ${f(earX + 7)} ${f(earY - 12)} C ${f(earX - 8)} ${f(earY - 13)}, ${f(earX - 10)} ${f(earY + 12)}, ${f(earX + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" />
+            <path d="M ${f(earX - 3)} ${f(earY)} C ${f(earX - 3)} ${f(earY - 4)}, ${f(earX + 2)} ${f(earY - 6)}, ${f(earX + 5)} ${f(earY - 3)} C ${f(earX + 2)} ${f(earY)}, ${f(earX + 2)} ${f(earY + 5)}, ${f(earX + 6)} ${f(earY + 6)}" fill="none" stroke="${pal.ink}" stroke-width="2.1" stroke-linecap="round" />
+          </g>
+        ` : "";
+        const rightEarSvg = st.eyeStyle !== "visor" && earOpacityR > 0.05 ? `
+          <g opacity="${f(earOpacityR)}">
+            <path d="M ${f(earXR - 6)} ${f(earY - 12)} C ${f(earXR + 9)} ${f(earY - 13)}, ${f(earXR + 11)} ${f(earY + 12)}, ${f(earXR - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" />
+            <path d="M ${f(earXR + 3)} ${f(earY)} C ${f(earXR + 3)} ${f(earY - 4)}, ${f(earXR - 2)} ${f(earY - 6)}, ${f(earXR - 5)} ${f(earY - 3)}" fill="none" stroke="${pal.ink}" stroke-width="2.1" stroke-linecap="round" />
+          </g>
+        ` : "";
 
         const frontHeadSvg = `
           <g transform="translate(${f(headCenter.x)}, ${f(headCenter.y)}) rotate(${f(headWorldAngle)}) scale(${f(hs)})">
@@ -1675,20 +1804,21 @@
             <g ${filterTooth}>
               <path d="M -36 37 C -27 52, -12 60, 5 59 C 22 58, 33 49, 39 36 C 30 48, 15 55, -1 55 C -17 54, -29 47, -36 37 Z" fill="${pal.skinShadow}" opacity="0.68" />
               <g opacity="${f(clamp(fc.eyeBags, 0, 1.5))}">
-                <path d="M ${f(eyeLX - 15)} ${f(eyeLY + 7)} C ${f(eyeLX - 10)} ${f(eyeLY + 19)}, ${f(eyeLX + 2)} ${f(eyeLY + 21)}, ${f(eyeLX + 11)} ${f(eyeLY + 11)} C ${f(eyeLX + 4)} ${f(eyeLY + 15)}, ${f(eyeLX - 7)} ${f(eyeLY + 15)}, ${f(eyeLX - 15)} ${f(eyeLY + 7)} Z" fill="#524E4A" opacity="0.68" />
-                <path d="M ${f(eyeRX + 2)} ${f(eyeRY + 13)} C ${f(eyeRX + 10)} ${f(eyeRY + 17)}, ${f(eyeRX + 18)} ${f(eyeRY + 13)}, ${f(eyeRX + 20)} ${f(eyeRY + 3)} C ${f(eyeRX + 16)} ${f(eyeRY + 9)}, ${f(eyeRX + 10)} ${f(eyeRY + 11)}, ${f(eyeRX + 2)} ${f(eyeRY + 13)} Z" fill="#524E4A" opacity="0.64" />
+                <path d="M ${f(eyeLX - 15 * leftPersp)} ${f(eyeLY + 7)} C ${f(eyeLX - 10 * leftPersp)} ${f(eyeLY + 19)}, ${f(eyeLX + 2 * leftPersp)} ${f(eyeLY + 21)}, ${f(eyeLX + 11 * leftPersp)} ${f(eyeLY + 11)} C ${f(eyeLX + 4 * leftPersp)} ${f(eyeLY + 15)}, ${f(eyeLX - 7 * leftPersp)} ${f(eyeLY + 15)}, ${f(eyeLX - 15 * leftPersp)} ${f(eyeLY + 7)} Z" fill="#524E4A" opacity="0.68" />
+                <path d="M ${f(eyeRX + 2 * rightPersp)} ${f(eyeRY + 13)} C ${f(eyeRX + 10 * rightPersp)} ${f(eyeRY + 17)}, ${f(eyeRX + 18 * rightPersp)} ${f(eyeRY + 13)}, ${f(eyeRX + 20 * rightPersp)} ${f(eyeRY + 3)} C ${f(eyeRX + 16 * rightPersp)} ${f(eyeRY + 9)}, ${f(eyeRX + 10 * rightPersp)} ${f(eyeRY + 11)}, ${f(eyeRX + 2 * rightPersp)} ${f(eyeRY + 13)} Z" fill="#524E4A" opacity="0.64" />
               </g>
-              <ellipse cx="${f(13 + turnPx)}" cy="-3" rx="20" ry="16" fill="url(#noseBlush)" opacity="${f(clamp(fc.noseBlush, 0, 1.5))}" />
+              <ellipse cx="${f(turnPx + 12 * rightPersp)}" cy="${f(-3 + pitchPx * 0.7)}" rx="20" ry="16" fill="url(#noseBlush)" opacity="${f(clamp(fc.noseBlush, 0, 1.5))}" />
             </g>
 
             <g filter="url(#inkBleed)">
               ${headOutline}
-              ${st.eyeStyle !== "visor" ? `<path d="M ${f(earX - 3)} 23 C ${f(earX - 3)} 19, ${f(earX + 2)} 17, ${f(earX + 6)} 20 C ${f(earX + 3)} 23, ${f(earX + 3)} 28, ${f(earX + 7)} 29" fill="none" stroke="${pal.ink}" stroke-width="2.3" stroke-linecap="round" opacity="${f(earOpacity)}" />` : ""}
-              ${makeEye(eyeLX, eyeLY, fc.eyeOpenL, fc.eyeSquint)}
-              ${makeEye(eyeRX, eyeRY, fc.eyeOpenR, fc.eyeSquint)}
+              ${leftEarSvg}
+              ${rightEarSvg}
+              ${makeEye(eyeLX, eyeLY, fc.eyeOpenL, fc.eyeSquint, leftPersp)}
+              ${makeEye(eyeRX, eyeRY, fc.eyeOpenR, fc.eyeSquint, rightPersp)}
               ${noseSvg}
-              <path d="M ${f(eyeLX - 26)} ${f(bLOuterY)} C ${f(eyeLX - 15)} ${f(bLOuterY - 6)}, ${f(eyeLX - 3)} ${f(bLOuterY - 2)}, ${f(eyeLX + 11)} ${f(bLInnerY)} C ${f(eyeLX - 2)} ${f(bLInnerY - 6)}, ${f(eyeLX - 14)} ${f(bLOuterY - 1)}, ${f(eyeLX - 26)} ${f(bLOuterY)} Z" fill="${pal.ink}" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
-              <path d="M ${f(eyeRX - 18)} ${f(bRInnerY)} C ${f(eyeRX - 12)} ${f(bROuterY + 9)}, ${f(eyeRX - 2)} ${f(bROuterY - 2)}, ${f(eyeRX + 10)} ${f(bROuterY)} C ${f(eyeRX + 13)} ${f(bROuterY + 1)}, ${f(eyeRX + 14)} ${f(bROuterY + 4)}, ${f(eyeRX + 12)} ${f(bROuterY + 8)} C ${f(eyeRX + 6)} ${f(bROuterY + 3)}, ${f(eyeRX - 6)} ${f(bRInnerY - 12)}, ${f(eyeRX - 18)} ${f(bRInnerY)} Z" fill="${pal.ink}" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
+              <path d="M ${f(eyeLX - 24 * leftPersp)} ${f(bLOuterY)} C ${f(eyeLX - 14 * leftPersp)} ${f(bLOuterY - 6)}, ${f(eyeLX - 3 * leftPersp)} ${f(bLOuterY - 2)}, ${f(eyeLX + 11 * leftPersp)} ${f(bLInnerY)} C ${f(eyeLX - 2 * leftPersp)} ${f(bLInnerY - 6)}, ${f(eyeLX - 13 * leftPersp)} ${f(bLOuterY - 1)}, ${f(eyeLX - 24 * leftPersp)} ${f(bLOuterY)} Z" fill="${pal.ink}" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
+              <path d="M ${f(eyeRX - 17 * rightPersp)} ${f(bRInnerY)} C ${f(eyeRX - 11 * rightPersp)} ${f(bROuterY + 9)}, ${f(eyeRX - 2 * rightPersp)} ${f(bROuterY - 2)}, ${f(eyeRX + 9 * rightPersp)} ${f(bROuterY)} C ${f(eyeRX + 12 * rightPersp)} ${f(bROuterY + 1)}, ${f(eyeRX + 13 * rightPersp)} ${f(bROuterY + 4)}, ${f(eyeRX + 11 * rightPersp)} ${f(bROuterY + 8)} C ${f(eyeRX + 6 * rightPersp)} ${f(bROuterY + 3)}, ${f(eyeRX - 6 * rightPersp)} ${f(bRInnerY - 12)}, ${f(eyeRX - 17 * rightPersp)} ${f(bRInnerY)} Z" fill="${pal.ink}" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
               ${browFurrowSvg}
               ${mouthSvg}
               ${extrasSvg}
@@ -2013,6 +2143,8 @@
               <polyline points="${f(rig.legL.hip.x)},${f(rig.legL.hip.y)} ${f(rig.legL.knee.x)},${f(rig.legL.knee.y)} ${f(rig.legL.ankle.x)},${f(rig.legL.ankle.y)}" fill="none" stroke="#85e096" stroke-width="2.2" />
               <polyline points="${f(rig.legR.hip.x)},${f(rig.legR.hip.y)} ${f(rig.legR.knee.x)},${f(rig.legR.knee.y)} ${f(rig.legR.ankle.x)},${f(rig.legR.ankle.y)}" fill="none" stroke="#85e096" stroke-width="2.2" />
               <circle class="ik-handle" data-handle="root" cx="${f(rig.rootPos.x)}" cy="${f(rig.rootPos.y)}" r="7" fill="#e09248" stroke="#181715" stroke-width="2" />
+              <circle class="ik-handle" data-handle="torso" cx="${f(rig.chestPos.x)}" cy="${f(rig.chestPos.y)}" r="7.5" fill="#f3c15a" stroke="#181715" stroke-width="2" />
+              <circle class="ik-handle" data-handle="head" cx="${f(rig.headCenter.x)}" cy="${f(rig.headCenter.y)}" r="8" fill="#e97e9a" stroke="#181715" stroke-width="2" />
               <circle class="ik-handle" data-handle="armL" cx="${f(rig.armL.wrist.x)}" cy="${f(rig.armL.wrist.y)}" r="7" fill="#5cc9e8" stroke="#181715" stroke-width="2" />
               <circle class="ik-handle" data-handle="armR" cx="${f(rig.armR.wrist.x)}" cy="${f(rig.armR.wrist.y)}" r="7" fill="#5cc9e8" stroke="#181715" stroke-width="2" />
               <circle class="ik-handle" data-handle="legL" cx="${f(rig.legL.ankle.x)}" cy="${f(rig.legL.ankle.y)}" r="7" fill="#85e096" stroke="#181715" stroke-width="2" />
@@ -2056,6 +2188,7 @@
         hudAnim.textContent = animatedState.animation?.mode || "none";
 
         const solvedRig = solveRig(animatedState, char, dt);
+        lastSolvedRig = solvedRig;
         renderFrame(animatedState, solvedRig, char);
         requestAnimationFrame(tick);
       }
@@ -2070,9 +2203,45 @@
 
       function syncTextareaFromConfig(cfg) { jsonInput.value = JSON.stringify(cfg, null, 2); }
 
+      function syncLimbTweenModes(fromCfg, toCfg, rig) {
+        if (!rig) return;
+        const rotOffset = (fromCfg.root?.rotation || 0) + (fromCfg.torso?.lean || 0) * 0.6;
+        for (const side of ["armL", "armR"]) {
+          const rArm = rig[side];
+          if (!rArm || !fromCfg[side] || !toCfg[side]) continue;
+          if (toCfg[side].mode === "ik") {
+            fromCfg[side].mode = "ik";
+            fromCfg[side].targetX = rArm.wrist.x;
+            fromCfg[side].targetY = rArm.wrist.y;
+          } else {
+            const a1 = Math.atan2(rArm.elbow.y - rArm.shoulder.y, rArm.elbow.x - rArm.shoulder.x) / DEG;
+            const a2 = Math.atan2(rArm.wrist.y - rArm.elbow.y, rArm.wrist.x - rArm.elbow.x) / DEG;
+            fromCfg[side].mode = "fk";
+            fromCfg[side].shoulderAngle = a1 - rotOffset;
+            fromCfg[side].elbowAngle = a2 - a1;
+          }
+        }
+        for (const side of ["legL", "legR"]) {
+          const rLeg = rig[side];
+          if (!rLeg || !fromCfg[side] || !toCfg[side]) continue;
+          if (toCfg[side].mode === "ik") {
+            fromCfg[side].mode = "ik";
+            fromCfg[side].targetX = rLeg.ankle.x;
+            fromCfg[side].targetY = rLeg.ankle.y;
+          } else {
+            const a1 = Math.atan2(rLeg.knee.y - rLeg.hip.y, rLeg.knee.x - rLeg.hip.x) / DEG;
+            const a2 = Math.atan2(rLeg.ankle.y - rLeg.knee.y, rLeg.ankle.x - rLeg.knee.x) / DEG;
+            fromCfg[side].mode = "fk";
+            fromCfg[side].hipAngle = a1 - (fromCfg.root?.rotation || 0);
+            fromCfg[side].kneeAngle = a2 - a1;
+          }
+        }
+      }
+
       function applyNewConfig(newCfg, useTween = true) {
         if (useTween && chkTween.checked) {
           tweenFromConfig = deepClone(currentEvaluatedState);
+          syncLimbTweenModes(tweenFromConfig, newCfg, lastSolvedRig);
           tweenStartMs = performance.now();
           tweenDurationMs = newCfg.animation?.transitionMs ?? 420;
         } else {
@@ -2159,6 +2328,11 @@
         e.target.textContent = animPaused ? "Resume Anim" : "Pause Anim";
       });
 
+      document.getElementById("btnAlive").addEventListener("click", (e) => {
+        aliveEnabled = !aliveEnabled;
+        e.target.classList.toggle("active", aliveEnabled);
+      });
+
       document.getElementById("btnPhysics").addEventListener("click", (e) => {
         physicsEnabled = !physicsEnabled;
         e.target.classList.toggle("active", physicsEnabled);
@@ -2186,7 +2360,8 @@
             { path: "torso.turn", label: "Torso 2.5D Turn", min: -1, max: 1, step: 0.02 },
             { path: "torso.squash", label: "Squash/Stretch", min: 0.75, max: 1.25, step: 0.01 },
             { path: "head.tilt", label: "Head Tilt", min: -40, max: 40, step: 1 },
-            { path: "head.turn", label: "Head 2.5D Turn", min: -1, max: 1, step: 0.02 }
+            { path: "head.turn", label: "Head Turn L/R", min: -1, max: 1, step: 0.02 },
+            { path: "head.pitch", label: "Head Look Up/Dn", min: -1, max: 1, step: 0.02 }
           ]
         },
         {
@@ -2321,8 +2496,9 @@
         });
       }
 
-      // Interactive IK Dragging
+      // Interactive Puppet Dragging (Head, Torso, IK Limbs, Root) + Camera Pan & Zoom
       let activeDragHandle = null;
+      let dragStart = null;
       function clientToWorld(clientX, clientY) {
         const rect = svgEl.getBoundingClientRect();
         const svgX = ((clientX - rect.left) / rect.width) * 390;
@@ -2332,18 +2508,47 @@
       }
       svgEl.addEventListener("pointerdown", (e) => {
         const handle = e.target.closest(".ik-handle");
-        if (!handle) return;
-        activeDragHandle = handle.dataset.handle;
+        if (handle) {
+          activeDragHandle = handle.dataset.handle;
+          dragStart = {
+            clientX: e.clientX, clientY: e.clientY,
+            headTurn: targetConfig.head.turn || 0, headPitch: targetConfig.head.pitch || 0, headTilt: targetConfig.head.tilt || 0,
+            torsoTurn: targetConfig.torso.turn || 0, torsoLean: targetConfig.torso.lean || 0
+          };
+        } else {
+          activeDragHandle = "pan";
+          const cam = targetConfig.scene.camera || { x: 195, y: 250, zoom: 1 };
+          dragStart = { clientX: e.clientX, clientY: e.clientY, camX: cam.x, camY: cam.y, zoom: cam.zoom || 1 };
+        }
         svgEl.setPointerCapture(e.pointerId);
       });
       svgEl.addEventListener("pointermove", (e) => {
-        if (!activeDragHandle) return;
-        const pt = clientToWorld(e.clientX, e.clientY);
+        if (!activeDragHandle || !dragStart) return;
         tweenDurationMs = 0;
-        if (activeDragHandle === "root") {
+        const rect = svgEl.getBoundingClientRect();
+        const scaleSvg = 390 / (rect.width || 390);
+        const dxScreen = (e.clientX - dragStart.clientX) * scaleSvg;
+        const dyScreen = (e.clientY - dragStart.clientY) * scaleSvg;
+
+        if (activeDragHandle === "pan") {
+          targetConfig.scene.camera.x = Math.round(dragStart.camX - dxScreen / dragStart.zoom);
+          targetConfig.scene.camera.y = Math.round(dragStart.camY - dyScreen / dragStart.zoom);
+        } else if (activeDragHandle === "head") {
+          if (e.shiftKey) {
+            targetConfig.head.tilt = Math.round(clamp(dragStart.headTilt + dxScreen * 0.45, -40, 40));
+          } else {
+            targetConfig.head.turn = Number(clamp(dragStart.headTurn + dxScreen * 0.015, -1, 1).toFixed(2));
+            targetConfig.head.pitch = Number(clamp(dragStart.headPitch - dyScreen * 0.015, -1, 1).toFixed(2));
+          }
+        } else if (activeDragHandle === "torso") {
+          targetConfig.torso.turn = Number(clamp(dragStart.torsoTurn + dxScreen * 0.014, -1, 1).toFixed(2));
+          targetConfig.torso.lean = Math.round(clamp(dragStart.torsoLean + dxScreen * 0.25 - dyScreen * 0.2, -45, 45));
+        } else if (activeDragHandle === "root") {
+          const pt = clientToWorld(e.clientX, e.clientY);
           targetConfig.root.x = Math.round(pt.x);
           targetConfig.root.y = Math.round(pt.y);
         } else {
+          const pt = clientToWorld(e.clientX, e.clientY);
           targetConfig[activeDragHandle].mode = "ik";
           targetConfig[activeDragHandle].targetX = Math.round(pt.x);
           targetConfig[activeDragHandle].targetY = Math.round(pt.y);
@@ -2351,7 +2556,19 @@
         syncTextareaFromConfig(targetConfig);
         syncSlidersFromConfig(targetConfig);
       });
-      svgEl.addEventListener("pointerup", () => { activeDragHandle = null; });
+      svgEl.addEventListener("pointerup", () => { activeDragHandle = null; dragStart = null; });
+      svgEl.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const cam = targetConfig.scene.camera || (targetConfig.scene.camera = { x: 195, y: 250, zoom: 1 });
+        cam.zoom = Number(clamp((cam.zoom || 1) - Math.sign(e.deltaY) * 0.08, 0.55, 1.8).toFixed(2));
+        syncTextareaFromConfig(targetConfig);
+        syncSlidersFromConfig(targetConfig);
+      }, { passive: false });
+      svgEl.addEventListener("dblclick", () => {
+        targetConfig.scene.camera = { x: 195, y: 250, zoom: 1.0 };
+        syncTextareaFromConfig(targetConfig);
+        syncSlidersFromConfig(targetConfig);
+      });
 
             // =========================================================================
       // 11. BUILT-IN OFFLINE GIF89a EXPORTER
