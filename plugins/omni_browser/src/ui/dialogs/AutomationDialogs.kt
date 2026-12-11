@@ -46,6 +46,39 @@ private fun formatFileSize(bytes: Long): String {
     val mb = kb / 1024.0
     return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB", mb) else String.format(java.util.Locale.US, "%.0f KB", kb)
 }
+private fun decodeSampledPreviewBitmap(savedPath: String?, dataUrl: String?, maxDim: Int = 360): android.graphics.Bitmap? {
+    return try {
+        val rawBytes: ByteArray? = when {
+            !savedPath.isNullOrBlank() && java.io.File(savedPath).exists() -> null
+            !dataUrl.isNullOrBlank() -> {
+                val b64 = if (dataUrl.contains(",")) dataUrl.substringAfter(",") else dataUrl
+                android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            }
+            else -> return null
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        if (rawBytes != null) {
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        } else {
+            BitmapFactory.decodeFile(savedPath, bounds)
+        }
+        var sample = 1
+        while ((bounds.outWidth / sample) > maxDim * 2 || (bounds.outHeight / sample) > maxDim * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }
+        if (rawBytes != null) {
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+        } else {
+            BitmapFactory.decodeFile(savedPath, opts)
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
 
 @Composable
 private fun ProfilePickerSection(
@@ -875,18 +908,7 @@ fun AutomationResultDialog(
                             ) {
                                 automationImages.forEach { img ->
                                     val bmp = remember(img.savedPath, img.dataUrl) {
-                                        try {
-                                            when {
-                                                !img.savedPath.isNullOrBlank() && java.io.File(img.savedPath).exists() ->
-                                                    BitmapFactory.decodeFile(img.savedPath)
-                                                !img.dataUrl.isNullOrBlank() -> {
-                                                    val b64 = if (img.dataUrl.contains(",")) img.dataUrl.substringAfter(",") else img.dataUrl
-                                                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                                }
-                                                else -> null
-                                            }
-                                        } catch (_: Exception) { null }
+                                        decodeSampledPreviewBitmap(img.savedPath, img.dataUrl, maxDim = 360)
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
