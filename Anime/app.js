@@ -573,41 +573,99 @@
     const objectsArr = Array.isArray(sceneObj.objects) ? sceneObj.objects : [];
     const sorted = objectsArr.map((obj, idx) => ({ obj, idx })).sort((a, b) => (a.obj.z ?? 0) - (b.obj.z ?? 0));
     const fx = C.getFXPlugin();
-
     let objectsHtml = "";
     let overlayHtml = "";
     const solvedById = {};
     const prepared = [];
+    const preparedById = {};
+    const grabCapsByTarget = new Map();
 
-    const evalItem = (obj, idx) => {
+    const idxById = new Map();
+    objectsArr.forEach((o, i) => idxById.set(o.id || `obj_${i}`, i));
+
+    const evalItem = (idx, visiting = new Set()) => {
+      if (prepared[idx] || visiting.has(idx)) return;
+      visiting.add(idx);
+
+      const obj = objectsArr[idx];
+      const uid = obj.id || `obj_${idx}`;
+
+      const depIds = [
+        obj.attachTo,
+        obj.armL?.grab?.target,
+        obj.armR?.grab?.target,
+        obj.legL?.grab?.target,
+        obj.legR?.grab?.target
+      ].filter(Boolean);
+
+      for (const depId of depIds) {
+        if (idxById.has(depId)) evalItem(idxById.get(depId), visiting);
+      }
+
       const resolved = evaluateObjectCues(obj, localT, resolveSceneItemState);
       if (!resolved) return;
       const { fam, state: itemState } = resolved;
-      const uid = obj.id || `obj_${idx}`;
 
+      // 1) CARRY MODE: Snap object's "Hold Me Here" grip point onto parent's hand/seat anchor
       if (obj.attachTo && solvedById[obj.attachTo]) {
         const parent = solvedById[obj.attachTo];
-        const anchor = parent.anchors?.[obj.attachSlot || "seat"] || parent.rootPos;
+        const slot = obj.attachSlot || "seat";
+        const anchor = parent.anchors?.[slot] || parent.rootPos;
         if (anchor) {
           if (!itemState.root) itemState.root = {};
-          itemState.root.x = anchor.x + (obj.attachOffset?.x || 0);
-          itemState.root.y = anchor.y + (obj.attachOffset?.y || 0);
-          itemState.root.rotation = (itemState.root.rotation || 0) + (anchor.angle || 0);
+          const defGrip = fam.getDefaultGrip ? fam.getDefaultGrip(itemState, fam.resolveBlueprint(itemState)) : null;
+          if (C.computeAttachedTransform) {
+            const xform = C.computeAttachedTransform(itemState, anchor, defGrip);
+            itemState.root.x = xform.x;
+            itemState.root.y = xform.y;
+            itemState.root.rotation = xform.rotation;
+            itemState.root.scale = xform.scale;
+          } else {
+            itemState.root.x = anchor.x + (obj.attachOffset?.x || 0);
+            itemState.root.y = anchor.y + (obj.attachOffset?.y || 0);
+            itemState.root.rotation = (itemState.root.rotation || 0) + (anchor.angle || 0);
+          }
+        }
+      }
+
+      // 2) REACH MODE: Bend character arms/legs via IK to grab target object's anchor
+      for (const limbKey of ["armL", "armR", "legL", "legR"]) {
+        const grab = itemState[limbKey]?.grab;
+        if (grab && grab.target && solvedById[grab.target]) {
+          const tSolved = solvedById[grab.target];
+          const anchor = tSolved.anchors?.[grab.slot || "grip"] || tSolved.rootPos;
+          if (anchor) {
+            itemState[limbKey].mode = "ik";
+            if (limbKey.startsWith("arm")) {
+              itemState[limbKey].ikAnchor = "palm";
+              itemState[limbKey].handPose = grab.handPose || itemState[limbKey].handPose || "fist";
+            }
+            itemState[limbKey].targetX = anchor.x + (grab.offsetX || 0);
+            itemState[limbKey].targetY = anchor.y + (grab.offsetY || 0);
+            if (grab.fingerWrap !== false && limbKey.startsWith("arm")) {
+              if (!grabCapsByTarget.has(grab.target)) grabCapsByTarget.set(grab.target, []);
+              grabCapsByTarget.get(grab.target).push({
+                holderIdx: idx,
+                slot: limbKey === "armL" ? "handL" : "handR"
+              });
+            }
+          }
         }
       }
 
       const bp = fam.resolveBlueprint(itemState);
       const springState = getSpringFor(uid, fam, springKeyPrefix);
       const animState = fam.applyAnimation(itemState, bp, localT, {
-        aliveEnabled, isCapturingGif: isExporting, scene: sceneObj.scene || sceneObj
+        aliveEnabled, isCapturingGif: isExporting, scene: sceneObj.scene || sceneObj, isAttached: Boolean(obj.attachTo)
       });
       const solved = fam.solve(animState, bp, dt, { springState, physicsEnabled });
       solvedById[uid] = solved;
-      prepared[idx] = { fam, bp, uid, obj, animState, solved };
+      const entry = { fam, bp, uid, obj, animState, solved };
+      prepared[idx] = entry;
+      preparedById[uid] = entry;
     };
 
-    for (const { obj, idx } of sorted) { if (!obj.attachTo) evalItem(obj, idx); }
-    for (const { obj, idx } of sorted) { if (obj.attachTo) evalItem(obj, idx); }
+    for (const { idx } of sorted) evalItem(idx);
 
     for (const { idx } of sorted) {
       const item = prepared[idx];
@@ -617,7 +675,6 @@
       if (fx?.wrapObjectWithFX) {
         rawHtml = fx.wrapObjectWithFX(rawHtml, item.obj, item.solved, localT, sceneDur);
       } else {
-        // Clean Wave 1 Enter/Exit Fade fallback before Wave 2 FX plugin lands
         let op = item.obj.opacity ?? 1;
         if (item.obj.enter && localT < (item.obj.enter.delay || 0) + (item.obj.enter.duration || 0.4)) {
           const d = item.obj.enter.delay || 0;
@@ -632,12 +689,30 @@
         if (op < 0.999) rawHtml = `<g opacity="${f(op)}">${rawHtml}</g>`;
       }
 
+      // Finger-Wrap Layering (Carry Mode): draw curled fingers & thumb over held object's handle
+      if (item.obj.attachTo && (item.obj.attachSlot === "handL" || item.obj.attachSlot === "handR") && item.obj.fingerWrap !== false) {
+        const parentItem = preparedById[item.obj.attachTo];
+        if (parentItem?.fam.renderHandGripCap) {
+          rawHtml += parentItem.fam.renderHandGripCap(parentItem.solved, parentItem.animState, parentItem.bp, item.obj.attachSlot);
+        }
+      }
+
+      // Finger-Wrap Layering (Reach Mode): if grabbed target draws in front of holder, wrap fingers in front
+      const grabCaps = grabCapsByTarget.get(item.uid);
+      if (grabCaps) {
+        for (const gc of grabCaps) {
+          const holderItem = prepared[gc.holderIdx];
+          if (holderItem && (holderItem.obj.z ?? 0) <= (item.obj.z ?? 0) && holderItem.fam.renderHandGripCap) {
+            rawHtml += holderItem.fam.renderHandGripCap(holderItem.solved, holderItem.animState, holderItem.bp, gc.slot);
+          }
+        }
+      }
+
       objectsHtml += rawHtml;
       if (allowOverlay && showRigOverlay && !isExporting && item.fam.renderOverlay) {
         overlayHtml += `<g data-obj-idx="${idx}">${item.fam.renderOverlay(item.solved, item.animState, item.bp)}</g>`;
       }
     }
-
     const moodInk = fx?.getMoodInk ? fx.getMoodInk(sceneObj.mood) : "#24211F";
     const sceneBackdropHtml = renderSceneBackdrop(sceneObj.scene || {}, null, false, moodInk);
     return { objectsHtml, overlayHtml, sceneBackdropHtml, count: sorted.length };
