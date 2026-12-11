@@ -627,6 +627,24 @@
       s.torso.squash += Math.sin(w * 2) * 0.02 * amp;
       s.face.gazeX = clamp(lookTurn * 0.85, -0.8, 0.8);
       s.face.gazeY = clamp(-lookPitch * 0.65, -0.7, 0.7);
+    }
+ else if (mode === "handshake") {
+      const w = phase * 5.2;
+      const pump = Math.sin(w);
+      const dirSign = (s.torso?.turn ?? 0.5) >= 0 ? 1 : -1;
+      s.torso.lean += Math.sin(w - 0.3) * 1.6 * amp;
+      s.torso.squash += Math.sin(w * 2) * 0.014 * amp;
+      s.head.tilt += Math.sin(w - 0.45) * 2.4 * amp;
+      if (s.armR.mode !== "ik" && !s.armR.grab) {
+        s.armR.mode = "fk";
+        s.armR.shoulderAngle = (dirSign > 0 ? 46 : 134) - pump * 11 * amp * dirSign;
+        s.armR.elbowAngle = (-58 + pump * 14 * amp) * dirSign;
+        s.armR.handPose = "shake";
+        s.armR.zOrder = "front";
+      }
+      if (s.armL.mode !== "ik" && !s.armL.grab) {
+        s.armL.shoulderAngle += Math.sin(w) * 1.8 * amp;
+      }
     } else if (mode === "customKeyframes" && Array.isArray(anim.keyframes) && anim.keyframes.length >= 2) {
       const kfs = [...anim.keyframes].sort((a, b) => a.time - b.time);
       const totalDur = kfs[kfs.length - 1].time || 1;
@@ -740,15 +758,18 @@
       const L2 = (armCfg.foreLen ?? L2Base) * scale;
       if (armCfg.mode === "ik") {
         let target = { x: armCfg.targetX, y: armCfg.targetY };
+        const flipBend = armCfg.flipElbow === undefined || armCfg.flipElbow === "auto"
+          ? (target.x < shoulder.x)
+          : Boolean(armCfg.flipElbow);
         if (armCfg.ikAnchor === "palm") {
-          const ikPre = solveTwoBoneIK(shoulder, target, L1, L2, armCfg.flipElbow);
+          const ikPre = solveTwoBoneIK(shoulder, target, L1, L2, flipBend);
           const dx = target.x - ikPre.joint.x;
           const dy = target.y - ikPre.joint.y;
           const len = Math.hypot(dx, dy) || 1;
-          const palmOff = ((armCfg.handPose === "fist" ? 21 : 18) + 2) * scale;
+          const palmOff = ((armCfg.handPose === "fist" ? 21 : (armCfg.handPose === "shake" ? 19 : 18)) + 2) * scale;
           target = { x: target.x - (dx / len) * palmOff, y: target.y - (dy / len) * palmOff };
         }
-        const ik = solveTwoBoneIK(shoulder, target, L1, L2, armCfg.flipElbow);
+        const ik = solveTwoBoneIK(shoulder, target, L1, L2, flipBend);
         return { shoulder, elbow: ik.joint, wrist: ik.end, foreAngle: ik.angle2 };
       }
       const a1 = (armCfg.shoulderAngle + rootRot + torsoAngle * 0.6) * DEG;
@@ -778,11 +799,11 @@
     const makeHandAnchor = (armSolved, side, armCfg) => {
       const rad = armSolved.foreAngle * DEG;
       const cos = Math.cos(rad), sin = Math.sin(rad);
-      const flipY = side === "L" ? -1 : 1;
+      const pose = armCfg.handPose || "relaxed";
+      const flipY = (pose === "shake" || armCfg.uprightHand) ? (cos < 0 ? -1 : 1) : (side === "L" ? -1 : 1);
       const ax = armSolved.wrist.x + cos * 2 * scale;
       const ay = armSolved.wrist.y + sin * 2 * scale;
-      const pose = armCfg.handPose || "relaxed";
-      const lx = pose === "fist" ? 21 : 18;
+      const lx = pose === "fist" ? 21 : (pose === "shake" ? 19 : 18);
       const ly = 1 * flipY;
       return {
         x: ax + (lx * cos - ly * sin) * scale,
@@ -864,13 +885,14 @@
     return "";
   }
 
-  function renderHand(wrist, foreAngle, side, handPose, scale, char, slotPropSvg) {
-    const flipY = side === "L" ? -1 : 1;
+  function renderHand(wrist, foreAngle, side, handPose, scale, char, slotPropSvg, uprightHand = false) {
+    const cosA = Math.cos(foreAngle * DEG);
+    const flipY = (handPose === "shake" || uprightHand) ? (cosA < 0 ? -1 : 1) : (side === "L" ? -1 : 1);
     const pal = char.palette;
     const inkW = char.style.inkWidth;
-    const anchorX = wrist.x + Math.cos(foreAngle * DEG) * 2 * scale;
+    const anchorX = wrist.x + cosA * 2 * scale;
     const anchorY = wrist.y + Math.sin(foreAngle * DEG) * 2 * scale;
-    let paths = "";
+    let paths = "";</find>
 
     if (handPose === "fist") {
       paths = `
@@ -898,6 +920,14 @@
       paths = `
         <path d="M -5 -8 C 8 -13, 18 -11, 24 -7 L 50 -9 C 55 -9, 55 -2, 50 -1 L 25 2 C 28 8, 25 16, 17 17 C 9 19, 1 15, -5 9 Z"
               fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+      `;
+    } else if (handPose === "shake") {
+      paths = `
+        <path d="M -5 -8 L 10 -9 C 16 -10, 24 -9, 32 -4 C 37 0, 38 9, 31 14 C 24 18, 13 17, 5 12 L -5 10 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+        <path d="M 4 -8 C 10 -18, 20 -20, 24 -14 C 26 -10, 21 -6, 15 -6"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.92)}" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 14 2 C 20 1, 26 3, 28 7" fill="none" stroke="${pal.ink}" stroke-width="${f(inkW * 0.72)}" stroke-linecap="round" opacity="0.65" />
       `;
     } else {
       paths = `
@@ -935,7 +965,7 @@
       }
     }
 
-    const handSvg = renderHand(wrist, foreAngle, side, armCfg.handPose, scale, char, propSvg);
+    const handSvg = renderHand(wrist, foreAngle, side, armCfg.handPose, scale, char, propSvg, Boolean(armCfg.uprightHand || armCfg.ikAnchor === "palm"));
     const isCoat = char.style.outfitStyle === "trenchcoat" || char.style.outfitStyle === "labcoat";
     const shoulderBlendSvg = isCoat && armCfg.zOrder === "front"
       ? `<circle cx="${f(shoulder.x)}" cy="${f(shoulder.y - 1.5 * scale)}" r="${f(rBase * 0.98)}" fill="${pal.apron}" />`
@@ -1539,14 +1569,26 @@
     const pal = char.palette;
     const inkW = char.style.inkWidth;
     const scale = rig.scale || 1;
-    const flipY = side === "L" ? -1 : 1;
-    const foreAngle = armSolved.foreAngle;
-    const anchorX = armSolved.wrist.x + Math.cos(foreAngle * DEG) * 2 * scale;
-    const anchorY = armSolved.wrist.y + Math.sin(foreAngle * DEG) * 2 * scale;
     const pose = armCfg.handPose || "fist";
+    const foreAngle = armSolved.foreAngle;
+    const cosA = Math.cos(foreAngle * DEG);
+    const flipY = (pose === "shake" || armCfg.uprightHand || armCfg.ikAnchor === "palm") ? (cosA < 0 ? -1 : 1) : (side === "L" ? -1 : 1);
+    const anchorX = armSolved.wrist.x + cosA * 2 * scale;
+    const anchorY = armSolved.wrist.y + Math.sin(foreAngle * DEG) * 2 * scale;
 
     let capPaths = "";
-    if (pose === "open" || pose === "relaxed") {
+    if (pose === "shake") {
+      capPaths = `
+        <path d="M 6 -7 C 13 -16, 22 -16, 26 -10 C 27 -6, 21 -4, 14 -5"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 15 -4 C 23 -6, 31 -3, 31 3 C 31 7, 25 9, 17 7 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linejoin="round" />
+        <path d="M 15 4 C 23 3, 30 6, 30 11 C 29 15, 23 16, 15 13 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linejoin="round" />
+        <path d="M 13 11 C 20 11, 26 13, 25 17 C 24 20, 18 20, 12 16 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.82)}" stroke-linejoin="round" />
+      `;
+    } else if (pose === "open" || pose === "relaxed") {
       capPaths = `
         <path d="M 10 -6 C 17 -10, 25 -8, 27 -2 C 28 3, 22 6, 15 4"
               fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.88)}" stroke-linecap="round" stroke-linejoin="round" />
@@ -1583,6 +1625,7 @@
     else if (mode === "breathe") cycleDur = (2 * Math.PI) / (2.2 * spd);
     else if (mode === "wave") cycleDur = (2 * Math.PI) / (3.4 * spd);
     else if (mode === "lookAround") cycleDur = (2 * Math.PI) / (1.25 * spd);
+    else if (mode === "handshake") cycleDur = (2 * Math.PI) / (5.2 * spd);
     else if (mode === "jump") cycleDur = (2 * Math.PI) / (4.5 * spd);
     else if (mode === "rageShake") cycleDur = (4 * Math.PI) / (12 * spd);
     const fps = 18;
@@ -1625,9 +1668,9 @@
     {
       title: "Arms & Animation",
       selects: [
-        { path: "armL.handPose", label: "Left Hand", options: ["hip", "fist", "open", "point", "relaxed"] },
-        { path: "armR.handPose", label: "Right Hand", options: ["fist", "open", "point", "hip", "relaxed"] },
-        { path: "animation.mode", label: "Anim Mode", options: ["none", "walk", "run", "laugh", "breathe", "wave", "lookAround", "jump", "rageShake"] }
+        { path: "armL.handPose", label: "Left Hand", options: ["hip", "fist", "open", "point", "relaxed", "shake"] },
+        { path: "armR.handPose", label: "Right Hand", options: ["fist", "open", "point", "hip", "relaxed", "shake"] },
+        { path: "animation.mode", label: "Anim Mode", options: ["none", "walk", "run", "laugh", "breathe", "wave", "lookAround", "handshake", "jump", "rageShake"] }
       ],
       items: [
         { path: "armL.shoulderAngle", label: "L Shoulder", min: -180, max: 180, step: 1 },
