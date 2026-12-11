@@ -460,6 +460,7 @@ class AiStudioAutomator(
                 @JavascriptInterface
                 fun onPuppetTurnCompleteDetailed(thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String) {
                     val capturedImages = sessionInstance.turnImages.toList()
+                    sessionInstance.turnImages.clear()
                     mainHandler.post {
                         if (capturedImages.isNotEmpty()) {
                             legacyBatchCallback?.onImagesCaptured(capturedImages)
@@ -480,11 +481,17 @@ class AiStudioAutomator(
                                 }
                             }
                         }
+                        if (capturedImages.isNotEmpty()) {
+                            try {
+                                sessionInstance.webView.clearCache(false)
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
 
                 @JavascriptInterface
                 fun onPuppetTurnError(err: String) {
+                    sessionInstance.turnImages.clear()
                     mainHandler.post {
                         sessionInstance.onTurnErrorCallback?.invoke(err)
                     }
@@ -712,6 +719,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         saveImages: Boolean = true,
         saveDir: String = "Images",
         includeBase64: Boolean = false,
+        releaseImageMemory: Boolean = true,
         onCompleteWithImages: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val session = sessions[sessionId]
@@ -748,6 +756,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             put("attachments", attachmentsArray)
             put("label", label)
             put("deltaMode", onDelta != null)
+            put("releaseImageMemory", releaseImageMemory)
         }
 
         bridge.log("AI_STUDIO_TURN_DISPATCH", "[$sessionId] prof=${session.profileId} model=${session.model} label='$label' promptLen=${prompt.length} attach=${attachments.size} url=${getSessionUrl(sessionId)}")
@@ -837,6 +846,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         saveImages: Boolean = true,
         saveDir: String = "Images",
         includeBase64: Boolean = false,
+        releaseImageMemory: Boolean = true,
         onCompleteWithImages: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val sId = defaultSessionId
@@ -855,6 +865,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             saveImages = saveImages,
             saveDir = saveDir,
             includeBase64 = includeBase64,
+            releaseImageMemory = releaseImageMemory,
             onCompleteWithImages = onCompleteWithImages
         )
     }
