@@ -619,4 +619,38 @@
       ]
     }
   });
+  C.registerScenePreset("handshakeDemo", {
+    name: "Scene: Realistic Handshake",
+    state: {
+      mood: "warm_dorm",
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 274, zoom: 0.90 } },
+      objects: [
+        { id: "cafe_bg", family: "prop", blueprint: "cafe", preset: "calm", root: { x: 76, y: 444, scale: 0.80 }, z: 0 },
+        {
+          id: "partner_left", family: "character", character: "student", preset: "idle",
+          root: { x: 118, y: 312, scale: 0.86 },
+          torso: { lean: 4, turn: 0.65 },
+          head: { tilt: -2, turn: 0.72 },
+          armL: { shoulderAngle: 96, elbowAngle: -14, handPose: "relaxed", zOrder: "front" },
+          armR: { handPose: "shake", zOrder: "front" },
+          legL: { fadeBottom: false }, legR: { fadeBottom: false },
+          face: { gazeX: 0.55, mouthOpen: 0.12, mouthCurve: 0.75, browAnger: -0.15 },
+          animation: { mode: "handshake", speed: 1.0, intensity: 1.0 },
+          z: 2
+        },
+        {
+          id: "partner_right", family: "character", character: "detective", preset: "idle",
+          root: { x: 274, y: 312, scale: 0.86 },
+          torso: { lean: -4, turn: -0.68 },
+          head: { tilt: 2, turn: -0.74 },
+          armL: { shoulderAngle: 94, elbowAngle: 12, handPose: "relaxed", zOrder: "back" },
+          armR: { grab: { target: "partner_left", slot: "handR", handPose: "shake" }, zOrder: "front" },
+          legL: { fadeBottom: false }, legR: { fadeBottom: false },
+          face: { gazeX: -0.55, mouthOpen: 0.08, mouthCurve: 0.65, browAnger: -0.1 },
+          animation: { mode: "handshake", speed: 1.0, intensity: 1.0 },
+          z: 3
+        }
+      ]
+    }
+  });
 })();
