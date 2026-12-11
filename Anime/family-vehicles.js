@@ -14,7 +14,7 @@
       rigType: "wheeled",
       proportions: {
         wheelBase: 112, wheelR: 20, bodyW: 196, cabinTopY: -124, sillY: -54,
-        seatX: -12, seatY: -22
+        seatX: -12, seatY: -22, wheelX: 22, wheelY: -74
       },
       palette: {
         body: "#D96B52", bodyShade: "#B3503A", roof: "#F5ECE0",
@@ -28,7 +28,7 @@
       rigType: "wheeled",
       proportions: {
         wheelBase: 116, wheelR: 21, bodyW: 206, cabinTopY: -136, sillY: -62,
-        seatX: 28, seatY: -26
+        seatX: 28, seatY: -26, wheelX: 54, wheelY: -84
       },
       palette: {
         body: "#72A89C", bodyShade: "#55857A", roof: "#FAF4E8",
@@ -42,7 +42,7 @@
       rigType: "wheeled",
       proportions: {
         wheelBase: 92, wheelR: 22, bodyW: 136, cabinTopY: -78, sillY: -45,
-        seatX: -14, seatY: -76
+        seatX: -14, seatY: -76, wheelX: 28, wheelY: -78
       },
       palette: {
         body: "#5691B8", bodyShade: "#3B6B8C", roof: "#5691B8",
@@ -56,7 +56,7 @@
       rigType: "wheeled",
       proportions: {
         wheelBase: 86, wheelR: 15, bodyW: 132, cabinTopY: -86, sillY: -48,
-        seatX: -18, seatY: -68
+        seatX: -18, seatY: -68, wheelX: 22, wheelY: -80
       },
       palette: {
         body: "#E6B85C", bodyShade: "#C4953D", roof: "#FAF4E8",
@@ -70,7 +70,7 @@
       rigType: "water",
       proportions: {
         wheelBase: 0, wheelR: 0, bodyW: 186, cabinTopY: -64, sillY: -36,
-        seatX: -6, seatY: -32
+        seatX: -6, seatY: -32, wheelX: 38, wheelY: -42
       },
       palette: {
         body: "#A67651", bodyShade: "#7D5538", roof: "#F2E6D0",
@@ -154,7 +154,7 @@
     const isWater = bp.rigType === "water";
 
     const groundY = ctx.scene?.groundY ?? s.scene?.groundY ?? 444;
-    s.root.y = groundY;
+    if (!ctx.isAttached) s.root.y = groundY;
     s._wavePhase = w;
 
     if (mode === "drive" || mode === "cruise") {
@@ -211,11 +211,19 @@
       y: rootPos.y + bounce + localSeat.y * sc,
       angle: rootRot + pitch
     };
+    const localWheel = rotatePt({ x: (p.wheelX ?? 20) * flip, y: p.wheelY ?? -74 }, pitch, { x: 0, y: -20 });
+    const wheelWorld = {
+      x: rootPos.x + localWheel.x * sc,
+      y: rootPos.y + bounce + localWheel.y * sc,
+      angle: rootRot + pitch
+    };
 
     return {
       sc, flip, rootPos, rootRot, pitch, bounce,
       anchors: {
-        seat: seatWorld
+        seat: seatWorld,
+        wheel: wheelWorld,
+        grip: wheelWorld
       }
     };
   }
@@ -496,7 +504,7 @@
           torso: { lean: 2, turn: 0.48 },
           head: { tilt: -2, turn: 0.45 },
           armL: { shoulderAngle: 32, elbowAngle: -20, handPose: "fist" },
-          armR: { shoulderAngle: 22, elbowAngle: -16, handPose: "fist" },
+          armR: { grab: { target: "hero_car", slot: "wheel", handPose: "fist" }, flipElbow: false },
           legL: { mode: "fk", hipAngle: 0, kneeAngle: 15, fadeBottom: true },
           legR: { mode: "fk", hipAngle: 0, kneeAngle: 15, fadeBottom: true },
           animation: { mode: "none" },
