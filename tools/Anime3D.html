@@ -1,0 +1,2244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hybrid Procedural 3D Character Engine</title>
+  <style>
+    :root {
+      --bg: #181715;
+      --panel: #22201d;
+      --panel-2: #2b2824;
+      --border: #3a3630;
+      --text: #efe9de;
+      --muted: #a69f93;
+      --accent: #e09248;
+      --accent-2: #6bb5ca;
+      --danger: #e26a6a;
+      --ok: #6ec486;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: 1fr 440px;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Stage Area */
+    .stage-col {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      background: radial-gradient(circle at center, #26231f 0%, #161513 100%);
+      overflow: hidden;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .divider {
+      width: 1px;
+      height: 22px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+    button, .btn, .char-select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .char-select {
+      border-color: var(--accent-2);
+      color: #d7eff6;
+      font-weight: 600;
+    }
+    button:hover {
+      border-color: var(--accent);
+      background: #332f2a;
+    }
+    button.active {
+      background: var(--accent);
+      color: #191613;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #1a1714;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    button.secondary {
+      background: #27373c;
+      border-color: #3b5861;
+      color: #cde8f0;
+    }
+
+    .canvas-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      position: relative;
+      overflow: hidden;
+    }
+    .paper-frame {
+      height: 100%;
+      max-height: 720px;
+      width: auto;
+      max-width: 100%;
+      aspect-ratio: 390 / 500;
+      background: #FCF7EE;
+      border-radius: 4px;
+      box-shadow: 0 18px 50px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06);
+      position: relative;
+      overflow: hidden;
+      user-select: none;
+    }
+    canvas#glCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    canvas#glCanvas:active { cursor: grabbing; }
+    .cam-strip {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      display: flex;
+      gap: 4px;
+      background: rgba(24, 23, 21, 0.78);
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid rgba(58, 54, 48, 0.75);
+      backdrop-filter: blur(6px);
+    }
+    .cam-strip button {
+      padding: 4px 7px;
+      font-size: 10.5px;
+    }
+    .paper-bottom-trim {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 6px;
+      background: #E0C0C7;
+      border-top: 3px solid #24211F;
+      pointer-events: none;
+    }
+    .hud-badge {
+      position: absolute;
+      bottom: 12px;
+      left: 16px;
+      background: rgba(24, 23, 21, 0.85);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      display: flex;
+      gap: 10px;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    .hud-badge strong { color: var(--text); }
+
+    /* Right Control Panel */
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: #1d1b18;
+      flex-shrink: 0;
+    }
+    .tab-btn {
+      flex: 1;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      padding: 11px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: var(--panel);
+    }
+    .tab-pane {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .tab-pane.active { display: flex; }
+
+    /* JSON Editor Pane */
+    .json-controls {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .json-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--muted);
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .check-row label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .json-status {
+      font-size: 11.5px;
+      padding: 6px 10px;
+      border-radius: 5px;
+      background: #1b1917;
+      border: 1px solid var(--border);
+      color: var(--ok);
+      min-height: 29px;
+      display: flex;
+      align-items: center;
+    }
+    .json-status.error {
+      color: var(--danger);
+      border-color: rgba(226, 106, 106, 0.45);
+      background: rgba(226, 106, 106, 0.08);
+    }
+    textarea#jsonInput {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      background: #141311;
+      color: #e9e2d4;
+      border: none;
+      padding: 12px;
+      font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.48;
+      resize: none;
+      outline: none;
+      tab-size: 2;
+    }
+
+    /* Sliders Pane */
+    .sliders-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .group-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .group-card h3 {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    .slider-row {
+      display: grid;
+      grid-template-columns: 122px 1fr 48px;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 7px;
+      font-size: 11.5px;
+    }
+    .slider-row:last-child { margin-bottom: 0; }
+    .slider-row label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .slider-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .slider-row span { text-align: right; font-family: monospace; color: var(--text); font-size: 11px; }
+    .select-row {
+      display: grid;
+      grid-template-columns: 122px 1fr;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 7px;
+      font-size: 11.5px;
+    }
+    .select-row label { color: var(--muted); }
+    select {
+      background: #1b1917;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 4px 6px;
+      font-size: 11.5px;
+    }
+
+    @media (max-width: 960px) {
+      html, body { height: 100dvh; }
+      .app { grid-template-columns: 1fr; grid-template-rows: 46dvh 54dvh; height: 100dvh; }
+      .stage-col, .side-col { height: 100%; min-height: 0; }
+      .side-col { border-left: none; border-top: 1px solid var(--border); }
+      .toolbar { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; gap: 6px; -webkit-overflow-scrolling: touch; }
+      .toolbar-group { flex-wrap: nowrap; flex-shrink: 0; }
+      button, .btn, .char-select { padding: 5px 8px; font-size: 11px; white-space: nowrap; }
+      .canvas-wrap { padding: 8px; }
+      .hud-badge { top: 6px; bottom: auto; left: 8px; font-size: 10px; padding: 3px 8px; gap: 6px; }
+      .hud-badge span:last-child { display: none; }
+      .json-controls { padding: 8px 10px; gap: 6px; }
+      .check-row { font-size: 11px; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <!-- STAGE -->
+    <div class="stage-col">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <select id="characterSelect" class="char-select" title="Switch Character Blueprint"></select>
+        </div>
+        <div class="divider"></div>
+        <div class="toolbar-group" id="presetButtons">
+          <button data-preset="angry" class="active">Angry (Base)</button>
+          <button data-preset="laughing">Laughing</button>
+          <button data-preset="walking">Walking</button>
+          <button data-preset="running">Running</button>
+          <button data-preset="lying">Lying Down</button>
+          <button data-preset="shocked">Shocked</button>
+          <button data-preset="thinking">Thinking</button>
+        </div>
+        <div class="divider"></div>
+        <div class="toolbar-group">
+          <button id="btnRigOverlay" class="secondary">Show Bones</button>
+          <button id="btnPause">Pause Anim</button>
+          <button id="btnPhysics" class="active">Spring Physics</button>
+          <button id="btnSaveGif" class="primary">Save GIF</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <div class="paper-frame" id="paperFrame">
+          <canvas id="glCanvas"></canvas>
+          <div class="cam-strip" id="camButtons">
+            <button data-cam="threeQuarter" class="active">3/4 Cam</button>
+            <button data-cam="side">Side</button>
+            <button data-cam="front">Front</button>
+            <button data-cam="dramatic">Low</button>
+          </div>
+          <div class="paper-bottom-trim"></div>
+        </div>
+
+        <div class="hud-badge">
+          <span>Actor: <strong id="hudActor">Beret Artist</strong></span>
+          <span>Anim: <strong id="hudAnim">none</strong></span>
+          <span>FPS: <strong id="hudFps">60</strong></span>
+          <span>Drag stage to <strong>Orbit 3D</strong></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT CONTROL PANEL -->
+    <div class="side-col">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="jsonTab">JSON Driver</button>
+        <button class="tab-btn" data-tab="slidersTab">Core Parameters</button>
+        <button class="tab-btn" data-tab="schemaTab">3D Rig Guide</button>
+      </div>
+
+      <!-- TAB 1: JSON PASTE AREA -->
+      <div id="jsonTab" class="tab-pane active">
+        <div class="json-controls">
+          <div class="json-actions">
+            <button id="btnApplyJson" class="primary">Apply JSON</button>
+            <button id="btnFormatJson">Format</button>
+            <button id="btnCopyJson">Copy</button>
+            <button id="btnResetBase">Reset Base</button>
+          </div>
+          <div class="check-row">
+            <label><input type="checkbox" id="chkMergeBase" checked /> Merge onto Base State</label>
+            <label><input type="checkbox" id="chkTween" checked /> Smooth Tween</label>
+          </div>
+          <div id="jsonStatus" class="json-status">Ready. Drag on stage to orbit 3D, or paste JSON & Apply.</div>
+        </div>
+        <textarea id="jsonInput" spellcheck="false"></textarea>
+      </div>
+
+      <!-- TAB 2: LIVE CORE SLIDERS -->
+      <div id="slidersTab" class="tab-pane">
+        <div class="sliders-scroll" id="slidersContainer"></div>
+      </div>
+
+      <!-- TAB 3: GUIDE -->
+      <div id="schemaTab" class="tab-pane">
+        <div class="sliders-scroll" style="font-size:12px; line-height:1.55; color:var(--muted);">
+          <div class="group-card">
+            <h3>Pure-Code Procedural 3D Toon Engine</h3>
+            <p>Zero <code>.glb</code> models needed! Every character, outfit, hat, mustache, and limb is built procedurally in Three.js with stepped cel-shading + comic ink outlines.</p>
+          </div>
+          <div class="group-card">
+            <h3>Hybrid 2D-on-3D Expressive Face</h3>
+            <p>Eyes, angry brows, eye bags, blush, teeth, and tongue are drawn live onto the curved 3D head texture, while noses, mustaches, glasses, hair, and hats protrude in true 3D.</p>
+          </div>
+          <div class="group-card">
+            <h3>Same JSON Blueprints</h3>
+            <p><code>"character": "artist" | "detective" | "bot"</code></p>
+            <p>Supports <code>characterOverrides</code> for <code>hatStyle</code> (<code>beret | fedora | cap | crown | none</code>), <code>hairStyle</code> (<code>wild | slick | antenna | bald</code>), <code>outfitStyle</code> (<code>apron | trenchcoat | armor | tee</code>), <code>glasses</code> (<code>none | round | shades</code>), and <code>mustache</code> (<code>none | bushy | handlebar</code>).</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    // =========================================================================
+    // 1. MATH & STATE UTILITIES
+    // =========================================================================
+    const DEG = Math.PI / 180;
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (t) => t * t * (3 - 2 * t);
+    const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+    const deepClone = (o) => JSON.parse(JSON.stringify(o));
+
+    function deepMerge(target, source) {
+      const out = deepClone(target);
+      if (!source || typeof source !== "object") return out;
+      for (const key of Object.keys(source)) {
+        const val = source[key];
+        if (val !== null && typeof val === "object" && !Array.isArray(val) && typeof out[key] === "object" && out[key] !== null && !Array.isArray(out[key])) {
+          out[key] = deepMerge(out[key], val);
+        } else {
+          out[key] = deepClone(val);
+        }
+      }
+      return out;
+    }
+
+    function lerpState(a, b, t) {
+      if (typeof a === "number" && typeof b === "number") return lerp(a, b, t);
+      if (typeof a !== typeof b || a === null || b === null) return t < 0.5 ? deepClone(a) : deepClone(b);
+      if (Array.isArray(a) || Array.isArray(b)) return t < 0.5 ? deepClone(a) : deepClone(b);
+      if (typeof a === "object") {
+        const out = {};
+        const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+        for (const k of keys) {
+          if (k in a && k in b) out[k] = lerpState(a[k], b[k], t);
+          else out[k] = deepClone(k in b ? b[k] : a[k]);
+        }
+        return out;
+      }
+      return t < 0.5 ? a : b;
+    }
+
+    // 2-bone analytical IK in a 2D plane (returns joint angle1 & segment2 angle2)
+    function solve2BoneIK(dx, dy, L1, L2, bendSign = 1) {
+      const maxReach = (L1 + L2) * 0.985;
+      const minReach = Math.abs(L1 - L2) + 0.03;
+      const dist = clamp(Math.hypot(dx, dy), minReach, maxReach);
+      const baseAngle = Math.atan2(dy, dx);
+      const cosA = clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
+      const angleA = Math.acos(cosA);
+      const a1 = baseAngle + bendSign * angleA;
+      const jx = Math.cos(a1) * L1;
+      const jy = Math.sin(a1) * L1;
+      const ex = Math.cos(baseAngle) * dist;
+      const ey = Math.sin(baseAngle) * dist;
+      const a2 = Math.atan2(ey - jy, ex - jx);
+      return { a1, a2, jx, jy, ex, ey };
+    }
+
+    // =========================================================================
+    // 2. CHARACTER BLUEPRINT REGISTRY (3D UNITS: 1 unit ≈ 100px)
+    // =========================================================================
+    const CHARACTERS = {
+      artist: {
+        id: "artist",
+        name: "Beret Artist",
+        proportions: {
+          spineLen: 0.72, neckLen: 0.16, shoulderW: 0.30, hipW: 0.17,
+          upperArmL: 0.42, foreArmL: 0.36, upperArmR: 0.42, foreArmR: 0.36,
+          thighLen: 0.48, shinLen: 0.46, armRadius: 0.10, legRadius: 0.115, headScale: 1.0
+        },
+        palette: {
+          skin: "#FAF6EC", skinShadow: "#CFC9BE", ink: "#24211F",
+          hair: "#EAE5DC", hairShadow: "#9E9A94",
+          shirt: "#E6F2F5", shirtTorso: "#B4DFEB", collar: "#B0DBE7",
+          cuff: "#E8F3F6", pants: "#625D58", boot: "#3F3B37",
+          apron: "#FCF9F2", outfitAccent: "#EBD792"
+        },
+        style: {
+          eyeStyle: "comic", noseStyle: "bulbous", hairStyle: "wild",
+          hatStyle: "beret", outfitStyle: "apron", glasses: "none", mustache: "none"
+        }
+      },
+      detective: {
+        id: "detective",
+        name: "Noir Detective",
+        proportions: {
+          spineLen: 0.78, neckLen: 0.18, shoulderW: 0.32, hipW: 0.165,
+          upperArmL: 0.46, foreArmL: 0.40, upperArmR: 0.46, foreArmR: 0.40,
+          thighLen: 0.54, shinLen: 0.50, armRadius: 0.095, legRadius: 0.105, headScale: 0.96
+        },
+        palette: {
+          skin: "#F4E8D8", skinShadow: "#C9B7A2", ink: "#1F1D1B",
+          hair: "#3F3934", hairShadow: "#282420",
+          shirt: "#9D8E79", shirtTorso: "#7A6D5D", collar: "#DFD7C8",
+          cuff: "#857764", pants: "#383532", boot: "#262320",
+          apron: "#9D8E79", outfitAccent: "#6E6151"
+        },
+        style: {
+          eyeStyle: "comic", noseStyle: "pointed", hairStyle: "slick",
+          hatStyle: "fedora", outfitStyle: "trenchcoat", glasses: "none", mustache: "bushy"
+        }
+      },
+      bot: {
+        id: "bot",
+        name: "Scrap Bot",
+        proportions: {
+          spineLen: 0.68, neckLen: 0.14, shoulderW: 0.34, hipW: 0.19,
+          upperArmL: 0.42, foreArmL: 0.38, upperArmR: 0.42, foreArmR: 0.38,
+          thighLen: 0.44, shinLen: 0.44, armRadius: 0.10, legRadius: 0.11, headScale: 1.02
+        },
+        palette: {
+          skin: "#C9D4DA", skinShadow: "#8E9BA3", ink: "#1E2226",
+          hair: "#7B8A94", hairShadow: "#525E66",
+          shirt: "#7BA7BC", shirtTorso: "#5F8BA1", collar: "#4A6675",
+          cuff: "#48545C", pants: "#4F5A61", boot: "#31383D",
+          apron: "#8CA2AE", outfitAccent: "#F2B649"
+        },
+        style: {
+          eyeStyle: "visor", noseStyle: "plate", hairStyle: "antenna",
+          hatStyle: "none", outfitStyle: "armor", glasses: "none", mustache: "none"
+        }
+      }
+    };
+
+    // =========================================================================
+    // 3. STATE & PRESETS (MATCHING 2D DRIVER SCHEMA)
+    // =========================================================================
+    const BASE_STATE = {
+      character: "artist",
+      characterOverrides: {},
+      root: { x: 0, y: 0, z: 0, rotation: 0, scale: 1 },
+      torso: { lean: -2, squash: 1, turn: 0.14 },
+      head: { tilt: -3, turn: 0.18 },
+      armL: {
+        mode: "fk", shoulderAngle: 140, elbowAngle: -96, swingZ: 0,
+        handPose: "hip"
+      },
+      armR: {
+        mode: "fk", shoulderAngle: -38, elbowAngle: -10, swingZ: 12,
+        handPose: "fist"
+      },
+      legL: {
+        mode: "fk", hipAngle: 100, kneeAngle: 4, footAngle: 0, strideZ: 0, targetY: 0
+      },
+      legR: {
+        mode: "fk", hipAngle: 80, kneeAngle: -4, footAngle: 0, strideZ: 0, targetY: 0
+      },
+      face: {
+        browAnger: 1.0, browHeight: 0,
+        eyeOpenL: 1.05, eyeOpenR: 1.05, eyeSquint: 0.08,
+        gazeX: 0.35, gazeY: -0.2,
+        mouthOpen: 0.92, mouthCurve: -0.68, mouthWidth: 1.0,
+        tongueOut: 0.85, noseBlush: 1.0, eyeBags: 1.0, sweatDrops: 1.0
+      },
+      cloth: {
+        apronBillow: 0, apronLift: 0, hairWildness: 1.0, beretLift: 0, beretTilt: 0
+      },
+      animation: {
+        mode: "none", speed: 1.0, intensity: 1.0, transitionMs: 420, keyframes: []
+      },
+      scene: {
+        showGroundLine: true, groundY: 0, motionLines: "rightSwoosh"
+      }
+    };
+
+    const PRESETS = {
+      angry: deepClone(BASE_STATE),
+      laughing: deepMerge(BASE_STATE, {
+        torso: { lean: -8, squash: 1.02, turn: 0.08 },
+        head: { tilt: -14, turn: 0.12 },
+        armL: { shoulderAngle: 128, elbowAngle: -88, handPose: "hip" },
+        armR: { shoulderAngle: 20, elbowAngle: -105, swingZ: 25, handPose: "open" },
+        face: {
+          browAnger: -0.25, browHeight: 0.55, eyeOpenL: 0.4, eyeOpenR: 0.4, eyeSquint: 0.9,
+          gazeX: 0.1, gazeY: -0.1, mouthOpen: 0.95, mouthCurve: 1.0, mouthWidth: 1.15,
+          tongueOut: 0.7, noseBlush: 1.15, eyeBags: 0.35, sweatDrops: 0.3
+        },
+        cloth: { beretLift: 0.12, beretTilt: -6, hairWildness: 1.08 },
+        animation: { mode: "laugh", speed: 1.2, intensity: 1.0, transitionMs: 400 },
+        scene: { motionLines: "none" }
+      }),
+      walking: deepMerge(BASE_STATE, {
+        root: { scale: 0.95 },
+        torso: { lean: 5, squash: 1, turn: 0.78 },
+        head: { tilt: 2, turn: 0.84 },
+        armL: { handPose: "relaxed" },
+        armR: { handPose: "relaxed" },
+        face: {
+          browAnger: 0.0, browHeight: 0.1, eyeOpenL: 0.95, eyeOpenR: 0.95, eyeSquint: 0.05,
+          gazeX: 0.3, gazeY: 0, mouthOpen: 0.04, mouthCurve: 0.4, tongueOut: 0,
+          noseBlush: 0.22, eyeBags: 0.45, sweatDrops: 0
+        },
+        animation: { mode: "walk", speed: 1.0, intensity: 1.0, transitionMs: 420 },
+        scene: { motionLines: "none" }
+      }),
+      running: deepMerge(BASE_STATE, {
+        root: { scale: 0.95 },
+        torso: { lean: 22, squash: 0.97, turn: 0.88 },
+        head: { tilt: -10, turn: 0.92 },
+        armL: { handPose: "fist" },
+        armR: { handPose: "fist" },
+        face: {
+          browAnger: 0.75, eyeOpenL: 1.0, eyeOpenR: 1.0, eyeSquint: 0.25,
+          gazeX: 0.35, gazeY: 0, mouthOpen: 0.68, mouthCurve: -0.35, tongueOut: 0.4,
+          noseBlush: 1.15, sweatDrops: 0.9
+        },
+        cloth: { apronBillow: -0.55, apronLift: 0.42, hairWildness: 1.32, beretTilt: -10 },
+        animation: { mode: "run", speed: 1.25, intensity: 1.05, transitionMs: 380 },
+        scene: { motionLines: "speedLines" }
+      }),
+      lying: deepMerge(BASE_STATE, {
+        root: { x: 0.35, y: 0.18, rotation: -88, scale: 0.94 },
+        torso: { lean: 4, squash: 0.98, turn: 0.1 },
+        head: { tilt: 14, turn: 0.15 },
+        armL: { shoulderAngle: 112, elbowAngle: -42, swingZ: 8, handPose: "relaxed" },
+        armR: { shoulderAngle: -165, elbowAngle: 45, swingZ: -10, handPose: "open" },
+        legL: { hipAngle: 98, kneeAngle: -14, footAngle: 18 },
+        legR: { hipAngle: 82, kneeAngle: 12, footAngle: -12 },
+        face: {
+          browAnger: -0.2, browHeight: -0.1, eyeOpenL: 0.08, eyeOpenR: 0.08, eyeSquint: 0,
+          mouthOpen: 0.22, mouthCurve: 0.15, tongueOut: 0, noseBlush: 0.85, eyeBags: 0.7, sweatDrops: 0
+        },
+        cloth: { apronBillow: 0.25, apronLift: 0.1, hairWildness: 0.9, beretTilt: 6 },
+        animation: { mode: "breathe", speed: 0.8, intensity: 0.7, transitionMs: 550 },
+        scene: { motionLines: "none" }
+      }),
+      shocked: deepMerge(BASE_STATE, {
+        torso: { lean: -10, squash: 1.07, turn: -0.05 },
+        head: { tilt: -6, turn: -0.05 },
+        armL: { shoulderAngle: 168, elbowAngle: 35, swingZ: 20, handPose: "open" },
+        armR: { shoulderAngle: 12, elbowAngle: -45, swingZ: 20, handPose: "open" },
+        face: {
+          browAnger: -0.45, browHeight: 1.0, eyeOpenL: 1.3, eyeOpenR: 1.3, eyeSquint: 0,
+          gazeX: 0, gazeY: 0, mouthOpen: 1.0, mouthCurve: -0.25, mouthWidth: 0.85,
+          tongueOut: 0.4, noseBlush: 0.6, eyeBags: 0.6, sweatDrops: 1.0
+        },
+        cloth: { beretLift: 0.85, beretTilt: -10, hairWildness: 1.45, apronLift: 0.25 },
+        animation: { mode: "rageShake", speed: 1.2, intensity: 0.4, transitionMs: 260 },
+        scene: { motionLines: "actionBurst" }
+      }),
+      thinking: deepMerge(BASE_STATE, {
+        torso: { lean: 4, squash: 1, turn: -0.22 },
+        head: { tilt: 9, turn: -0.25 },
+        armL: { shoulderAngle: 138, elbowAngle: -96, swingZ: 0, handPose: "hip" },
+        armR: { shoulderAngle: 15, elbowAngle: -130, swingZ: 48, handPose: "fist" },
+        face: {
+          browAnger: 0.35, browHeight: 0.25, eyeOpenL: 0.72, eyeOpenR: 0.98, eyeSquint: 0.2,
+          gazeX: -0.45, gazeY: -0.55, mouthOpen: 0.04, mouthCurve: -0.2, tongueOut: 0,
+          noseBlush: 0.65, eyeBags: 0.85, sweatDrops: 0
+        },
+        cloth: { beretTilt: 5, hairWildness: 0.92 },
+        animation: { mode: "breathe", speed: 0.7, intensity: 0.6, transitionMs: 450 },
+        scene: { motionLines: "none" }
+      })
+    };
+
+    function resolveCharacter(state) {
+      const id = state.character && CHARACTERS[state.character] ? state.character : "artist";
+      const baseChar = CHARACTERS[id];
+      return state.characterOverrides && Object.keys(state.characterOverrides).length > 0
+        ? deepMerge(baseChar, state.characterOverrides)
+        : deepClone(baseChar);
+    }
+
+    // =========================================================================
+    // 4. PROCEDURAL ANIMATION DRIVER (RELAXED 97% STRIDE + TRUE SPRINT!)
+    // =========================================================================
+    function applyProceduralAnimation(base, char, t) {
+      const s = deepClone(base);
+      const anim = s.animation || {};
+      const mode = anim.mode || "none";
+      const spd = anim.speed ?? 1;
+      const amp = anim.intensity ?? 1;
+      const phase = t * spd;
+      const legReach = char.proportions.thighLen + char.proportions.shinLen;
+
+      if (mode === "walk") {
+        const w = phase * 4.6;
+        // Relaxed natural stride: standing leg straightens ~97% under weight!
+        const strideZ = Math.min(0.46 * amp, legReach * 0.44);
+        const liftY = Math.min(0.18 * amp, legReach * 0.17);
+
+        const lSin = Math.sin(w), lCos = Math.cos(w);
+        const rSin = Math.sin(w + Math.PI), rCos = Math.cos(w + Math.PI);
+
+        // Inverted-pendulum bob: tallest at passing (cos=±1), slightly lower at wide contact
+        const bobY = Math.cos(w * 2) * 0.025 * amp;
+        s.root.y += bobY;
+
+        s.torso.lean += Math.sin(w * 2) * 1.5 * amp;
+        s.torso.pelvisYaw = Math.sin(w) * 7 * amp;
+        s.torso.chestYaw = -Math.sin(w) * 9 * amp;
+        s.head.tilt += Math.sin(w * 2 - 0.5) * 1.8 * amp;
+
+        const calcWalkFoot = (sinV, cosV) => {
+          const swing = cosV > 0;
+          let y = 0;
+          let footAngle = 0;
+          if (swing) {
+            y = cosV * liftY;
+            footAngle = -sinV * 12 + cosV * 5;
+          } else {
+            const heelStrike = Math.max(0, (sinV - 0.55) / 0.45);
+            const toeOff = Math.max(0, (-sinV - 0.55) / 0.45);
+            footAngle = -heelStrike * 14 + toeOff * 18;
+            y = heelStrike * 0.02 + toeOff * 0.04;
+          }
+          return { strideZ: sinV * strideZ, targetY: y, footAngle };
+        };
+
+        const lk = calcWalkFoot(lSin, lCos);
+        s.legL.mode = "ik";
+        s.legL.strideZ = lk.strideZ;
+        s.legL.targetY = lk.targetY;
+        s.legL.footAngle = lk.footAngle;
+
+        const rk = calcWalkFoot(rSin, rCos);
+        s.legR.mode = "ik";
+        s.legR.strideZ = rk.strideZ;
+        s.legR.targetY = rk.targetY;
+        s.legR.footAngle = rk.footAngle;
+
+        // Natural relaxed arm swing along Z (sagittal plane)
+        s.armL.mode = "fk";
+        s.armL.shoulderAngle = 98;
+        s.armL.swingZ = rSin * 30 * amp;
+        s.armL.elbowAngle = -14 - Math.max(0, rSin) * 18;
+
+        s.armR.mode = "fk";
+        s.armR.shoulderAngle = 82;
+        s.armR.swingZ = lSin * 30 * amp;
+        s.armR.elbowAngle = 14 + Math.max(0, lSin) * 18;
+
+        s.cloth.apronBillow = -0.1 + Math.sin(w * 2) * 0.07 * amp;
+      }
+      else if (mode === "run") {
+        const w = phase * 7.8;
+        const strideZ = Math.min(0.68 * amp, legReach * 0.66);
+        const liftY = Math.min(0.32 * amp, legReach * 0.31);
+        // Real sprint bounce + airborne flight lift!
+        const bounceY = Math.max(-0.04, -Math.cos(w * 2) * 0.09) * amp;
+        s.root.y += bounceY;
+
+        s.torso.lean += 4 + Math.sin(w * 2) * 3.0 * amp;
+        s.torso.pelvisYaw = Math.sin(w) * 10 * amp;
+        s.torso.chestYaw = -Math.sin(w) * 14 * amp;
+        s.head.tilt += Math.cos(w * 2) * 2.5 * amp;
+
+        const lSin = Math.sin(w), lCos = Math.cos(w);
+        const rSin = Math.sin(w + Math.PI), rCos = Math.cos(w + Math.PI);
+
+        s.legL.mode = "ik";
+        s.legL.strideZ = lSin * strideZ;
+        s.legL.targetY = Math.max(0, lCos) * liftY;
+        s.legL.footAngle = -lSin * 24 + Math.max(0, lCos) * 10;
+
+        s.legR.mode = "ik";
+        s.legR.strideZ = rSin * strideZ;
+        s.legR.targetY = Math.max(0, rCos) * liftY;
+        s.legR.footAngle = -rSin * 24 + Math.max(0, rCos) * 10;
+
+        s.armL.mode = "fk";
+        s.armL.shoulderAngle = 98;
+        s.armL.swingZ = rSin * 54 * amp;
+        s.armL.elbowAngle = -85;
+
+        s.armR.mode = "fk";
+        s.armR.shoulderAngle = 82;
+        s.armR.swingZ = lSin * 54 * amp;
+        s.armR.elbowAngle = 85;
+
+        s.cloth.apronBillow = -0.58 + Math.sin(w * 2) * 0.14 * amp;
+        s.cloth.apronLift = 0.42 + Math.abs(Math.sin(w)) * 0.2;
+      }
+      else if (mode === "laugh") {
+        const w = phase * 11.5;
+        s.root.y += Math.sin(w) * 0.03 * amp;
+        s.torso.lean += Math.sin(w * 0.5) * 4 * amp;
+        s.head.tilt += Math.sin(w) * 5.5 * amp;
+        s.face.mouthOpen = clamp(s.face.mouthOpen + Math.sin(w) * 0.14 * amp, 0.4, 1.0);
+        s.armR.shoulderAngle += Math.sin(w) * 8 * amp;
+        s.armR.elbowAngle += Math.cos(w) * 7 * amp;
+        s.cloth.beretLift += Math.max(0, Math.sin(w)) * 0.18 * amp;
+      }
+      else if (mode === "breathe") {
+        const w = phase * 2.2;
+        s.torso.squash += Math.sin(w) * 0.025 * amp;
+        s.head.tilt += Math.sin(w - 0.5) * 1.8 * amp;
+        s.armL.shoulderAngle += Math.sin(w) * 2 * amp;
+        s.armR.shoulderAngle -= Math.sin(w) * 2 * amp;
+      }
+      else if (mode === "jump") {
+        const w = phase * 4.5;
+        s.root.y += Math.abs(Math.sin(w)) * 0.45 * amp;
+        s.torso.squash = 1 + Math.sin(w * 2) * 0.06 * amp;
+        s.armL.shoulderAngle = -140 + Math.sin(w) * 20;
+        s.armR.shoulderAngle = -40 - Math.sin(w) * 20;
+        s.cloth.apronLift = 0.2 + Math.abs(Math.sin(w)) * 0.45;
+        s.cloth.beretLift = Math.abs(Math.sin(w)) * 0.35;
+      }
+      else if (mode === "rageShake") {
+        const w = phase * 28;
+        s.root.x += Math.sin(w) * 0.025 * amp;
+        s.root.y += Math.cos(w * 1.3) * 0.02 * amp;
+        s.head.tilt += Math.sin(w * 0.9) * 3.0 * amp;
+        s.armR.shoulderAngle += Math.sin(w * 1.1) * 5 * amp;
+      }
+      else if (mode === "customKeyframes" && Array.isArray(anim.keyframes) && anim.keyframes.length >= 2) {
+        const kfs = [...anim.keyframes].sort((a, b) => a.time - b.time);
+        const totalDur = kfs[kfs.length - 1].time || 1;
+        const localT = (phase % totalDur + totalDur) % totalDur;
+        let k0 = kfs[0], k1 = kfs[kfs.length - 1];
+        for (let i = 0; i < kfs.length - 1; i++) {
+          if (localT >= kfs[i].time && localT <= kfs[i + 1].time) { k0 = kfs[i]; k1 = kfs[i + 1]; break; }
+        }
+        const segDur = (k1.time - k0.time) || 1;
+        const segT = smoothstep(clamp((localT - k0.time) / segDur, 0, 1));
+        return lerpState(deepMerge(s, k0.state || {}), deepMerge(s, k1.state || {}), segT);
+      }
+
+      return s;
+    }
+
+    // =========================================================================
+    // 5. THREE.JS SCENE, CEL-SHADED MATERIALS & INVERTED-HULL INK OUTLINES
+    // =========================================================================
+    const canvas = document.getElementById("glCanvas");
+    const paperFrame = document.getElementById("paperFrame");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#FCF7EE");
+
+    const camera = new THREE.PerspectiveCamera(34, 390 / 500, 0.1, 40);
+    camera.position.set(0.55, 1.35, 5.2);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.target.set(0, 1.15, 0);
+    controls.minDistance = 2.0;
+    controls.maxDistance = 10.0;
+    controls.maxPolarAngle = Math.PI * 0.54;
+
+    const CAM_PRESETS = {
+      threeQuarter: { pos: [0.65, 1.35, 5.1], target: [0, 1.15, 0] },
+      side:         { pos: [4.8, 1.25, 0.25], target: [0, 1.15, 0] },
+      front:        { pos: [0, 1.30, 5.15], target: [0, 1.15, 0] },
+      dramatic:     { pos: [1.45, 0.55, 3.85], target: [0, 1.22, 0] }
+    };
+
+    // Crisp comic lighting
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xc9bfb0, 1.15);
+    scene.add(hemiLight);
+    const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.45);
+    keyLight.position.set(2.5, 4.5, 3.5);
+    scene.add(keyLight);
+
+    // 3-tone stepped gradient map for clean cartoon cel-shading
+    const toonGradData = new Uint8Array([155, 155, 155, 255, 222, 222, 222, 255, 255, 255, 255, 255]);
+    const toonGrad = new THREE.DataTexture(toonGradData, 3, 1, THREE.RGBAFormat);
+    toonGrad.minFilter = THREE.NearestFilter;
+    toonGrad.magFilter = THREE.NearestFilter;
+    toonGrad.needsUpdate = true;
+
+    // Ground horizon line & soft ground shadow oval
+    const floorGroup = new THREE.Group();
+    scene.add(floorGroup);
+
+    const shadowGeo = new THREE.CircleGeometry(0.46, 32);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({ color: "#DFD7C8", transparent: true, opacity: 0.72 });
+    const groundShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    groundShadow.position.y = 0.002;
+    floorGroup.add(groundShadow);
+
+    const groundLineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-8, 0.001, -0.45),
+      new THREE.Vector3(8, 0.001, -0.45)
+    ]);
+    const groundLineMat = new THREE.LineBasicMaterial({ color: "#24211F" });
+    const groundLine = new THREE.Line(groundLineGeo, groundLineMat);
+    floorGroup.add(groundLine);
+
+    function makeToonMat(colorHex) {
+      return new THREE.MeshToonMaterial({ color: new THREE.Color(colorHex), gradientMap: toonGrad });
+    }
+
+    function makeOutlineMat(inkHex, width = 0.017) {
+      return new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(inkHex) },
+          uWidth: { value: width }
+        },
+        vertexShader: `
+          uniform float uWidth;
+          void main() {
+            vec3 pos = position + normalize(normal) * uWidth;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          void main() {
+            gl_FragColor = vec4(uColor, 1.0);
+          }
+        `,
+        side: THREE.BackSide
+      });
+    }
+
+    function addOutlinedMesh(parent, geo, fillHex, inkHex, outlineW = 0.016) {
+      const grp = new THREE.Group();
+      const fill = new THREE.Mesh(geo, makeToonMat(fillHex));
+      grp.add(fill);
+      if (outlineW > 0) {
+        const outline = new THREE.Mesh(geo, makeOutlineMat(inkHex, outlineW));
+        grp.add(outline);
+      }
+      parent.add(grp);
+      return grp;
+    }
+
+    // =========================================================================
+    // 6. HYBRID 2D-ON-3D COMIC FACE PAINTER
+    // =========================================================================
+    const faceCanvas = document.createElement("canvas");
+    faceCanvas.width = 512;
+    faceCanvas.height = 512;
+    const fCtx = faceCanvas.getContext("2d");
+    const faceTex = new THREE.CanvasTexture(faceCanvas);
+    faceTex.colorSpace = THREE.SRGBColorSpace;
+    let lastFaceKey = "";
+
+    function updateFaceCanvas(fc, char) {
+      const pal = char.palette;
+      const st = char.style;
+      const key = JSON.stringify([fc, char.id, st.eyeStyle, pal.ink]);
+      if (key === lastFaceKey) return;
+      lastFaceKey = key;
+
+      const W = 512, H = 512;
+      fCtx.clearRect(0, 0, W, H);
+
+      // Blush on nose-bridge & cheeks
+      const blushAlpha = clamp(fc.noseBlush ?? 0, 0, 1.5);
+      if (blushAlpha > 0.02) {
+        const grad = fCtx.createRadialGradient(256, 255, 8, 256, 255, 92);
+        grad.addColorStop(0, `rgba(223, 126, 139, ${0.72 * Math.min(1, blushAlpha)})`);
+        grad.addColorStop(0.6, `rgba(229, 152, 162, ${0.38 * Math.min(1, blushAlpha)})`);
+        grad.addColorStop(1, "rgba(229, 152, 162, 0)");
+        fCtx.fillStyle = grad;
+        fCtx.fillRect(150, 160, 212, 190);
+      }
+
+      const eyeLX = 186, eyeRX = 326, eyeY = 232;
+      const drawEye = (cx, cy, openVal, squintVal) => {
+        const open = clamp(openVal, 0, 1.35);
+        const sq = clamp(squintVal, 0, 1);
+        fCtx.strokeStyle = pal.ink;
+        fCtx.lineWidth = 10;
+        fCtx.lineCap = "round";
+
+        if (st.eyeStyle === "visor") {
+          const h = Math.max(8, 36 * open * (1 - sq * 0.4));
+          fCtx.fillStyle = "#232B30";
+          fCtx.beginPath();
+          fCtx.roundRect(cx - 50, cy - h, 100, h * 2, 14);
+          fCtx.fill();
+          fCtx.stroke();
+          fCtx.fillStyle = "#63E2F5";
+          fCtx.beginPath();
+          fCtx.arc(cx + clamp(fc.gazeX, -1, 1) * 24, cy + clamp(fc.gazeY, -1, 1) * 12, 14, 0, Math.PI * 2);
+          fCtx.fill();
+          return;
+        }
+
+        if (open < 0.16) {
+          fCtx.beginPath();
+          fCtx.moveTo(cx - 38, cy + 6);
+          fCtx.quadraticCurveTo(cx, cy + 28, cx + 38, cy + 4);
+          fCtx.stroke();
+          return;
+        }
+        if (sq > 0.65 && fc.mouthCurve > 0.25) {
+          fCtx.beginPath();
+          fCtx.moveTo(cx - 38, cy + 12);
+          fCtx.quadraticCurveTo(cx, cy - 34, cx + 38, cy + 10);
+          fCtx.stroke();
+          return;
+        }
+
+        const rx = 40;
+        const ry = 44 * open * (1 - sq * 0.42);
+        fCtx.fillStyle = "#FFFFFF";
+        fCtx.beginPath();
+        fCtx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        fCtx.fill();
+        fCtx.stroke();
+
+        // Pupil
+        const px = cx + clamp(fc.gazeX, -1, 1) * (rx * 0.44);
+        const py = cy + clamp(fc.gazeY, -1, 1) * (ry * 0.42);
+        fCtx.fillStyle = "#1C1A19";
+        fCtx.beginPath();
+        fCtx.arc(px, py, 11, 0, Math.PI * 2);
+        fCtx.fill();
+      };
+
+      // Eye bags
+      const bagAlpha = clamp(fc.eyeBags ?? 0, 0, 1.5);
+      if (bagAlpha > 0.05 && st.eyeStyle !== "visor") {
+        fCtx.fillStyle = `rgba(82, 78, 74, ${0.42 * Math.min(1, bagAlpha)})`;
+        for (const [ex, ey] of [[eyeLX, eyeY], [eyeRX, eyeY]]) {
+          fCtx.beginPath();
+          fCtx.ellipse(ex, ey + 44, 34, 10, 0, 0, Math.PI);
+          fCtx.fill();
+        }
+      }
+
+      drawEye(eyeLX, eyeY, fc.eyeOpenL, fc.eyeSquint);
+      drawEye(eyeRX, eyeY, fc.eyeOpenR, fc.eyeSquint);
+
+      // Eyebrows & anger furrow
+      const anger = clamp(fc.browAnger, -1, 1);
+      const bH = clamp(fc.browHeight, -1, 1) * -32;
+      const drawBrow = (x0, y0, x1, y1, thickness = 16) => {
+        fCtx.fillStyle = pal.ink;
+        fCtx.beginPath();
+        fCtx.moveTo(x0, y0 - thickness * 0.4);
+        fCtx.quadraticCurveTo((x0 + x1) / 2, Math.min(y0, y1) - 18, x1, y1 - thickness * 0.35);
+        fCtx.lineTo(x1, y1 + thickness * 0.45);
+        fCtx.quadraticCurveTo((x0 + x1) / 2, Math.min(y0, y1) - 4, x0, y0 + thickness * 0.45);
+        fCtx.closePath();
+        fCtx.fill();
+      };
+      drawBrow(eyeLX - 56, eyeY - 72 - anger * 8 + bH, eyeLX + 42, eyeY - 48 + anger * 24 + bH);
+      drawBrow(eyeRX - 42, eyeY - 48 + anger * 24 + bH, eyeRX + 56, eyeY - 72 - anger * 8 + bH);
+
+      if (anger > 0.35) {
+        fCtx.strokeStyle = pal.ink;
+        fCtx.lineWidth = 6;
+        fCtx.beginPath();
+        fCtx.moveTo(256, eyeY - 68 + bH);
+        fCtx.lineTo(256, eyeY - 38 + bH);
+        fCtx.moveTo(234, eyeY - 78 + bH);
+        fCtx.lineTo(244, eyeY - 60 + bH);
+        fCtx.moveTo(278, eyeY - 78 + bH);
+        fCtx.lineTo(268, eyeY - 60 + bH);
+        fCtx.stroke();
+      }
+
+      // Mouth
+      const mCX = 256, mCY = 368;
+      const mW = 86 * (fc.mouthWidth ?? 1);
+      const mOpen = clamp(fc.mouthOpen, 0, 1);
+      const mCurve = clamp(fc.mouthCurve, -1, 1);
+      const drop = -mCurve * 26;
+      const lx = mCX - mW, rx = mCX + mW;
+      const ly = mCY + drop * 0.65, ry = mCY + drop * 0.65;
+
+      fCtx.strokeStyle = pal.ink;
+      fCtx.lineWidth = 10;
+      fCtx.lineJoin = "round";
+
+      if (mOpen < 0.08) {
+        fCtx.beginPath();
+        fCtx.moveTo(lx, ly);
+        fCtx.quadraticCurveTo(mCX, mCY - mCurve * 20, rx, ry);
+        fCtx.stroke();
+      } else {
+        const topY = mCY - 38 - mCurve * 8 - mOpen * 16;
+        const botY = mCY + 14 + mOpen * 78 + mCurve * 20;
+
+        fCtx.save();
+        fCtx.beginPath();
+        fCtx.moveTo(lx, ly);
+        fCtx.bezierCurveTo(lx + 24, topY, rx - 24, topY, rx, ry);
+        fCtx.bezierCurveTo(rx + 6, botY - 18, mCX + 26, botY, mCX, botY);
+        fCtx.bezierCurveTo(mCX - 26, botY, lx - 6, botY - 18, lx, ly);
+        fCtx.closePath();
+
+        fCtx.fillStyle = "#2D2826";
+        fCtx.fill();
+        fCtx.clip();
+
+        // Top teeth
+        fCtx.fillStyle = "#EFE9DD";
+        fCtx.fillRect(lx, topY - 12, mW * 2, 38);
+
+        // Tongue
+        const tAmt = clamp(fc.tongueOut, 0, 1);
+        if (tAmt > 0.05) {
+          fCtx.fillStyle = "#E08B95";
+          fCtx.beginPath();
+          fCtx.ellipse(mCX + 12, botY - 8 * tAmt, 42, 24 * tAmt, 0, 0, Math.PI * 2);
+          fCtx.fill();
+          fCtx.lineWidth = 6;
+          fCtx.stroke();
+        }
+        fCtx.restore();
+
+        // Mouth outline
+        fCtx.beginPath();
+        fCtx.moveTo(lx, ly);
+        fCtx.bezierCurveTo(lx + 24, topY, rx - 24, topY, rx, ry);
+        fCtx.bezierCurveTo(rx + 6, botY - 18, mCX + 26, botY, mCX, botY);
+        fCtx.bezierCurveTo(mCX - 26, botY, lx - 6, botY - 18, lx, ly);
+        fCtx.closePath();
+        fCtx.lineWidth = 10;
+        fCtx.stroke();
+      }
+
+      // Cheek creases
+      fCtx.strokeStyle = pal.ink;
+      fCtx.lineWidth = 5.5;
+      fCtx.beginPath();
+      fCtx.moveTo(lx - 18, ly - 24);
+      fCtx.quadraticCurveTo(lx - 28, ly + 18, lx - 6, ly + 48);
+      fCtx.stroke();
+
+      faceTex.needsUpdate = true;
+    }
+
+    // =========================================================================
+    // 7. PROCEDURAL 3D CHARACTER RIG BUILDER
+    // =========================================================================
+    let rigNodes = null;
+    let builtCharKey = "";
+    const characterRoot = new THREE.Group();
+    scene.add(characterRoot);
+
+    function createHandMesh(pose, pal) {
+      const grp = new THREE.Group();
+      const palm = new THREE.SphereGeometry(0.085, 16, 12);
+      palm.scale(0.85, 1.05, 0.72);
+      addOutlinedMesh(grp, palm, pal.skin, pal.ink, 0.013);
+
+      const thumbGeo = new THREE.CapsuleGeometry(0.025, 0.055, 6, 10);
+      const thumb = addOutlinedMesh(grp, thumbGeo, pal.skin, pal.ink, 0.011);
+      thumb.position.set(0.03, -0.02, 0.065);
+      thumb.rotation.x = 0.5;
+
+      if (pose === "open") {
+        for (let i = -1.5; i <= 1.5; i += 1) {
+          const fGeo = new THREE.CapsuleGeometry(0.019, 0.075, 6, 8);
+          const fMesh = addOutlinedMesh(grp, fGeo, pal.skin, pal.ink, 0.01);
+          fMesh.position.set(0, -0.10, i * 0.032);
+          fMesh.rotation.x = i * 0.14;
+        }
+      } else if (pose === "point") {
+        const fGeo = new THREE.CapsuleGeometry(0.021, 0.09, 6, 8);
+        const fMesh = addOutlinedMesh(grp, fGeo, pal.skin, pal.ink, 0.01);
+        fMesh.position.set(0, -0.11, 0.03);
+      } else if (pose === "fist") {
+        grp.scale.set(1.06, 0.92, 1.06);
+      }
+      return grp;
+    }
+
+    function createBootMesh(pal, legR) {
+      const grp = new THREE.Group();
+      // Rounded ankle + toe box whose sole sits cleanly at y = -0.14
+      const shaft = new THREE.CylinderGeometry(legR * 0.94, legR * 0.98, 0.10, 16);
+      shaft.translate(0, -0.04, 0);
+      addOutlinedMesh(grp, shaft, pal.boot, pal.ink, 0.014);
+
+      const foot = new THREE.CapsuleGeometry(0.09, 0.14, 8, 14);
+      foot.rotateX(Math.PI / 2);
+      foot.scale(1.05, 0.72, 1.0);
+      foot.translate(0, -0.08, 0.065);
+      addOutlinedMesh(grp, foot, pal.boot, pal.ink, 0.015);
+      return grp;
+    }
+
+    function buildCharacter3D(char) {
+      const key = JSON.stringify([char.id, char.proportions, char.palette, char.style]);
+      if (key === builtCharKey && rigNodes) return rigNodes;
+      builtCharKey = key;
+
+      while (characterRoot.children.length) characterRoot.remove(characterRoot.children[0]);
+
+      const p = char.proportions;
+      const pal = char.palette;
+      const st = char.style;
+
+      const worldPivot = new THREE.Group();
+      characterRoot.add(worldPivot);
+
+      const pelvis = new THREE.Group();
+      worldPivot.add(pelvis);
+
+      // Torso pivot
+      const torsoPivot = new THREE.Group();
+      pelvis.add(torsoPivot);
+
+      // Base torso shape (tapered capsule)
+      const torsoLathePts = [
+        new THREE.Vector2(0.001, -0.06),
+        new THREE.Vector2(p.hipW * 1.15, -0.02),
+        new THREE.Vector2(p.hipW * 1.12, p.spineLen * 0.45),
+        new THREE.Vector2(p.shoulderW * 0.96, p.spineLen * 0.92),
+        new THREE.Vector2(0.14, p.spineLen + 0.02),
+        new THREE.Vector2(0.001, p.spineLen + 0.03)
+      ];
+      const torsoGeo = new THREE.LatheGeometry(torsoLathePts, 24);
+      addOutlinedMesh(torsoPivot, torsoGeo, pal.shirtTorso, pal.ink, 0.017);
+
+      // Outfit Layer (true 3D geometry!)
+      const outfitPivot = new THREE.Group();
+      torsoPivot.add(outfitPivot);
+      let skirtGroup = null;
+
+      if (st.outfitStyle === "trenchcoat") {
+        // Full 3D Trenchcoat wrapping torso + hips + upper thighs
+        const coatPts = [
+          new THREE.Vector2(0.001, -0.44),
+          new THREE.Vector2(p.hipW * 2.15, -0.42),
+          new THREE.Vector2(p.hipW * 1.75, -0.15),
+          new THREE.Vector2(p.hipW * 1.45, 0.14),
+          new THREE.Vector2(p.shoulderW * 0.98, p.spineLen * 0.88),
+          new THREE.Vector2(0.15, p.spineLen + 0.01),
+          new THREE.Vector2(0.001, p.spineLen + 0.02)
+        ];
+        const coatGeo = new THREE.LatheGeometry(coatPts, 26);
+        coatGeo.scale(0.95, 1, 0.88);
+        skirtGroup = addOutlinedMesh(outfitPivot, coatGeo, pal.apron, pal.ink, 0.018);
+
+        // Belt & gold buckle wrapping the waist in 3D
+        const beltGeo = new THREE.CylinderGeometry(p.hipW * 1.48, p.hipW * 1.52, 0.075, 24);
+        beltGeo.scale(0.96, 1, 0.90);
+        beltGeo.translate(0, 0.12, 0);
+        addOutlinedMesh(skirtGroup, beltGeo, "#453E38", pal.ink, 0.012);
+
+        const buckleGeo = new THREE.BoxGeometry(0.09, 0.09, 0.04);
+        const buckle = addOutlinedMesh(skirtGroup, buckleGeo, "#D5B25C", pal.ink, 0.01);
+        buckle.position.set(0, 0.12, p.hipW * 1.38);
+
+        // Front lapel V & center seam line
+        const seamPts = [
+          new THREE.Vector3(-0.08, p.spineLen - 0.02, 0.22),
+          new THREE.Vector3(0, p.spineLen - 0.16, 0.25),
+          new THREE.Vector3(0.08, p.spineLen - 0.02, 0.22)
+        ];
+        const seamLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(seamPts),
+          new THREE.LineBasicMaterial({ color: pal.ink })
+        );
+        outfitPivot.add(seamLine);
+        const placketPts = [
+          new THREE.Vector3(0, p.spineLen - 0.16, 0.25),
+          new THREE.Vector3(0, 0.14, p.hipW * 1.36),
+          new THREE.Vector3(0, -0.41, p.hipW * 1.92)
+        ];
+        outfitPivot.add(new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(placketPts),
+          new THREE.LineBasicMaterial({ color: pal.ink })
+        ));
+      } else if (st.outfitStyle === "apron") {
+        // Bib + curved 3D apron front skirt + straps + pocket
+        const bibGeo = new THREE.BoxGeometry(0.36, 0.34, 0.06);
+        const bib = addOutlinedMesh(outfitPivot, bibGeo, pal.apron, pal.ink, 0.013);
+        bib.position.set(0, p.spineLen * 0.56, 0.21);
+
+        for (const sx of [-0.14, 0.14]) {
+          const strapGeo = new THREE.CapsuleGeometry(0.026, 0.26, 6, 10);
+          const strap = addOutlinedMesh(outfitPivot, strapGeo, pal.apron, pal.ink, 0.011);
+          strap.position.set(sx, p.spineLen * 0.88, 0.06);
+          strap.rotation.x = 0.55;
+        }
+
+        const skirtPts = [
+          new THREE.Vector2(p.hipW * 1.85, -0.44),
+          new THREE.Vector2(p.hipW * 1.55, -0.20),
+          new THREE.Vector2(p.hipW * 1.32, 0.06)
+        ];
+        const skirtGeo = new THREE.LatheGeometry(skirtPts, 20, -Math.PI * 0.38, Math.PI * 0.76);
+        skirtGeo.rotateY(Math.PI * 0.5);
+        skirtGroup = addOutlinedMesh(outfitPivot, skirtGeo, pal.apron, pal.ink, 0.016);
+        skirtGroup.position.set(0, 0.04, 0.02);
+
+        const pocketGeo = new THREE.BoxGeometry(0.18, 0.16, 0.04);
+        const pocket = addOutlinedMesh(skirtGroup, pocketGeo, pal.apron, pal.ink, 0.011);
+        pocket.position.set(-0.07, -0.16, 0.28);
+      } else if (st.outfitStyle === "armor") {
+        const chestGeo = new THREE.BoxGeometry(0.56, 0.48, 0.38);
+        const armor = addOutlinedMesh(outfitPivot, chestGeo, pal.apron, pal.ink, 0.016);
+        armor.position.set(0, p.spineLen * 0.52, 0);
+
+        const beltGeo = new THREE.BoxGeometry(0.58, 0.12, 0.40);
+        const belt = addOutlinedMesh(outfitPivot, beltGeo, pal.outfitAccent, pal.ink, 0.014);
+        belt.position.set(0, 0.14, 0);
+
+        const coreRing = addOutlinedMesh(outfitPivot, new THREE.CylinderGeometry(0.09, 0.09, 0.04, 20), "#2B343B", pal.ink, 0.01);
+        coreRing.rotation.x = Math.PI / 2;
+        coreRing.position.set(0, p.spineLen * 0.55, 0.20);
+        const coreGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 16), new THREE.MeshBasicMaterial({ color: "#63E2F5" }));
+        coreGlow.rotation.x = Math.PI / 2;
+        coreGlow.position.set(0, p.spineLen * 0.55, 0.205);
+        outfitPivot.add(coreGlow);
+      }
+
+      // Neck & Collar
+      const neckPivot = new THREE.Group();
+      neckPivot.position.set(0, p.spineLen, 0);
+      torsoPivot.add(neckPivot);
+
+      const neckGeo = new THREE.CylinderGeometry(0.105, 0.115, p.neckLen + 0.08, 16);
+      neckGeo.translate(0, p.neckLen * 0.5, 0);
+      addOutlinedMesh(neckPivot, neckGeo, pal.skin, pal.ink, 0.014);
+
+      if (st.outfitStyle === "apron" || st.outfitStyle === "tee") {
+        for (const sx of [-1, 1]) {
+          const flapGeo = new THREE.ConeGeometry(0.10, 0.20, 10);
+          flapGeo.scale(1, 1, 0.35);
+          const flap = addOutlinedMesh(neckPivot, flapGeo, pal.collar, pal.ink, 0.012);
+          flap.position.set(sx * 0.12, 0.02, 0.12);
+          flap.rotation.z = sx * -0.55;
+          flap.rotation.x = 0.45;
+        }
+      }
+
+      // Head
+      const headPivot = new THREE.Group();
+      headPivot.position.set(0, p.neckLen + 0.30 * p.headScale, 0);
+      neckPivot.add(headPivot);
+
+      const hs = p.headScale;
+      const headGroup = new THREE.Group();
+      headGroup.scale.set(hs, hs, hs);
+      headPivot.add(headGroup);
+
+      const headR = 0.33;
+      const headGeo = new THREE.SphereGeometry(headR, 28, 22);
+      headGeo.scale(0.95, 1.12, 0.92);
+      addOutlinedMesh(headGroup, headGeo, pal.skin, pal.ink, 0.018);
+
+      // Ears
+      for (const sx of [-1, 1]) {
+        const earGeo = new THREE.SphereGeometry(0.075, 14, 12);
+        earGeo.scale(0.65, 1.0, 0.5);
+        const ear = addOutlinedMesh(headGroup, earGeo, pal.skin, pal.ink, 0.013);
+        ear.position.set(sx * 0.305, -0.04, -0.02);
+      }
+
+      // Hybrid 2D-on-3D Face Shell
+      const faceShellGeo = new THREE.SphereGeometry(headR * 1.015, 32, 24, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.17, Math.PI * 0.66);
+      faceShellGeo.scale(0.95, 1.12, 0.92);
+      const faceMat = new THREE.MeshBasicMaterial({ map: faceTex, transparent: true, depthWrite: false });
+      const faceMesh = new THREE.Mesh(faceShellGeo, faceMat);
+      headGroup.add(faceMesh);
+
+      // 3D Nose
+      if (st.noseStyle === "pointed") {
+        const nGeo = new THREE.ConeGeometry(0.06, 0.20, 14);
+        nGeo.rotateX(Math.PI / 2);
+        const nose = addOutlinedMesh(headGroup, nGeo, pal.skin, pal.ink, 0.013);
+        nose.position.set(0, 0.01, 0.36);
+      } else if (st.noseStyle === "plate") {
+        const nGeo = new THREE.BoxGeometry(0.09, 0.11, 0.06);
+        const nose = addOutlinedMesh(headGroup, nGeo, "#6F7E87", pal.ink, 0.012);
+        nose.position.set(0, 0.01, 0.31);
+      } else {
+        const nGeo = new THREE.SphereGeometry(0.078, 16, 12);
+        nGeo.scale(0.95, 0.85, 1.25);
+        const nose = addOutlinedMesh(headGroup, nGeo, pal.skin, pal.ink, 0.014);
+        nose.position.set(0, 0.01, 0.32);
+      }
+
+      // 3D Mustache
+      if (st.mustache === "bushy") {
+        const mGeo = new THREE.CapsuleGeometry(0.048, 0.16, 8, 12);
+        mGeo.rotateZ(Math.PI / 2);
+        mGeo.scale(1, 0.85, 0.75);
+        const mush = addOutlinedMesh(headGroup, mGeo, pal.hair, pal.ink, 0.013);
+        mush.position.set(0, -0.075, 0.305);
+      } else if (st.mustache === "handlebar") {
+        const mGeo = new THREE.TorusGeometry(0.11, 0.025, 8, 18, Math.PI);
+        mGeo.rotateZ(Math.PI);
+        const mush = addOutlinedMesh(headGroup, mGeo, pal.ink, pal.ink, 0.006);
+        mush.position.set(0, -0.08, 0.305);
+      }
+
+      // 3D Glasses
+      if (st.glasses === "round" || st.glasses === "shades") {
+        const gGrp = new THREE.Group();
+        gGrp.position.set(0, 0.065, 0.315);
+        headGroup.add(gGrp);
+        for (const sx of [-0.11, 0.11]) {
+          if (st.glasses === "round") {
+            const rim = new THREE.TorusGeometry(0.085, 0.012, 8, 20);
+            const rMesh = new THREE.Mesh(rim, new THREE.MeshBasicMaterial({ color: pal.ink }));
+            rMesh.position.x = sx;
+            gGrp.add(rMesh);
+          } else {
+            const lens = new THREE.BoxGeometry(0.17, 0.11, 0.025);
+            const lMesh = new THREE.Mesh(lens, new THREE.MeshBasicMaterial({ color: "#181715" }));
+            lMesh.position.x = sx;
+            gGrp.add(lMesh);
+          }
+        }
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.018, 0.02), new THREE.MeshBasicMaterial({ color: pal.ink }));
+        gGrp.add(bridge);
+      }
+
+      // 3D Hair
+      const hairPivot = new THREE.Group();
+      headGroup.add(hairPivot);
+      if (st.hairStyle === "wild") {
+        const spikeOffsets = [
+          [-0.31, 0.14, -0.08, 0, 0, 1.05], [-0.35, 0.02, -0.10, 0, 0, 1.35], [-0.32, -0.10, -0.10, 0, 0, 1.65],
+          [0.31, 0.14, -0.08, 0, 0, -1.05], [0.35, 0.02, -0.10, 0, 0, -1.35], [0.32, -0.10, -0.10, 0, 0, -1.65],
+          [-0.16, 0.25, -0.24, -0.5, 0, 0.45], [0.16, 0.25, -0.24, -0.5, 0, -0.45], [0, 0.28, -0.26, -0.65, 0, 0]
+        ];
+        for (const [x, y, z, rx, ry, rz] of spikeOffsets) {
+          const sp = new THREE.ConeGeometry(0.11, 0.28, 10);
+          const m = addOutlinedMesh(hairPivot, sp, pal.hair, pal.ink, 0.014);
+          m.position.set(x, y, z);
+          m.rotation.set(rx, ry, rz);
+        }
+      } else if (st.hairStyle === "slick") {
+        const dome = new THREE.SphereGeometry(headR * 1.03, 22, 18, Math.PI * 0.72, Math.PI * 1.56, 0, Math.PI * 0.65);
+        dome.scale(0.95, 1.12, 0.92);
+        addOutlinedMesh(hairPivot, dome, pal.hair, pal.ink, 0.015);
+      } else if (st.hairStyle === "antenna") {
+        const rod = new THREE.CylinderGeometry(0.016, 0.016, 0.25, 10);
+        rod.translate(0, 0.46, 0);
+        addOutlinedMesh(hairPivot, rod, pal.ink, pal.ink, 0.004);
+        const bulb = new THREE.SphereGeometry(0.055, 14, 12);
+        const bMesh = addOutlinedMesh(hairPivot, bulb, pal.outfitAccent, pal.ink, 0.012);
+        bMesh.position.set(0, 0.60, 0);
+      }
+
+      // 3D Hats
+      const hatPivot = new THREE.Group();
+      headGroup.add(hatPivot);
+      if (st.hatStyle === "beret") {
+        const bGroup = new THREE.Group();
+        bGroup.position.set(-0.08, 0.34, -0.02);
+        bGroup.rotation.z = 0.28;
+        hatPivot.add(bGroup);
+        const beretGeo = new THREE.SphereGeometry(0.38, 24, 16);
+        beretGeo.scale(1.12, 0.38, 1.05);
+        addOutlinedMesh(bGroup, beretGeo, "#76726D", pal.ink, 0.016);
+        const stem = addOutlinedMesh(bGroup, new THREE.CylinderGeometry(0.018, 0.022, 0.09, 8), "#5C5854", pal.ink, 0.01);
+        stem.position.set(0, 0.16, 0);
+      } else if (st.hatStyle === "fedora") {
+        const fGroup = new THREE.Group();
+        fGroup.position.set(0, 0.27, 0);
+        fGroup.rotation.x = -0.06;
+        hatPivot.add(fGroup);
+        const crown = new THREE.CylinderGeometry(0.24, 0.30, 0.30, 22);
+        crown.translate(0, 0.15, 0);
+        addOutlinedMesh(fGroup, crown, "#46413C", pal.ink, 0.016);
+        const band = new THREE.CylinderGeometry(0.295, 0.305, 0.065, 22);
+        band.translate(0, 0.04, 0);
+        addOutlinedMesh(fGroup, band, "#24211E", pal.ink, 0.008);
+        const brim = new THREE.CylinderGeometry(0.49, 0.49, 0.032, 26);
+        brim.scale(0.96, 1, 1.08);
+        addOutlinedMesh(fGroup, brim, "#544E48", pal.ink, 0.015);
+      } else if (st.hatStyle === "cap") {
+        const cGroup = new THREE.Group();
+        cGroup.position.set(0, 0.25, 0);
+        hatPivot.add(cGroup);
+        const dome = new THREE.SphereGeometry(0.33, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.5);
+        addOutlinedMesh(cGroup, dome, "#C94E4E", pal.ink, 0.015);
+        const visor = new THREE.CylinderGeometry(0.30, 0.30, 0.03, 18, 1, false, -Math.PI * 0.35, Math.PI * 0.7);
+        visor.translate(0, 0.01, 0.18);
+        addOutlinedMesh(cGroup, visor, "#9E3838", pal.ink, 0.014);
+      } else if (st.hatStyle === "crown") {
+        const cr = new THREE.CylinderGeometry(0.29, 0.24, 0.22, 7);
+        cr.translate(0, 0.42, 0);
+        addOutlinedMesh(hatPivot, cr, "#F0C24B", pal.ink, 0.015);
+      }
+
+      // Arms builder (mounted cleanly on the SIDE of the torso!)
+      const buildArm = (sideSign) => {
+        const uLen = sideSign < 0 ? p.upperArmL : p.upperArmR;
+        const fLen = sideSign < 0 ? p.foreArmL : p.foreArmR;
+
+        const shoulderPivot = new THREE.Group();
+        shoulderPivot.position.set(sideSign * p.shoulderW, p.spineLen - 0.06, 0);
+        torsoPivot.add(shoulderPivot);
+
+        const uGeo = new THREE.CapsuleGeometry(p.armRadius, uLen - p.armRadius * 1.4, 8, 16);
+        uGeo.translate(0, -uLen * 0.5, 0);
+        addOutlinedMesh(shoulderPivot, uGeo, pal.shirt, pal.ink, 0.015);
+
+        const elbowPivot = new THREE.Group();
+        elbowPivot.position.set(0, -uLen, 0);
+        shoulderPivot.add(elbowPivot);
+
+        const fGeo = new THREE.CapsuleGeometry(p.armRadius * 0.88, fLen - p.armRadius * 1.2, 8, 16);
+        fGeo.translate(0, -fLen * 0.5, 0);
+        addOutlinedMesh(elbowPivot, fGeo, pal.shirt, pal.ink, 0.015);
+
+        const cuffGeo = new THREE.CylinderGeometry(p.armRadius * 0.98, p.armRadius * 1.02, 0.075, 16);
+        cuffGeo.translate(0, -fLen + 0.02, 0);
+        addOutlinedMesh(elbowPivot, cuffGeo, pal.cuff, pal.ink, 0.013);
+
+        const wristPivot = new THREE.Group();
+        wristPivot.position.set(0, -fLen, 0);
+        elbowPivot.add(wristPivot);
+
+        const hands = {
+          fist: createHandMesh("fist", pal),
+          open: createHandMesh("open", pal),
+          point: createHandMesh("point", pal),
+          hip: createHandMesh("fist", pal),
+          relaxed: createHandMesh("relaxed", pal)
+        };
+        Object.values(hands).forEach((h) => { h.visible = false; wristPivot.add(h); });
+        hands.relaxed.visible = true;
+
+        // Detective magnifying glass on R hand when fist
+        if (char.id === "detective" && sideSign > 0) {
+          const prop = new THREE.Group();
+          prop.position.set(0, -0.06, 0.08);
+          prop.rotation.x = 0.65;
+          const handle = addOutlinedMesh(prop, new THREE.CylinderGeometry(0.018, 0.018, 0.18, 10), "#5A422E", pal.ink, 0.008);
+          handle.position.y = 0.06;
+          const ring = addOutlinedMesh(prop, new THREE.TorusGeometry(0.11, 0.018, 8, 22), "#3A322C", pal.ink, 0.008);
+          ring.position.y = 0.25;
+          const lens = new THREE.Mesh(new THREE.CircleGeometry(0.10, 20), new THREE.MeshBasicMaterial({ color: "#CFE9F2", transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+          lens.position.y = 0.25;
+          prop.add(lens);
+          hands.fist.add(prop);
+        }
+
+        return { shoulderPivot, elbowPivot, wristPivot, hands };
+      };
+
+      const armL = buildArm(-1);
+      const armR = buildArm(1);
+
+      // Legs builder
+      const buildLeg = (sideSign) => {
+        const hipPivot = new THREE.Group();
+        hipPivot.position.set(sideSign * p.hipW, 0, 0);
+        pelvis.add(hipPivot);
+
+        const tGeo = new THREE.CapsuleGeometry(p.legRadius, p.thighLen - p.legRadius * 1.4, 8, 16);
+        tGeo.translate(0, -p.thighLen * 0.5, 0);
+        addOutlinedMesh(hipPivot, tGeo, pal.pants, pal.ink, 0.015);
+
+        const kneePivot = new THREE.Group();
+        kneePivot.position.set(0, -p.thighLen, 0);
+        hipPivot.add(kneePivot);
+
+        const sGeo = new THREE.CapsuleGeometry(p.legRadius * 0.92, p.shinLen - p.legRadius * 1.3, 8, 16);
+        sGeo.translate(0, -p.shinLen * 0.5, 0);
+        addOutlinedMesh(kneePivot, sGeo, pal.pants, pal.ink, 0.015);
+
+        const anklePivot = new THREE.Group();
+        anklePivot.position.set(0, -p.shinLen, 0);
+        kneePivot.add(anklePivot);
+
+        const boot = createBootMesh(pal, p.legRadius);
+        anklePivot.add(boot);
+
+        return { hipPivot, kneePivot, anklePivot };
+      };
+
+      const legL = buildLeg(-1);
+      const legR = buildLeg(1);
+
+      // Bone Debug Overlay
+      const boneGroup = new THREE.Group();
+      boneGroup.visible = false;
+      pelvis.add(boneGroup);
+      const spineLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, p.spineLen + p.neckLen, 0)]),
+        new THREE.LineBasicMaterial({ color: 0xe09248 })
+      );
+      boneGroup.add(spineLine);
+
+      rigNodes = {
+        worldPivot, pelvis, torsoPivot, skirtGroup, neckPivot, headPivot,
+        hairPivot, hatPivot, armL, armR, legL, legR, boneGroup
+      };
+      return rigNodes;
+    }
+
+    // =========================================================================
+    // 8. RIG POSE APPLICATOR & SPRING PHYSICS
+    // =========================================================================
+    const springState = {
+      prevHeadY: 1.8, prevRootZ: 0,
+      hairLag: 0, hairVel: 0,
+      beretLagY: 0, beretVelY: 0,
+      coatSway: 0, coatVel: 0
+    };
+    let physicsEnabled = true;
+    let showBones = false;
+
+    function applyStateToRig3D(state, char, dt) {
+      const nodes = buildCharacter3D(char);
+      const p = char.proportions;
+      const legReach = p.thighLen + p.shinLen;
+      const bootSoleOffset = 0.145;
+
+      // Update face canvas
+      updateFaceCanvas(state.face, char);
+
+      // Root scale & orientation (Lying down rotates worldPivot around Z)
+      const sc = state.root.scale || 1;
+      nodes.worldPivot.scale.setScalar(sc);
+      nodes.worldPivot.position.set(state.root.x || 0, state.root.y || 0, state.root.z || 0);
+      nodes.worldPivot.rotation.z = (state.root.rotation || 0) * DEG;
+
+      // Pelvis height keeps boots resting on floor y = 0 when upright
+      const baseHipHeight = legReach * 0.96 + bootSoleOffset;
+      nodes.pelvis.position.set(0, baseHipHeight, 0);
+      nodes.pelvis.rotation.y = (state.torso.turn || 0) * (Math.PI * 0.5) + ((state.torso.pelvisYaw || 0) * DEG);
+
+      // Torso lean & counter-yaw
+      const squash = state.torso.squash || 1;
+      nodes.torsoPivot.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+      nodes.torsoPivot.rotation.x = (state.torso.lean || 0) * DEG;
+      nodes.torsoPivot.rotation.y = (state.torso.chestYaw || 0) * DEG;
+
+      // Head turn relative to torso
+      const relHeadYaw = ((state.head.turn || 0) - (state.torso.turn || 0)) * (Math.PI * 0.45);
+      nodes.headPivot.rotation.set((state.head.tilt || 0) * DEG * 0.4, relHeadYaw, -(state.head.tilt || 0) * DEG);
+
+      // Spring Physics
+      const headWorldY = (state.root.y || 0) + baseHipHeight + p.spineLen + p.neckLen;
+      if (physicsEnabled && dt > 0 && dt < 0.1) {
+        const hvY = (headWorldY - springState.prevHeadY) / dt;
+        const targetLag = clamp(-hvY * 0.04, -0.08, 0.08);
+        springState.beretVelY += ((targetLag - springState.beretLagY) * 140 - springState.beretVelY * 11) * dt;
+        springState.beretLagY += springState.beretVelY * dt;
+        springState.hairVel += ((targetLag * 1.4 - springState.hairLag) * 110 - springState.hairVel * 10) * dt;
+        springState.hairLag += springState.hairVel * dt;
+        springState.prevHeadY = headWorldY;
+      } else {
+        springState.beretLagY = springState.hairLag = 0;
+      }
+
+      nodes.hatPivot.position.y = (state.cloth.beretLift || 0) * 0.14 + springState.beretLagY;
+      nodes.hatPivot.rotation.z = -(state.cloth.beretTilt || 0) * DEG;
+      const wild = state.cloth.hairWildness ?? 1;
+      nodes.hairPivot.scale.setScalar(wild);
+      nodes.hairPivot.position.y = springState.hairLag;
+
+      if (nodes.skirtGroup) {
+        nodes.skirtGroup.rotation.x = (state.cloth.apronBillow || 0) * 0.25;
+      }
+
+      // Arms (2D angles mapped cleanly into 3D side + sagittal swing!)
+      const poseArm = (armRig, cfg, sideSign) => {
+        const shRad = ((cfg.shoulderAngle ?? 90) - 90) * DEG;
+        const swingRad = (cfg.swingZ || 0) * DEG;
+        const elRad = (cfg.elbowAngle || 0) * DEG;
+
+        armRig.shoulderPivot.rotation.set(-swingRad, 0, sideSign * Math.abs(shRad) + (sideSign < 0 ? (cfg.shoulderAngle - 90) * DEG : (cfg.shoulderAngle - 90) * DEG));
+        // Clean mapping: shoulderAngle=90 hangs straight down; 180=left, 0=right; swingZ swings forward/back
+        armRig.shoulderPivot.rotation.z = (cfg.shoulderAngle - 90) * DEG;
+        armRig.shoulderPivot.rotation.x = -swingRad;
+        armRig.elbowPivot.rotation.z = elRad;
+        armRig.elbowPivot.rotation.x = elRad * (sideSign < 0 ? 0.85 : -0.85) * (Math.abs(swingRad) > 0.05 ? 1 : 0);
+        if (Math.abs(swingRad) > 0.05) {
+          // During walk/run sagittal swing, bend elbow cleanly forward along local X
+          armRig.shoulderPivot.rotation.z = sideSign * 0.08;
+          armRig.elbowPivot.rotation.z = 0;
+          armRig.elbowPivot.rotation.x = -Math.abs(elRad);
+        }
+
+        for (const [k, mesh] of Object.entries(armRig.hands)) {
+          mesh.visible = k === (cfg.handPose || "relaxed");
+        }
+      };
+      poseArm(nodes.armL, state.armL, -1);
+      poseArm(nodes.armR, state.armR, 1);
+
+      // Legs (2-Bone Sagittal IK in Y-Z plane!)
+      const poseLeg = (legRig, cfg) => {
+        if (cfg.mode === "ik") {
+          const targetY = (cfg.targetY || 0) + bootSoleOffset - baseHipHeight;
+          const targetZ = cfg.strideZ || 0;
+          // Solve in (Z, Y) plane: bendSign = +1 pushes knee forward (+Z)
+          const ik = solve2BoneIK(targetZ, targetY, p.thighLen, p.shinLen, 1);
+          // Rotation around X: angle 0 = straight down (-Y) -> +Z is negative rotation.x? Let's verify:
+          // Rotating (0, -1, 0) by +theta around X: y' = -cos(t), z' = -sin(t). So +Z requires NEGATIVE rotation.x!
+          const thighPitch = -(ik.a1 + Math.PI / 2);
+          const shinPitch = -(ik.a2 + Math.PI / 2);
+          legRig.hipPivot.rotation.set(thighPitch, 0, 0);
+          legRig.kneePivot.rotation.set(shinPitch - thighPitch, 0, 0);
+          legRig.anklePivot.rotation.set(-shinPitch + (cfg.footAngle || 0) * DEG, 0, 0);
+        } else {
+          const hPitch = ((cfg.hipAngle ?? 90) - 90) * DEG * 0.5;
+          const kPitch = (cfg.kneeAngle || 0) * DEG * 0.5;
+          legRig.hipPivot.rotation.set(0, 0, hPitch);
+          legRig.kneePivot.rotation.set(0, 0, kPitch);
+          legRig.anklePivot.rotation.set((cfg.footAngle || 0) * DEG, 0, -(hPitch + kPitch));
+        }
+      };
+      poseLeg(nodes.legL, state.legL);
+      poseLeg(nodes.legR, state.legR);
+
+      // Ground line & shadow scale
+      floorGroup.visible = state.scene?.showGroundLine !== false;
+      groundShadow.position.x = (state.root.x || 0);
+      groundShadow.position.z = (state.root.z || 0);
+      const airLift = clamp(state.root.y || 0, 0, 0.8);
+      groundShadow.scale.setScalar((1 - airLift * 0.5) * sc);
+
+      nodes.boneGroup.visible = showBones;
+    }
+
+    // =========================================================================
+    // 9. ENGINE LOOP, UI, SLIDERS, CAMERA PRESETS & GIF EXPORTER
+    // =========================================================================
+    let targetConfig = deepClone(BASE_STATE);
+    let tweenFromConfig = deepClone(BASE_STATE);
+    let tweenStartMs = 0;
+    let tweenDurationMs = 0;
+    let currentEvaluatedState = deepClone(BASE_STATE);
+
+    let animPaused = false;
+    let isCapturingGif = false;
+    let simTime = 0;
+    let lastFrameMs = performance.now();
+    let fpsCounter = 60;
+
+    const characterSelect = document.getElementById("characterSelect");
+    const jsonInput = document.getElementById("jsonInput");
+    const jsonStatus = document.getElementById("jsonStatus");
+    const chkMergeBase = document.getElementById("chkMergeBase");
+    const chkTween = document.getElementById("chkTween");
+    const hudActor = document.getElementById("hudActor");
+    const hudAnim = document.getElementById("hudAnim");
+    const hudFps = document.getElementById("hudFps");
+
+    Object.values(CHARACTERS).forEach((ch) => {
+      const opt = document.createElement("option");
+      opt.value = ch.id;
+      opt.textContent = ch.name;
+      characterSelect.appendChild(opt);
+    });
+
+    function resizeRenderer() {
+      const w = paperFrame.clientWidth || 390;
+      const h = paperFrame.clientHeight || 500;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener("resize", resizeRenderer);
+    resizeRenderer();
+
+    function tick(now) {
+      if (isCapturingGif) {
+        requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
+      lastFrameMs = now;
+      if (!animPaused) simTime += dt;
+
+      if (dt > 0) fpsCounter = fpsCounter * 0.9 + (1 / dt) * 0.1;
+      hudFps.textContent = Math.round(fpsCounter);
+
+      let baseState = targetConfig;
+      if (tweenDurationMs > 0) {
+        const elapsed = now - tweenStartMs;
+        if (elapsed < tweenDurationMs) {
+          baseState = lerpState(tweenFromConfig, targetConfig, easeInOutCubic(clamp(elapsed / tweenDurationMs, 0, 1)));
+        } else {
+          tweenDurationMs = 0;
+        }
+      }
+
+      const char = resolveCharacter(baseState);
+      const animatedState = applyProceduralAnimation(baseState, char, simTime);
+      currentEvaluatedState = animatedState;
+      hudActor.textContent = char.name;
+      hudAnim.textContent = animatedState.animation?.mode || "none";
+
+      applyStateToRig3D(animatedState, char, dt);
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    }
+
+    function setStatus(msg, isErr = false) {
+      jsonStatus.textContent = msg;
+      jsonStatus.className = "json-status" + (isErr ? " error" : "");
+    }
+    function syncTextareaFromConfig(cfg) { jsonInput.value = JSON.stringify(cfg, null, 2); }
+
+    function applyNewConfig(newCfg, useTween = true) {
+      if (useTween && chkTween.checked) {
+        tweenFromConfig = deepClone(currentEvaluatedState);
+        tweenStartMs = performance.now();
+        tweenDurationMs = newCfg.animation?.transitionMs ?? 420;
+      } else {
+        tweenDurationMs = 0;
+      }
+      targetConfig = deepClone(newCfg);
+      if (targetConfig.character && CHARACTERS[targetConfig.character]) {
+        characterSelect.value = targetConfig.character;
+      }
+      syncTextareaFromConfig(targetConfig);
+      syncSlidersFromConfig(targetConfig);
+    }
+
+    characterSelect.addEventListener("change", () => {
+      targetConfig.character = characterSelect.value;
+      syncTextareaFromConfig(targetConfig);
+      setStatus(`Switched 3D character to "${CHARACTERS[characterSelect.value].name}"`);
+    });
+
+    document.getElementById("camButtons").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-cam]");
+      if (!btn) return;
+      const preset = CAM_PRESETS[btn.dataset.cam];
+      if (!preset) return;
+      document.querySelectorAll("#camButtons button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      camera.position.set(...preset.pos);
+      controls.target.set(...preset.target);
+      controls.update();
+    });
+
+    document.getElementById("btnApplyJson").addEventListener("click", () => {
+      try {
+        const parsed = JSON.parse(jsonInput.value);
+        const baseWithActor = deepClone(BASE_STATE);
+        if (!parsed.character) baseWithActor.character = characterSelect.value;
+        const finalState = chkMergeBase.checked ? deepMerge(baseWithActor, parsed) : parsed;
+        applyNewConfig(finalState, true);
+        document.querySelectorAll("#presetButtons button").forEach(b => b.classList.remove("active"));
+        setStatus("Applied JSON to 3D rig!");
+      } catch (err) {
+        setStatus("JSON Error: " + err.message, true);
+      }
+    });
+
+    document.getElementById("btnFormatJson").addEventListener("click", () => {
+      try {
+        jsonInput.value = JSON.stringify(JSON.parse(jsonInput.value), null, 2);
+        setStatus("Formatted JSON.");
+      } catch (err) {
+        setStatus("Cannot format invalid JSON: " + err.message, true);
+      }
+    });
+
+    document.getElementById("btnCopyJson").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(jsonInput.value);
+        setStatus("Copied JSON to clipboard.");
+      } catch {
+        jsonInput.select();
+        document.execCommand("copy");
+        setStatus("Copied JSON.");
+      }
+    });
+
+    document.getElementById("btnResetBase").addEventListener("click", () => {
+      const resetCfg = deepClone(BASE_STATE);
+      resetCfg.character = characterSelect.value;
+      applyNewConfig(resetCfg, true);
+      document.querySelectorAll("#presetButtons button").forEach(b => b.classList.toggle("active", b.dataset.preset === "angry"));
+      setStatus("Reset to Base Angry Pose.");
+    });
+
+    document.getElementById("presetButtons").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-preset]");
+      if (!btn) return;
+      const name = btn.dataset.preset;
+      if (!PRESETS[name]) return;
+      document.querySelectorAll("#presetButtons button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const nextCfg = deepClone(PRESETS[name]);
+      nextCfg.character = characterSelect.value;
+      applyNewConfig(nextCfg, true);
+      setStatus(`Loaded 3D preset "${name}" on ${CHARACTERS[characterSelect.value].name}`);
+    });
+
+    document.getElementById("btnRigOverlay").addEventListener("click", (e) => {
+      showBones = !showBones;
+      e.target.classList.toggle("active", showBones);
+      e.target.textContent = showBones ? "Hide Bones" : "Show Bones";
+    });
+
+    document.getElementById("btnPause").addEventListener("click", (e) => {
+      animPaused = !animPaused;
+      e.target.classList.toggle("active", animPaused);
+      e.target.textContent = animPaused ? "Resume Anim" : "Pause Anim";
+    });
+
+    document.getElementById("btnPhysics").addEventListener("click", (e) => {
+      physicsEnabled = !physicsEnabled;
+      e.target.classList.toggle("active", physicsEnabled);
+    });
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    // Sliders
+    const SLIDER_GROUPS = [
+      {
+        title: "Root & 3D Body Turn",
+        items: [
+          { path: "root.x", label: "Root X", min: -1.5, max: 1.5, step: 0.02 },
+          { path: "root.y", label: "Root Y", min: -0.5, max: 1.5, step: 0.02 },
+          { path: "root.rotation", label: "Whole Tilt Z", min: -180, max: 180, step: 1 },
+          { path: "root.scale", label: "Scale", min: 0.5, max: 1.5, step: 0.02 },
+          { path: "torso.lean", label: "Torso Lean", min: -45, max: 45, step: 1 },
+          { path: "torso.turn", label: "Body 3D Yaw", min: -1, max: 1, step: 0.02 },
+          { path: "torso.squash", label: "Squash/Stretch", min: 0.75, max: 1.25, step: 0.01 },
+          { path: "head.tilt", label: "Head Tilt", min: -40, max: 40, step: 1 },
+          { path: "head.turn", label: "Head 3D Yaw", min: -1, max: 1, step: 0.02 }
+        ]
+      },
+      {
+        title: "Face & Expression",
+        items: [
+          { path: "face.browAnger", label: "Brow Anger", min: -1, max: 1, step: 0.05 },
+          { path: "face.browHeight", label: "Brow Height", min: -1, max: 1, step: 0.05 },
+          { path: "face.eyeOpenL", label: "Eye Open L", min: 0, max: 1.35, step: 0.05 },
+          { path: "face.eyeOpenR", label: "Eye Open R", min: 0, max: 1.35, step: 0.05 },
+          { path: "face.eyeSquint", label: "Eye Squint", min: 0, max: 1, step: 0.05 },
+          { path: "face.gazeX", label: "Gaze X", min: -1, max: 1, step: 0.05 },
+          { path: "face.gazeY", label: "Gaze Y", min: -1, max: 1, step: 0.05 },
+          { path: "face.mouthOpen", label: "Mouth Open", min: 0, max: 1, step: 0.02 },
+          { path: "face.mouthCurve", label: "Mouth Curve", min: -1, max: 1, step: 0.05 },
+          { path: "face.tongueOut", label: "Tongue", min: 0, max: 1, step: 0.05 },
+          { path: "face.noseBlush", label: "Nose Blush", min: 0, max: 1.5, step: 0.05 }
+        ]
+      },
+      {
+        title: "Arms & Hands",
+        selects: [
+          { path: "armL.handPose", label: "Left Hand", options: ["hip", "fist", "open", "point", "relaxed"] },
+          { path: "armR.handPose", label: "Right Hand", options: ["fist", "open", "point", "hip", "relaxed"] }
+        ],
+        items: [
+          { path: "armL.shoulderAngle", label: "L Shoulder Z", min: -180, max: 180, step: 1 },
+          { path: "armL.swingZ", label: "L Swing Fwd/Back", min: -90, max: 90, step: 1 },
+          { path: "armL.elbowAngle", label: "L Elbow", min: -150, max: 150, step: 1 },
+          { path: "armR.shoulderAngle", label: "R Shoulder Z", min: -180, max: 180, step: 1 },
+          { path: "armR.swingZ", label: "R Swing Fwd/Back", min: -90, max: 90, step: 1 },
+          { path: "armR.elbowAngle", label: "R Elbow", min: -150, max: 150, step: 1 }
+        ]
+      },
+      {
+        title: "Animation & Cloth",
+        selects: [
+          { path: "animation.mode", label: "Anim Mode", options: ["none", "walk", "run", "laugh", "breathe", "jump", "rageShake"] }
+        ],
+        items: [
+          { path: "animation.speed", label: "Anim Speed", min: 0.2, max: 2.5, step: 0.05 },
+          { path: "cloth.apronBillow", label: "Coat/Apron Sway", min: -1, max: 1, step: 0.05 },
+          { path: "cloth.hairWildness", label: "Hair Scale", min: 0.6, max: 1.5, step: 0.05 },
+          { path: "cloth.beretLift", label: "Hat Lift", min: 0, max: 1, step: 0.05 }
+        ]
+      }
+    ];
+
+    const getByPath = (obj, path) => path.split(".").reduce((acc, k) => (acc ? acc[k] : undefined), obj);
+    function setByPath(obj, path, val) {
+      const parts = path.split(".");
+      let cur = obj;
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (!cur[parts[i]] || typeof cur[parts[i]] !== "object") cur[parts[i]] = {};
+        cur = cur[parts[i]];
+      }
+      cur[parts[parts.length - 1]] = val;
+    }
+
+    const slidersContainer = document.getElementById("slidersContainer");
+    const sliderInputs = [];
+    SLIDER_GROUPS.forEach((grp) => {
+      const card = document.createElement("div");
+      card.className = "group-card";
+      card.innerHTML = `<h3>${grp.title}</h3>`;
+
+      if (grp.selects) {
+        grp.selects.forEach((sel) => {
+          const row = document.createElement("div");
+          row.className = "select-row";
+          const lbl = document.createElement("label");
+          lbl.textContent = sel.label;
+          const selectEl = document.createElement("select");
+          sel.options.forEach((opt) => {
+            const o = document.createElement("option");
+            o.value = opt; o.textContent = opt;
+            selectEl.appendChild(o);
+          });
+          selectEl.addEventListener("change", () => {
+            setByPath(targetConfig, sel.path, selectEl.value);
+            syncTextareaFromConfig(targetConfig);
+          });
+          row.appendChild(lbl); row.appendChild(selectEl); card.appendChild(row);
+          sliderInputs.push({ type: "select", path: sel.path, el: selectEl });
+        });
+      }
+
+      grp.items.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "slider-row";
+        const lbl = document.createElement("label");
+        lbl.textContent = item.label;
+        const inp = document.createElement("input");
+        inp.type = "range";
+        inp.min = item.min; inp.max = item.max; inp.step = item.step;
+        const valSpan = document.createElement("span");
+        inp.addEventListener("input", () => {
+          const num = parseFloat(inp.value);
+          valSpan.textContent = num.toFixed(item.step < 1 ? 2 : 0);
+          if (item.path.startsWith("armL.")) targetConfig.armL.mode = "fk";
+          if (item.path.startsWith("armR.")) targetConfig.armR.mode = "fk";
+          setByPath(targetConfig, item.path, num);
+          tweenDurationMs = 0;
+          syncTextareaFromConfig(targetConfig);
+        });
+        row.appendChild(lbl); row.appendChild(inp); row.appendChild(valSpan);
+        card.appendChild(row);
+        sliderInputs.push({ type: "range", path: item.path, step: item.step, el: inp, valSpan });
+      });
+      slidersContainer.appendChild(card);
+    });
+
+    function syncSlidersFromConfig(cfg) {
+      sliderInputs.forEach((entry) => {
+        const v = getByPath(cfg, entry.path);
+        if (v === undefined) return;
+        if (entry.type === "select") entry.el.value = v;
+        else { entry.el.value = v; entry.valSpan.textContent = Number(v).toFixed(entry.step < 1 ? 2 : 0); }
+      });
+    }
+
+    // GIF Exporter (WebGL Canvas -> gifenc + offline fallback)
+    function encodeGif89aFallback(framesRgba, width, height, delayCs) {
+      const palette = new Uint8Array(256 * 3);
+      for (let i = 0; i < 256; i++) {
+        palette[i * 3] = ((i >> 5) & 7) * 36;
+        palette[i * 3 + 1] = ((i >> 2) & 7) * 36;
+        palette[i * 3 + 2] = (i & 3) * 85;
+      }
+      const out = [];
+      const pushBytes = (...arr) => { for (const x of arr) out.push(x & 0xff); };
+      const pushU16 = (v) => { out.push(v & 0xff, (v >> 8) & 0xff); };
+      const pushStr = (s) => { for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i)); };
+
+      pushStr("GIF89a"); pushU16(width); pushU16(height); pushBytes(0xF7, 0x00, 0x00);
+      for (let i = 0; i < 768; i++) out.push(palette[i]);
+      pushBytes(0x21, 0xFF, 0x0B); pushStr("NETSCAPE2.0"); pushBytes(0x03, 0x01, 0x00, 0x00, 0x00);
+
+      const HASH = 5003, keys = new Int32Array(HASH), codes = new Int32Array(HASH);
+      for (const rgba of framesRgba) {
+        pushBytes(0x21, 0xF9, 0x04, 0x04); pushU16(delayCs); pushBytes(0x00, 0x00);
+        pushBytes(0x2C); pushU16(0); pushU16(0); pushU16(width); pushU16(height); pushBytes(0x00, 0x08);
+        const pixels = new Uint8Array(width * height);
+        for (let p = 0, q = 0; p < pixels.length; p++, q += 4) {
+          pixels[p] = ((rgba[q] >> 5) << 5) | ((rgba[q + 1] >> 5) << 2) | (rgba[q + 2] >> 6);
+        }
+        const compressed = []; let bitBuf = 0, bitCount = 0;
+        const writeBits = (code, bits) => {
+          bitBuf |= code << bitCount; bitCount += bits;
+          while (bitCount >= 8) { compressed.push(bitBuf & 0xff); bitBuf >>= 8; bitCount -= 8; }
+        };
+        let nextCode = 258, codeSize = 9; keys.fill(-1); writeBits(256, codeSize);
+        let ent = pixels[0];
+        for (let i = 1; i < pixels.length; i++) {
+          const c = pixels[i], fcode = (ent << 8) | c;
+          let h = ((c << 4) ^ ent) % HASH; if (h < 0) h += HASH;
+          let found = false;
+          while (keys[h] !== -1) { if (keys[h] === fcode) { ent = codes[h]; found = true; break; } h = (h + 1) % HASH; }
+          if (!found) {
+            writeBits(ent, codeSize);
+            if (nextCode < 4096) { keys[h] = fcode; codes[h] = nextCode++; if (nextCode > (1 << codeSize) && codeSize < 12) codeSize++; }
+            else { writeBits(256, codeSize); nextCode = 258; codeSize = 9; keys.fill(-1); }
+            ent = c;
+          }
+        }
+        writeBits(ent, codeSize); writeBits(257, codeSize);
+        if (bitCount > 0) compressed.push(bitBuf & 0xff);
+        for (let i = 0; i < compressed.length; i += 255) {
+          const chunk = Math.min(255, compressed.length - i);
+          out.push(chunk); for (let j = 0; j < chunk; j++) out.push(compressed[i + j]);
+        }
+        out.push(0x00);
+      }
+      out.push(0x3B);
+      return new Blob([new Uint8Array(out)], { type: "image/gif" });
+    }
+
+    document.getElementById("btnSaveGif").addEventListener("click", async () => {
+      const btn = document.getElementById("btnSaveGif");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      const wasPaused = animPaused;
+      const savedTime = simTime;
+      animPaused = true;
+      isCapturingGif = true;
+
+      try {
+        const anim = targetConfig.animation || {};
+        const mode = anim.mode || "none";
+        const spd = anim.speed || 1;
+        let cycleDur = 1.2;
+        if (mode === "walk") cycleDur = (2 * Math.PI) / (4.6 * spd);
+        else if (mode === "run") cycleDur = (2 * Math.PI) / (7.8 * spd);
+        else if (mode === "laugh") cycleDur = (2 * Math.PI) / (5.75 * spd);
+        else if (mode === "breathe") cycleDur = (2 * Math.PI) / (2.2 * spd);
+        else if (mode === "jump") cycleDur = (2 * Math.PI) / (4.5 * spd);
+        else if (mode === "rageShake") cycleDur = 0.8;
+
+        const fps = 18;
+        const totalFrames = Math.round(clamp(cycleDur * fps, 12, 48));
+        const delayCs = Math.max(3, Math.round((cycleDur / totalFrames) * 100));
+        const W = 312, H = 400;
+        const off = document.createElement("canvas");
+        off.width = W; off.height = H;
+        const ctx = off.getContext("2d", { willReadFrequently: true });
+        const frames = [];
+
+        const char = resolveCharacter(targetConfig);
+        const dtStep = cycleDur / totalFrames;
+        for (let i = 0; i < totalFrames; i++) {
+          btn.textContent = `GIF ${i + 1}/${totalFrames}`;
+          setStatus(`Rendering 3D frame ${i + 1} of ${totalFrames}...`);
+          const st = applyProceduralAnimation(targetConfig, char, i * dtStep);
+          applyStateToRig3D(st, char, dtStep);
+          renderer.render(scene, camera);
+          ctx.drawImage(canvas, 0, 0, W, H);
+          frames.push(new Uint8ClampedArray(ctx.getImageData(0, 0, W, H).data));
+          await new Promise(r => setTimeout(r, 0));
+        }
+
+        btn.textContent = "Encoding...";
+        let gifBlob;
+        try {
+          let mod;
+          try { mod = await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js"); }
+          catch { mod = await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"); }
+          const { GIFEncoder, quantize, applyPalette } = mod;
+          const gif = GIFEncoder();
+          const delayMs = delayCs * 10;
+          for (const rgba of frames) {
+            const palette = quantize(rgba, 256);
+            gif.writeFrame(applyPalette(rgba, palette), W, H, { palette, delay: delayMs, repeat: 0 });
+          }
+          gif.finish();
+          gifBlob = new Blob([gif.bytes()], { type: "image/gif" });
+        } catch {
+          gifBlob = encodeGif89aFallback(frames, W, H, delayCs);
+        }
+
+        const dlUrl = URL.createObjectURL(gifBlob);
+        const a = document.createElement("a");
+        a.href = dlUrl;
+        a.download = `${char.id}-3d-${mode}.gif`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+        setStatus(`Saved ${a.download} (${(gifBlob.size / 1024).toFixed(0)} KB)!`);
+      } catch (err) {
+        setStatus("GIF Export Error: " + err.message, true);
+      } finally {
+        isCapturingGif = false;
+        simTime = savedTime;
+        animPaused = wasPaused;
+        btn.disabled = false;
+        btn.textContent = "Save GIF";
+      }
+    });
+
+    applyNewConfig(deepClone(BASE_STATE), false);
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
