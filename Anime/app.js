@@ -606,7 +606,8 @@
       const resolved = evaluateObjectCues(obj, localT, resolveSceneItemState);
       if (!resolved) return;
       const { fam, state: itemState } = resolved;
-
+      const cuedObj = resolved.obj || obj;
+      const uid = obj.id || `obj_${idx}`;
       // 1) CARRY MODE: Snap object's "Hold Me Here" grip point onto parent's hand/seat anchor
       if (obj.attachTo && solvedById[obj.attachTo]) {
         const parent = solvedById[obj.attachTo];
@@ -668,7 +669,7 @@
       });
       const solved = fam.solve(animState, bp, dt, { springState, physicsEnabled });
       solvedById[uid] = solved;
-      const entry = { fam, bp, uid, obj, animState, solved };
+      const entry = { fam, bp, uid, obj: cuedObj, animState, solved };
       prepared[idx] = entry;
       preparedById[uid] = entry;
     };
@@ -775,7 +776,8 @@
 
     activeSceneIdx = range.idx;
     const sc = range.scene;
-    const localT = Math.max(0, tMovie - range.start);
+    let localT = Math.max(0, tMovie - range.start);
+    if (sc.freezeAt && localT > sc.freezeAt) localT = sc.freezeAt;
     const prog01 = clamp(localT / range.duration, 0, 1);
 
     const cam = evaluateCamera(sc.camera || sc.scene?.camera, prog01, localT, metrics);
