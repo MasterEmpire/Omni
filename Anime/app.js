@@ -1412,7 +1412,40 @@
         if (audioLoaded) audioEl.pause();
       }
     },
-    setStatus
+    setStatus,
+    insertAsset: (objCfg, mode = "add") => {
+      if (mode === "replace" || (!isMovie(targetConfig) && !isMultiScene(targetConfig) && mode === "replace")) {
+        applyNewConfig(deepClone(objCfg), false);
+        setStatus(`Replaced stage with ${objCfg.content?.icon || objCfg.blueprint}`);
+        return;
+      }
+      if (isMovie(targetConfig)) {
+        const sc = sceneRanges[activeSceneIdx]?.scene || targetConfig.scenes[0];
+        if (!Array.isArray(sc.objects)) sc.objects = [];
+        sc.objects.push(deepClone(objCfg));
+        syncTextareaFromConfig(targetConfig);
+        rebuildMovieTimeline(targetConfig);
+        renderAtTime(movieTime, 0.016);
+        setStatus(`Added asset to "${sc.name || "active scene"}"!`);
+        return;
+      }
+      if (isMultiScene(targetConfig)) {
+        targetConfig.objects.push(deepClone(objCfg));
+        syncTextareaFromConfig(targetConfig);
+        renderAtTime(simTime, 0.016);
+        setStatus("Added asset to current scene!");
+        return;
+      }
+      const prevObj = deepClone(targetConfig);
+      prevObj.id = "base_obj";
+      prevObj.z = 1;
+      const promoted = {
+        scene: deepClone(prevObj.scene || { showGroundLine: true, groundY: 444, camera: { x: 195, y: 266, zoom: 0.92 } }),
+        objects: [prevObj, deepClone(objCfg)]
+      };
+      applyNewConfig(promoted, false);
+      setStatus("Promoted stage to Multi-Object Scene and added asset!");
+    }
   };
 
   // =========================================================================
