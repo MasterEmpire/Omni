@@ -24,6 +24,7 @@ interface AutomationCallback {
     fun onStatus(msg: String)
     fun onProgress(thoughts: String, output: String)
     fun onComplete(thoughts: String, output: String)
+    fun onImagesCaptured(images: List<com.omni.plugin.browser.models.CapturedAiImage>) {}
     fun onError(err: String)
 }
 
@@ -33,6 +34,10 @@ data class ActivePuppetSession(
     val model: String,
     val webView: WebView,
     @Volatile var currentUrl: String = "",
+    val turnImages: java.util.concurrent.CopyOnWriteArrayList<com.omni.plugin.browser.models.CapturedAiImage> = java.util.concurrent.CopyOnWriteArrayList(),
+    @Volatile var saveImagesForCurrentTurn: Boolean = true,
+    @Volatile var imageSaveSubFolder: String = "Images",
+    @Volatile var includeBase64ForCurrentTurn: Boolean = false,
     var onReadyCallback: ((Boolean, String?) -> Unit)? = null,
     var onConfigCallback: ((Boolean, String?) -> Unit)? = null,
     var onNewChatCallback: ((Boolean, String?) -> Unit)? = null,
@@ -41,6 +46,7 @@ data class ActivePuppetSession(
     var onTurnCompleteCallback: ((String, String) -> Unit)? = null,
     var onTurnCompleteMetaCallback: ((String, String, Int, Boolean) -> Unit)? = null,
     var onTurnCompleteTelemetryCallback: ((String, String, Int, Boolean, String) -> Unit)? = null,
+    var onTurnCompleteWithImagesCallback: ((String, String, Int, Boolean, String, List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null,
     var onTurnErrorCallback: ((String) -> Unit)? = null,
     var isAborted: Boolean = false
 )
@@ -178,6 +184,7 @@ class AiStudioAutomator(
     private val nextBootSlotAtMs = java.util.concurrent.atomic.AtomicLong(0L)
     private var legacyBatchCallback: AutomationCallback? = null
     private val siteCacheManager = com.omni.plugin.browser.services.SiteCacheManager(context, bridge)
+    private val downloadController = com.omni.plugin.browser.services.DownloadController(context, bridge)
 
     private fun normalizeModelSlug(rawModel: String): String {
         val trimmed = rawModel.trim()
@@ -414,17 +421,63 @@ class AiStudioAutomator(
                     }
                 }
                 @JavascriptInterface
+                fun onPuppetTurnImage(indexStr: String, fileName: String, mimeType: String, dataUrl: String) {
+                    touchHeadlessWebView(sessionInstance.webView)
+                    if (dataUrl.isBlank()) return
+                    val safeMime = mimeType.ifBlank { "image/png" }
+                    val cleanName = fileName.ifBlank { "generated_image_${indexStr.ifBlank { "1" }}.png" }
+                    val cleanB64 = if (dataUrl.contains(",")) dataUrl.substringAfter(",") else dataUrl
+                    val estimatedBytes = try {
+                        android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT).size.toLong()
+                    } catch (_: Exception) {
+                        0L
+                    }
+
+                    val savedFile = if (sessionInstance.saveImagesForCurrentTurn) {
+                        downloadController.saveBase64ToDownloads(
+                            base64Data = dataUrl,
+                            mimeType = safeMime,
+                            rawFilename = cleanName,
+                            subFolder = sessionInstance.imageSaveSubFolder.ifBlank { "Images" },
+                            showToastOnComplete = false
+                        )
+                    } else null
+
+                    val actualSize = savedFile?.takeIf { it.exists() }?.length() ?: estimatedBytes
+                    val keepDataUrl = sessionInstance.includeBase64ForCurrentTurn || !sessionInstance.saveImagesForCurrentTurn
+
+                    val item = com.omni.plugin.browser.models.CapturedAiImage(
+                        fileName = savedFile?.name ?: cleanName,
+                        mimeType = safeMime,
+                        savedPath = savedFile?.absolutePath,
+                        sizeBytes = actualSize,
+                        dataUrl = if (keepDataUrl) dataUrl else null
+                    )
+                    sessionInstance.turnImages.add(item)
+                    bridge.log("AI_STUDIO_IMAGE[$sessionId]", "🖼️ Captured image #${sessionInstance.turnImages.size}: ${item.fileName} (${actualSize} bytes, saved=${item.savedPath ?: "memory-only"})")
+                }
+
+                @JavascriptInterface
                 fun onPuppetTurnCompleteDetailed(thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String) {
+                    val capturedImages = sessionInstance.turnImages.toList()
                     mainHandler.post {
-                        val telCb = sessionInstance.onTurnCompleteTelemetryCallback
-                        if (telCb != null) {
-                            telCb.invoke(thoughts, output, finishReason, truncated, telemetryJson)
+                        if (capturedImages.isNotEmpty()) {
+                            legacyBatchCallback?.onImagesCaptured(capturedImages)
+                        }
+                        val imgCb = sessionInstance.onTurnCompleteWithImagesCallback
+                        if (imgCb != null) {
+                            imgCb.invoke(thoughts, output, finishReason, truncated, telemetryJson, capturedImages)
                         } else {
-                            val metaCb = sessionInstance.onTurnCompleteMetaCallback
-                            if (metaCb != null) {
-                                metaCb.invoke(thoughts, output, finishReason, truncated)
+                            val telCb = sessionInstance.onTurnCompleteTelemetryCallback
+                            if (telCb != null) {
+                                telCb.invoke(thoughts, output, finishReason, truncated, telemetryJson)
                             } else {
-                                sessionInstance.onTurnCompleteCallback?.invoke(thoughts, output)
+                                val metaCb = sessionInstance.onTurnCompleteMetaCallback
+                                if (metaCb != null) {
+                                    metaCb.invoke(thoughts, output, finishReason, truncated)
+                                } else {
+                                    sessionInstance.onTurnCompleteCallback?.invoke(thoughts, output)
+                                }
                             }
                         }
                     }
@@ -613,6 +666,10 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         fallbackEnabled: Boolean = true,
         temporaryChat: Boolean = false,
         headlessTurbo: Boolean = true,
+        outputFormat: String = "",
+        temperature: Double? = null,
+        aspectRatio: String = "",
+        resolution: String = "",
         onDone: (Boolean, String?) -> Unit
     ) {
         val session = sessions[sessionId]
@@ -631,6 +688,10 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             put("fallbackEnabled", fallbackEnabled)
             put("temporaryChat", temporaryChat)
             put("headlessTurbo", headlessTurbo)
+            if (outputFormat.isNotBlank()) put("outputFormat", outputFormat.trim())
+            if (temperature != null && !temperature.isNaN()) put("temperature", temperature)
+            if (aspectRatio.isNotBlank()) put("aspectRatio", aspectRatio.trim())
+            if (resolution.isNotBlank()) put("resolution", resolution.trim())
         }
 
         val script = "if (window.__omniPuppet) { window.__omniPuppet.configure(${configObj}); }"
@@ -647,7 +708,11 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         onError: (String) -> Unit,
         onDelta: ((thoughtsDelta: String, outputDelta: String, isFirst: Boolean) -> Unit)? = null,
         onCompleteMeta: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean) -> Unit)? = null,
-        onCompleteTelemetry: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String) -> Unit)? = null
+        onCompleteTelemetry: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String) -> Unit)? = null,
+        saveImages: Boolean = true,
+        saveDir: String = "Images",
+        includeBase64: Boolean = false,
+        onCompleteWithImages: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val session = sessions[sessionId]
         if (session == null) {
@@ -655,11 +720,16 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             return
         }
         touchHeadlessWebView(session.webView)
+        session.turnImages.clear()
+        session.saveImagesForCurrentTurn = saveImages
+        session.imageSaveSubFolder = saveDir.ifBlank { "Images" }
+        session.includeBase64ForCurrentTurn = includeBase64
         session.onTurnProgressCallback = onProgress
         session.onTurnDeltaCallback = onDelta
         session.onTurnCompleteCallback = onComplete
         session.onTurnCompleteMetaCallback = onCompleteMeta
         session.onTurnCompleteTelemetryCallback = onCompleteTelemetry
+        session.onTurnCompleteWithImagesCallback = onCompleteWithImages
         session.onTurnErrorCallback = onError
 
         val attachmentsArray = org.json.JSONArray()
@@ -730,6 +800,10 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         model: String = "Gemini 3.7 Flash",
         fallbackEnabled: Boolean = true,
         temporaryChat: Boolean = false,
+        outputFormat: String = "",
+        temperature: Double? = null,
+        aspectRatio: String = "",
+        resolution: String = "",
         onDone: (Boolean, String?) -> Unit
     ) {
         val sId = defaultSessionId
@@ -745,6 +819,10 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             model = model,
             fallbackEnabled = fallbackEnabled,
             temporaryChat = temporaryChat,
+            outputFormat = outputFormat,
+            temperature = temperature,
+            aspectRatio = aspectRatio,
+            resolution = resolution,
             onDone = onDone
         )
     }
@@ -755,14 +833,30 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         label: String = "Turn",
         onProgress: (thoughts: String, output: String) -> Unit,
         onComplete: (thoughts: String, output: String) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        saveImages: Boolean = true,
+        saveDir: String = "Images",
+        includeBase64: Boolean = false,
+        onCompleteWithImages: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val sId = defaultSessionId
         if (sId == null) {
             onError("No active session.")
             return
         }
-        executeSessionTurn(sId, prompt, attachments, label, onProgress, onComplete, onError)
+        executeSessionTurn(
+            sessionId = sId,
+            prompt = prompt,
+            attachments = attachments,
+            label = label,
+            onProgress = onProgress,
+            onComplete = onComplete,
+            onError = onError,
+            saveImages = saveImages,
+            saveDir = saveDir,
+            includeBase64 = includeBase64,
+            onCompleteWithImages = onCompleteWithImages
+        )
     }
 
     // --- High-Level Backward Compatibility Orchestrator (Used by Exam Solver & Dialog) ---
