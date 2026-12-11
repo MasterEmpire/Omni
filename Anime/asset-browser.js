@@ -33,13 +33,15 @@
         </label>
         <select id="abSlot" style="font-size:11px;padding:3px 5px;">
           <option value="center">Slot: Center</option>
+          <option value="handR">Carry: Right Hand</option>
+          <option value="handL">Carry: Left Hand</option>
           <option value="left">Slot: Left</option>
           <option value="right">Slot: Right</option>
           <option value="top">Slot: Top</option>
           <option value="ground_center">Ground Center</option>
           <option value="ground_left">Ground Left</option>
           <option value="ground_right">Ground Right</option>
-        </select>
+        </select></find>
         <select id="abMode" style="font-size:11px;padding:3px 5px;">
           <option value="add">Add to Scene</option>
           <option value="replace">Replace Stage</option>
@@ -114,21 +116,31 @@
   function insertAssetItem(item) {
     const studio = window.AnimeStudio;
     if (!studio?.insertAsset) return;
+    const isHandCarry = selectedSlot === "handR" || selectedSlot === "handL";
     const isGround = selectedSlot.startsWith("ground");
     const obj = {
       id: `asset_${Date.now().toString(36)}`,
       family: "universal",
       blueprint: item.blueprint,
-      preset: "float",
-      slot: selectedSlot,
+      preset: isHandCarry ? "static" : "float",
+      slot: isHandCarry ? "" : selectedSlot,
       content: {
-        size: isGround ? 170 : 140,
+        size: isHandCarry ? 72 : (isGround ? 170 : 140),
         anchor: isGround ? "bottom" : "center",
         sketchy: sketchyEnabled,
         color: tintColor || ""
       },
       z: 3
     };
+    if (isHandCarry) {
+      const cfg = studio.getCurrentConfig();
+      const objs = Array.isArray(cfg?.scenes) ? (cfg.scenes[0]?.objects || []) : (cfg?.objects || []);
+      const charObj = objs.find(o => !o.family || o.family === "character");
+      obj.attachTo = charObj ? (charObj.id || "base_obj") : "base_obj";
+      obj.attachSlot = selectedSlot;
+      obj.grip = { x: 0, y: 18, angle: 90 };
+      obj.z = (charObj?.z ?? 2) + 1;
+    }
     if (item.blueprint === "iconify") {
       obj.content.icon = item.icon;
     } else {
@@ -136,7 +148,9 @@
       obj.content.mime = item.mime;
     }
     studio.insertAsset(obj, insertMode);
-    statusEl.textContent = `Inserted "${item.label}" (${insertMode})!`;
+    statusEl.textContent = isHandCarry
+      ? `Equipped "${item.label}" into ${selectedSlot}!`
+      : `Inserted "${item.label}" (${insertMode})!`;
   }
 
   async function searchIconify(query) {
