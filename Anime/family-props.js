@@ -125,18 +125,23 @@
     return { x: 0, y: -24, angle: 0 };
   }
 
-  function solve(state) {
+  function solve(state, bp) {
     const sc = state.root.scale ?? 1;
     const rot = state.root.rotation ?? 0;
     const flip = state.root.flipX ? -1 : 1;
     const g = state.grip || { x: 0, y: -48 };
     const pt = C.rotatePt({ x: (g.x || 0) * sc * flip, y: (g.y || 0) * sc }, rot, { x: 0, y: 0 });
+    const seatLocal = bp?.id === "couch"
+      ? { x: -4, y: -80 }
+      : (bp?.id === "dorm_bed" ? { x: 0, y: -74 } : { x: -6, y: -88 });
+    const sPt = C.rotatePt({ x: seatLocal.x * sc * flip, y: seatLocal.y * sc }, rot, { x: 0, y: 0 });
     return {
       rootPos: { x: state.root.x, y: state.root.y },
       scale: sc,
       rotation: rot,
       anchors: {
-        grip: { x: state.root.x + pt.x, y: state.root.y + pt.y, angle: rot, scale: sc }
+        grip: { x: state.root.x + pt.x, y: state.root.y + pt.y, angle: rot, scale: sc },
+        seat: { x: state.root.x + sPt.x, y: state.root.y + sPt.y, angle: rot }
       }
     };
   }
@@ -217,12 +222,14 @@
       `;
     } else if (bp.id === "bench") {
       inner = `
-        <path d="M -52 0 L -48 -28 M 52 0 L 48 -28 M -44 -26 L -48 -56 M 44 -26 L 48 -56" fill="none" stroke="${pal.iron}" stroke-width="5.2" stroke-linecap="round" />
-        <rect x="-62" y="-56" width="124" height="12" rx="3" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.5" />
-        <rect x="-62" y="-41" width="124" height="11" rx="3" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.5" />
-        <path d="M -64 -26 L 64 -26 L 68 -17 L -68 -17 Z" fill="${pal.woodShadow}" stroke="${pal.ink}" stroke-width="2.7" stroke-linejoin="round" />
+        <path d="M -64 0 L -60 -62 M 64 0 L 60 -62 M -56 -62 L -60 -118 M 56 -62 L 60 -118" fill="none" stroke="${pal.iron}" stroke-width="6" stroke-linecap="round" />
+        <path d="M -72 -62 L -72 -82 L -52 -82 M 72 -62 L 72 -82 L 52 -82" fill="none" stroke="${pal.iron}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+        <rect x="-78" y="-116" width="156" height="17" rx="3" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.6" />
+        <rect x="-78" y="-94" width="156" height="16" rx="3" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.6" />
+        <path d="M -82 -64 L 82 -64 L 86 -50 L -86 -50 Z" fill="${pal.woodShadow}" stroke="${pal.ink}" stroke-width="2.8" stroke-linejoin="round" />
+        <line x1="-60" y1="-22" x2="60" y2="-22" stroke="${pal.iron}" stroke-width="4" stroke-linecap="round" />
       `;
-    } else if (bp.id === "dorm_bed") {
+    }</find> else if (bp.id === "dorm_bed") {
       const bCol = pr.blanketColor || pal.blanket;
       inner = `
         <!-- Bed legs & frame -->
@@ -298,13 +305,13 @@
       `;
     } else if (bp.id === "couch") {
       inner = `
-        <rect x="-88" y="-16" width="10" height="16" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.4" />
-        <rect x="78" y="-16" width="10" height="16" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.4" />
-        <path d="M -94 -58 C -98 -82, -74 -92, -52 -76 L 68 -52 C 92 -52, 102 -32, 96 -14 L -94 -14 Z" fill="${pal.leather}" stroke="${pal.ink}" stroke-width="3.0" stroke-linejoin="round" />
-        <rect x="-96" y="-36" width="194" height="22" rx="6" fill="${pal.shade}" stroke="${pal.ink}" stroke-width="2.6" />
-        <ellipse cx="-62" cy="-54" rx="22" ry="12" transform="rotate(-18 -62 -54)" fill="${pal.pillow}" stroke="${pal.ink}" stroke-width="2.4" />
+        <rect x="-92" y="-22" width="11" height="22" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.4" />
+        <rect x="81" y="-22" width="11" height="22" fill="${pal.wood}" stroke="${pal.ink}" stroke-width="2.4" />
+        <path d="M -98 -78 C -102 -106, -76 -116, -52 -96 L 72 -70 C 98 -70, 108 -46, 102 -20 L -98 -20 Z" fill="${pal.leather}" stroke="${pal.ink}" stroke-width="3.0" stroke-linejoin="round" />
+        <rect x="-100" y="-56" width="202" height="26" rx="7" fill="${pal.shade}" stroke="${pal.ink}" stroke-width="2.6" />
+        <ellipse cx="-64" cy="-76" rx="24" ry="13" transform="rotate(-18 -64 -76)" fill="${pal.pillow}" stroke="${pal.ink}" stroke-width="2.4" />
       `;
-    } else if (bp.id === "bookshelf") {
+    }</find> else if (bp.id === "bookshelf") {
       const bookCols = ["#C95E52", "#5C8FA8", "#E0A84B", "#6F9E6B", "#8E6B9E"];
       let books = "";
       for (let row = 0; row < 3; row++) {
@@ -406,10 +413,10 @@
     state: {
       scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 272, zoom: 0.86 } },
       objects: [
-        { id: "tree_left", family: "prop", blueprint: "tree", preset: "breezy", root: { x: 84, y: 444, scale: 1.05 }, z: 1 },
-        { id: "bench_mid", family: "prop", blueprint: "bench", preset: "calm", root: { x: 154, y: 444, scale: 0.96 }, z: 2 },
-        { id: "detective_sit", family: "character", character: "detective", preset: "sitting", root: { x: 150, y: 342, scale: 0.82 }, scene: { prop: "none" }, z: 3 },
-        { id: "bot_wave", family: "character", character: "bot", preset: "waving", root: { x: 295, y: 330, scale: 0.82 }, torso: { turn: -0.22 }, z: 4 }
+        { id: "tree_left", family: "prop", blueprint: "tree", preset: "breezy", root: { x: 64, y: 444, scale: 1.05 }, z: 1 },
+        { id: "bench_mid", family: "prop", blueprint: "bench", preset: "calm", root: { x: 152, y: 444, scale: 0.96 }, z: 2 },
+        { id: "detective_sit", family: "character", character: "detective", preset: "sitting", attachTo: "bench_mid", attachSlot: "seat", root: { scale: 0.82 }, scene: { prop: "none" }, z: 3 },
+        { id: "bot_wave", family: "character", character: "bot", preset: "waving", root: { x: 312, y: 330, scale: 0.82 }, torso: { turn: -0.24 }, armL: { shoulderAngle: 106, elbowAngle: -16, handPose: "relaxed" }, z: 4 }
       ]
     }
   });
