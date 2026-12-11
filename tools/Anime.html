@@ -288,8 +288,19 @@
     .ik-handle:active { cursor: grabbing; }
 
     @media (max-width: 960px) {
-      .app { grid-template-columns: 1fr; grid-template-rows: 58vh 42vh; }
-      .paper-frame { height: 50vh; }
+      html, body { height: 100dvh; }
+      .app { grid-template-columns: 1fr; grid-template-rows: 46dvh 54dvh; height: 100dvh; }
+      .stage-col, .side-col { height: 100%; min-height: 0; }
+      .side-col { border-left: none; border-top: 1px solid var(--border); }
+      .toolbar { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; gap: 6px; flex-shrink: 0; -webkit-overflow-scrolling: touch; }
+      .toolbar-group { flex-wrap: nowrap; flex-shrink: 0; }
+      button, .btn { padding: 5px 8px; font-size: 11px; white-space: nowrap; }
+      .canvas-wrap { padding: 8px; min-height: 0; }
+      .paper-frame { height: 100%; width: auto; max-width: 100%; max-height: 100%; }
+      .hud-badge { top: 6px; bottom: auto; left: 8px; font-size: 10px; padding: 3px 8px; gap: 6px; }
+      .hud-badge span:last-child { display: none; }
+      .json-controls { padding: 8px 10px; gap: 6px; }
+      .check-row { flex-wrap: wrap; gap: 6px; font-size: 11px; }
     }
   </style>
 </head>
@@ -1327,10 +1338,12 @@
 
         const handSvg = renderHand(wrist, foreAngle, side, armCfg.handPose, scale);
 
-        return `
+                return `
           <g>
-            <path d="${tube.fillPath}" fill="url(#shirtWash)" filter="url(#pencilTooth)" />
-            <g filter="url(#inkBleed)">
+            <g filter="url(#pencilTooth)">
+              <path d="${tube.fillPath}" fill="#E6F2F5" />
+            </g>
+            <g filter="url(#inkBleed)"> 
               <path d="${tube.sideAPath}" fill="none" stroke="#24211F" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round" />
               <path d="${tube.sideBPath}" fill="none" stroke="#24211F" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round" />
               ${creaseSvg}
@@ -1587,8 +1600,10 @@
             <g transform="translate(${f(beretX)}, ${f(beretY)}) rotate(${f(beretRot)}, -20, -45)">
               <path d="M -48 -80 L -57 -89 C -55 -93, -50 -94, -47 -92 L -39 -84 Z"
                     fill="#5C5854" filter="url(#inkBleed)" stroke="#24211F" stroke-width="2.7" stroke-linejoin="round" />
-              <path d="M -82 -21 C -88 -41, -75 -68, -45 -85 C -17 -101, 21 -105, 30 -87 C 36 -75, 28 -65, 18 -60 C -9 -47, -45 -27, -73 -18 C -78 -17, -81 -19, -82 -21 Z"
-                    fill="url(#beretGrad)" filter="url(#pencilTooth)" />
+              <g filter="url(#pencilTooth)">
+                <path d="M -82 -21 C -88 -41, -75 -68, -45 -85 C -17 -101, 21 -105, 30 -87 C 36 -75, 28 -65, 18 -60 C -9 -47, -45 -27, -73 -18 C -78 -17, -81 -19, -82 -21 Z"
+                      fill="#76726D" />
+              </g>
               <g clip-path="url(#clipBeret)" filter="url(#pencilTooth)">
                 <rect x="-95" y="-110" width="142" height="105" fill="url(#pencilHatch)" />
                 <ellipse cx="-17" cy="-77" rx="34" ry="13" transform="rotate(-21 -17 -77)" fill="#C9C4BD" opacity="0.45" filter="url(#softWash)" />
