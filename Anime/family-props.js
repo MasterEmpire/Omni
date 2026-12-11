@@ -229,7 +229,7 @@
         <path d="M -82 -64 L 82 -64 L 86 -50 L -86 -50 Z" fill="${pal.woodShadow}" stroke="${pal.ink}" stroke-width="2.8" stroke-linejoin="round" />
         <line x1="-60" y1="-22" x2="60" y2="-22" stroke="${pal.iron}" stroke-width="4" stroke-linecap="round" />
       `;
-    }</find> else if (bp.id === "dorm_bed") {
+    } else if (bp.id === "dorm_bed") {
       const bCol = pr.blanketColor || pal.blanket;
       inner = `
         <!-- Bed legs & frame -->
