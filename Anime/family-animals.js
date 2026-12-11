@@ -200,6 +200,7 @@
     const sc = s.root.scale ?? 1;
     const isBird = bp.rigType === "bird";
 
+    const origRootY = base.root.y;
     const groundY = ctx.scene?.groundY ?? s.scene?.groundY ?? 444;
     const standLegH = isBird
       ? (p.legL1 + p.legL2) * 0.92 + p.pawH
@@ -305,6 +306,10 @@
       }
     }
 
+    if (ctx.isAttached) {
+      s.root.y = origRootY + (s.root.y - standRootY);
+    }
+
     return s;
   }
 
@@ -384,12 +389,18 @@
       };
     }
 
+    const headWorldAngle = rootRot + (spineTilt + state.head.tilt) * flip;
     return {
       sc, flip, rootPos, rootRot, spineTilt,
       hipLocal, chestLocal, headLocal,
       hipPos, chestPos, neckTip, headPos,
-      headWorldAngle: rootRot + (spineTilt + state.head.tilt) * flip,
-      legs
+      headWorldAngle,
+      legs,
+      anchors: {
+        head: { x: headPos.x, y: headPos.y, angle: headWorldAngle, scale: sc },
+        collar: { x: neckTip.x, y: neckTip.y, angle: rootRot + spineTilt * flip, scale: sc },
+        grip: { x: rootPos.x, y: rootPos.y, angle: rootRot + spineTilt * flip, scale: sc }
+      }
     };
   }
 
