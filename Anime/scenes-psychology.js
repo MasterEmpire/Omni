@@ -82,10 +82,11 @@
               root: { x: 74, y: 318, scale: 0.82 },
               z: 3
             },
-            { id: "bench_2", family: "prop", blueprint: "bench", preset: "static", root: { x: 278, y: 444, scale: 0.58 }, z: 1 },
+            { id: "bench_2", family: "prop", blueprint: "bench", preset: "static", root: { x: 272, y: 444, scale: 0.92 }, z: 1 },
             {
               id: "hero_2", family: "character", character: "student", preset: "sitting",
-              root: { x: 278, y: 344, scale: 0.82 },
+              attachTo: "bench_2", attachSlot: "seat",
+              root: { scale: 0.82 },
               scene: { prop: "none" },
               z: 2
             },
@@ -338,13 +339,12 @@
             },
             {
               id: "hero_7", family: "character", character: "student", preset: "sitting",
+              attachTo: "couch_7", attachSlot: "seat",
               scene: { prop: "none" },
               torso: { lean: 4 },
-              legL: { mode: "ik", targetX: 256, targetY: 428, fadeBottom: false },
-              legR: { mode: "ik", targetX: 242, targetY: 428, fadeBottom: false },
-              root: { x: 206, y: 344, scale: 0.84 },
+              root: { scale: 0.84 },
               z: 3
-            },
+            },</find>
             {
               id: "lock_7", family: "explainer", blueprint: "icon", preset: "pulse",
               behaviors: [{ type: "pulseGlow", color: "#8FB8DE", r: 46 }],
@@ -549,13 +549,14 @@
           ],
           scene: { showGroundLine: true, groundY: 444, motionLines: "none" },
           objects: [
-            { id: "bench_12", family: "prop", blueprint: "bench", preset: "static", root: { x: 195, y: 444, scale: 0.62 }, z: 2 },
+            { id: "bench_12", family: "prop", blueprint: "bench", preset: "static", root: { x: 195, y: 444, scale: 0.92 }, z: 2 },
             {
               id: "hero_12", family: "character", character: "student", preset: "sitting",
+              attachTo: "bench_12", attachSlot: "seat",
               scene: { prop: "none" },
-              root: { x: 195, y: 344, scale: 0.84 },
+              root: { scale: 0.84 },
               z: 3
-            },
+            },</find>
             {
               id: "peer_12_l", family: "character", character: "detective", preset: "pointing",
               silhouette: true, silhouetteColor: "#252A38", silhouetteOpacity: 0.72,
