@@ -188,8 +188,14 @@ class DownloadController(
         return candidate
     }
 
-    fun saveBase64ToDownloads(base64Data: String, mimeType: String, rawFilename: String): File? {
-        bridge.log("DOWNLOAD", "Processing Base64 payload (mime: '$mimeType', rawFilename: '$rawFilename', len: ${base64Data.length})")
+    fun saveBase64ToDownloads(
+        base64Data: String,
+        mimeType: String,
+        rawFilename: String,
+        subFolder: String? = null,
+        showToastOnComplete: Boolean = true
+    ): File? {
+        bridge.log("DOWNLOAD", "Processing Base64 payload (mime: '$mimeType', rawFilename: '$rawFilename', subFolder: '${subFolder ?: ""}', len: ${base64Data.length})")
         try {
             val cleanBase64 = if (base64Data.contains(",")) base64Data.substringAfter(",") else base64Data
             val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
@@ -199,6 +205,9 @@ class DownloadController(
                 mimeType.contains("pdf") -> "pdf"
                 mimeType.contains("png") -> "png"
                 mimeType.contains("jpeg") || mimeType.contains("jpg") -> "jpg"
+                mimeType.contains("webp") -> "webp"
+                mimeType.contains("gif") -> "gif"
+                mimeType.contains("svg") -> "svg"
                 mimeType.contains("zip") -> "zip"
                 mimeType.contains("json") -> "json"
                 mimeType.contains("html") -> "html"
@@ -208,7 +217,11 @@ class DownloadController(
                 else -> "bin"
             }
 
-            val omniDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "OmniDownloads").apply { if (!exists()) mkdirs() }
+            val cleanSub = subFolder?.trim()?.trim('/')?.replace(Regex("[\\\\:*?\"<>|]"), "_")?.takeIf { it.isNotEmpty() }
+            val relativeOmniPath = if (cleanSub != null) "OmniDownloads/$cleanSub" else "OmniDownloads"
+            val baseOmniDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "OmniDownloads")
+            val omniDir = (if (cleanSub != null) File(baseOmniDir, cleanSub) else baseOmniDir).apply { if (!exists()) mkdirs() }
+
             var rawName = rawFilename.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
             if (rawName.isEmpty() || rawName == "null" || rawName == "blob" || rawName == "download") {
                 rawName = "download_${System.currentTimeMillis()}.$ext"
@@ -219,7 +232,6 @@ class DownloadController(
 
             var saved = false
             var savedLocation = ""
-
             var resolvedFile: File? = null
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -227,7 +239,7 @@ class DownloadController(
                     val contentValues = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
                         put(MediaStore.MediaColumns.MIME_TYPE, mimeType.ifEmpty { "application/octet-stream" })
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/OmniDownloads")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + relativeOmniPath)
                     }
                     val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
                     if (uri != null) {
@@ -235,10 +247,9 @@ class DownloadController(
                             os.write(bytes)
                         }
                         saved = true
-                        savedLocation = "Downloads/OmniDownloads/$filename (MediaStore)"
+                        savedLocation = "Downloads/$relativeOmniPath/$filename (MediaStore)"
                         bridge.log("DOWNLOAD", "Saved via MediaStore -> $uri ($savedLocation)")
 
-                        // Query MediaStore for the exact filesystem path created
                         try {
                             context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
                                 if (c.moveToFirst()) {
@@ -260,7 +271,8 @@ class DownloadController(
 
             if (!saved) {
                 val publicDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val targetDir = File(publicDocs, "OmniDownloads").apply { if (!exists()) mkdirs() }
+                val targetBase = File(publicDocs, "OmniDownloads")
+                val targetDir = (if (cleanSub != null) File(targetBase, cleanSub) else targetBase).apply { if (!exists()) mkdirs() }
                 val targetFile = File(targetDir, filename)
                 FileOutputStream(targetFile).use { it.write(bytes) }
                 saved = true
@@ -271,14 +283,20 @@ class DownloadController(
 
             if (resolvedFile == null || !resolvedFile!!.exists()) {
                 val publicDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                resolvedFile = File(File(publicDocs, "OmniDownloads"), filename)
+                val targetBase = File(publicDocs, "OmniDownloads")
+                val targetDir = if (cleanSub != null) File(targetBase, cleanSub) else targetBase
+                resolvedFile = File(targetDir, filename)
             }
 
-            bridge.showToast("Saved ${resolvedFile?.name ?: filename} to Downloads/OmniDownloads")
+            if (showToastOnComplete) {
+                bridge.showToast("Saved ${resolvedFile?.name ?: filename} to Downloads/$relativeOmniPath")
+            }
             bridge.log("DOWNLOAD_SUCCESS", "✅ Download complete: ${resolvedFile?.name ?: filename} (${bytes.size} bytes)")
             return resolvedFile
         } catch (e: Exception) {
-            bridge.showToast("Blob save failed: ${e.message}")
+            if (showToastOnComplete) {
+                bridge.showToast("Blob save failed: ${e.message}")
+            }
             bridge.log("DOWNLOAD_ERR", "Failed saving base64 file: ${e.message}\n${e.stackTraceToString()}")
             return null
         }
