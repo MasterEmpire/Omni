@@ -225,9 +225,29 @@
             setByPath(targetConfig, sel.path, selectEl.value);
             syncTextareaFromConfig(targetConfig);
           });
-          row.appendChild(lbl); row.appendChild(selectEl);
+                    row.appendChild(lbl); row.appendChild(selectEl);
           card.appendChild(row);
-sliderInputs.push({ type: "select", path: sel.path, el: selectEl });
+          sliderInputs.push({ type: "select", path: sel.path, el: selectEl });
+        });
+      }
+
+      if (grp.texts) {
+        grp.texts.forEach((txt) => {
+          const row = document.createElement("div");
+          row.className = "select-row";
+          const lbl = document.createElement("label");
+          lbl.textContent = txt.label;
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.style.cssText = "background:#1b1917;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:4px 6px;font-size:11.5px;width:100%;";
+          inp.addEventListener("input", () => {
+            setByPath(targetConfig, txt.path, inp.value);
+            tweenDurationMs = 0;
+            syncTextareaFromConfig(targetConfig);
+          });
+          row.appendChild(lbl); row.appendChild(inp);
+          card.appendChild(row);
+          sliderInputs.push({ type: "text", path: txt.path, el: inp });
         });
       }
 
@@ -266,7 +286,7 @@ sliderInputs.push({ type: "select", path: sel.path, el: selectEl });
     sliderInputs.forEach((entry) => {
       const v = getByPath(cfg, entry.path);
       if (v === undefined) return;
-      if (entry.type === "select") entry.el.value = v;
+      if (entry.type === "select" || entry.type === "text") entry.el.value = v;
       else { entry.el.value = v; entry.valSpan.textContent = Number(v).toFixed(entry.step < 1 ? 2 : 0); }
     });
   }
@@ -579,6 +599,18 @@ sliderInputs.push({ type: "select", path: sel.path, el: selectEl });
       jsonInput.select();
       document.execCommand("copy");
       setStatus("Copied JSON.");
+    }
+  });
+  document.getElementById("btnCopyManifest").addEventListener("click", async () => {
+    const manifestJson = JSON.stringify(C.exportManifest(), null, 2);
+    try {
+      await navigator.clipboard.writeText(manifestJson);
+      setStatus("Copied AI Menu JSON to clipboard! Paste into your AI prompt.");
+    } catch {
+      jsonInput.value = manifestJson;
+      jsonInput.select();
+      document.execCommand("copy");
+      setStatus("AI Menu placed in editor & copied!");
     }
   });
 
