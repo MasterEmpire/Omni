@@ -446,8 +446,13 @@
       } else if (b.type === "orbit") {
         const cx = b.cx ?? 195;
         const cy = b.cy ?? 250;
-        const rx = b.rx ?? 105;
-        const ry = b.ry ?? 85;
+        let rx = b.rx ?? 105;
+        let ry = b.ry ?? 85;
+        if (b.convergeAt !== undefined && localT >= b.convergeAt) {
+          const uConv = easeInOutCubic(clamp((localT - b.convergeAt) / Math.max(0.05, b.convergeDuration || 0.8), 0, 1));
+          rx = lerp(rx, b.rxEnd ?? 0, uConv);
+          ry = lerp(ry, b.ryEnd ?? 0, uConv);
+        }
         const ang = (b.startAngle || 0) * DEG + localT * (b.speed ?? 1.2);
         const targetX = cx + Math.cos(ang) * rx;
         const targetY = cy + Math.sin(ang) * ry;
