@@ -579,6 +579,7 @@
     const prepared = [];
     const preparedById = {};
     const grabCapsByTarget = new Map();
+    const grabTargetCapsByHolder = new Map();
 
     const idxById = new Map();
     objectsArr.forEach((o, i) => idxById.set(o.id || `obj_${i}`, i));
@@ -638,11 +639,18 @@
             itemState[limbKey].mode = "ik";
             if (limbKey.startsWith("arm")) {
               itemState[limbKey].ikAnchor = "palm";
+              itemState[limbKey].uprightHand = grab.uprightHand !== false;
               itemState[limbKey].handPose = grab.handPose || itemState[limbKey].handPose || "fist";
+              itemState[limbKey].flipElbow = grab.flipElbow !== undefined ? grab.flipElbow : "auto";
             }
             itemState[limbKey].targetX = anchor.x + (grab.offsetX || 0);
             itemState[limbKey].targetY = anchor.y + (grab.offsetY || 0);
             if (grab.fingerWrap !== false && limbKey.startsWith("arm")) {
+              const targetHandSlot = (grab.slot === "handL" || grab.slot === "handR") ? grab.slot : null;
+              if (targetHandSlot) {
+                if (!grabTargetCapsByHolder.has(uid)) grabTargetCapsByHolder.set(uid, []);
+                grabTargetCapsByHolder.get(uid).push({ targetId: grab.target, targetSlot: targetHandSlot });
+              }
               if (!grabCapsByTarget.has(grab.target)) grabCapsByTarget.set(grab.target, []);
               grabCapsByTarget.get(grab.target).push({
                 holderIdx: idx,
@@ -697,13 +705,22 @@
         }
       }
 
-      // Finger-Wrap Layering (Reach Mode): if grabbed target draws in front of holder, wrap fingers in front
+      // Finger-Wrap Layering (Reach Mode): wrap fingers cleanly over whichever hand/object draws behind
       const grabCaps = grabCapsByTarget.get(item.uid);
       if (grabCaps) {
         for (const gc of grabCaps) {
           const holderItem = prepared[gc.holderIdx];
           if (holderItem && (holderItem.obj.z ?? 0) <= (item.obj.z ?? 0) && holderItem.fam.renderHandGripCap) {
             rawHtml += holderItem.fam.renderHandGripCap(holderItem.solved, holderItem.animState, holderItem.bp, gc.slot);
+          }
+        }
+      }
+      const targetHandCaps = grabTargetCapsByHolder.get(item.uid);
+      if (targetHandCaps) {
+        for (const tc of targetHandCaps) {
+          const targetItem = preparedById[tc.targetId];
+          if (targetItem && (targetItem.obj.z ?? 0) <= (item.obj.z ?? 0) && targetItem.fam.renderHandGripCap) {
+            rawHtml += targetItem.fam.renderHandGripCap(targetItem.solved, targetItem.animState, targetItem.bp, tc.targetSlot);
           }
         }
       }
