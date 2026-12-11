@@ -552,20 +552,22 @@
     return xml;
   }
 
-  async function rasterizeXmlFrames(xmlFrames, W, H, bgHex = "#FCF7EE") {
+  async function rasterizeXmlFrames(xmlFrames, W, H, bgHex = "#FCF7EE", onProgress = null) {
     const canvas = document.createElement("canvas");
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const out = [];
-    for (const xml of xmlFrames) {
+    for (let i = 0; i < xmlFrames.length; i++) {
+      const xml = xmlFrames[i];
       const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       try {
         const img = new Image();
         img.width = W; img.height = H;
         await new Promise((resolve, reject) => {
-          img.onload = resolve;
-          img.onerror = reject;
+          const timer = setTimeout(() => reject(new Error(`Frame ${i + 1} raster timeout`)), 3500);
+          img.onload = () => { clearTimeout(timer); resolve(); };
+          img.onerror = () => { clearTimeout(timer); reject(new Error(`Frame ${i + 1} SVG load failed`)); };
           img.src = url;
         });
         if (img.decode) { try { await img.decode(); } catch {} }
@@ -576,28 +578,50 @@
       } finally {
         URL.revokeObjectURL(url);
       }
+      if (onProgress) onProgress(i + 1, xmlFrames.length);
+      if (i % 2 === 1) await new Promise(r => setTimeout(r, 0));
     }
     return out;
   }
 
-  async function encodeFramesToGifBlob(frames, W, H, delayCs) {
-    try {
-      let mod;
-      try { mod = await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js"); }
-      catch { mod = await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"); }
-      const { GIFEncoder, quantize, applyPalette } = mod;
-      const gif = GIFEncoder();
-      const delayMs = delayCs * 10;
-      for (let i = 0; i < frames.length; i++) {
-        const rgba = frames[i];
-        const palette = quantize(rgba, 256);
-        gif.writeFrame(applyPalette(rgba, palette), W, H, { palette, delay: delayMs, repeat: 0 });
-      }
-      gif.finish();
-      return new Blob([gif.bytes()], { type: "image/gif" });
-    } catch {
-      return encodeGif89a(frames, W, H, delayCs);
+  let gifencCachedMod = undefined;
+  async function loadGifencFast(timeoutMs = 1600) {
+    if (gifencCachedMod !== undefined) return gifencCachedMod;
+    const raceImport = (url) => Promise.race([
+      import(url),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("CDN timeout")), timeoutMs))
+    ]);
+    try { gifencCachedMod = await raceImport("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js"); }
+    catch {
+      try { gifencCachedMod = await raceImport("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"); }
+      catch { gifencCachedMod = null; }
     }
+    return gifencCachedMod;
+  }
+
+  async function encodeFramesToGifBlob(frames, W, H, delayCs, onProgress = null) {
+    const mod = await loadGifencFast(1600);
+    if (mod) {
+      try {
+        const { GIFEncoder, quantize, applyPalette } = mod;
+        const gif = GIFEncoder();
+        const delayMs = delayCs * 10;
+        for (let i = 0; i < frames.length; i++) {
+          const rgba = frames[i];
+          const palette = quantize(rgba, 256);
+          gif.writeFrame(applyPalette(rgba, palette), W, H, { palette, delay: delayMs, repeat: 0 });
+          if (onProgress) onProgress(i + 1, frames.length);
+          await new Promise(r => setTimeout(r, 0));
+        }
+        gif.finish();
+        return new Blob([gif.bytes()], { type: "image/gif" });
+      } catch {}
+    }
+    if (onProgress) onProgress(1, frames.length);
+    await new Promise(r => setTimeout(r, 0));
+    const blob = encodeGif89a(frames, W, H, delayCs);
+    if (onProgress) onProgress(frames.length, frames.length);
+    return blob;
   }
 
   function createGifWorkerPool(size) {
