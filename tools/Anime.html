@@ -917,11 +917,11 @@
         const legReach = (char.proportions.thighLen + char.proportions.shinLen) * sc;
         if (mode === "walk") {
           const w = phase * 4.5;
-          const baseExt = 0.986;
-          const strideX = Math.min(48 * amp, legReach * 0.40);
-          const lift = Math.min(26 * amp, legReach * 0.22);
-          // Inverted-pendulum bounce: tall relaxed straight leg at passing, smooth drop at wide contact
-          const drop = (1 - Math.cos(w * 2)) * 7.5 * amp;
+          const baseExt = 0.992;
+          const strideX = Math.min(44 * amp, legReach * 0.36);
+          const lift = Math.min(25 * amp, legReach * 0.21);
+          // Subtle inverted-pendulum bounce so landing leg reaches out straight to heel-strike
+          const drop = (1 - Math.cos(w * 2)) * 2.8 * amp;
 
           const hipOffsetY = 18 * sc;
           const floorAnkleY = s.scene?.showGroundLine
@@ -929,10 +929,10 @@
             : (s.root.y + hipOffsetY + legReach * baseExt);
           s.root.y = (floorAnkleY - hipOffsetY - legReach * baseExt) + drop;
 
-          s.torso.lean += Math.sin(w * 2) * 1.3 * amp;
+          s.torso.lean += Math.sin(w * 2) * 1.2 * amp;
           const baseTurn = s.torso.turn ?? 0;
           s.torso.turn = clamp(baseTurn + Math.sin(w) * 0.06 * amp, -1, 1);
-          s.head.tilt += Math.sin(w * 2 - 0.6) * 1.6 * amp;
+          s.head.tilt += Math.sin(w * 2 - 0.6) * 1.5 * amp;
 
           const lSin = Math.sin(w);
           const lCos = Math.cos(w);
@@ -943,22 +943,16 @@
           const strideCenter = s.root.x + baseTurn * 10 * sc;
 
           const calcWalkLeg = (sinV, cosV, xBias) => {
-            const isSwing = cosV > 0;
-            let footAngle = 0;
-            let ankleLift = 0;
-            if (isSwing) {
-              ankleLift = cosV * lift;
-              footAngle = (-sinV * 11 + cosV * 5) * dirSign;
-            } else {
-              // Flat sole in mid-stance; natural heel-strike & toe-off pitch
-              const heelStrike = Math.max(0, (sinV - 0.50) / 0.50);
-              const toeOff = Math.max(0, (-sinV - 0.50) / 0.50);
-              footAngle = (-heelStrike * 13 + toeOff * 16) * dirSign;
-              ankleLift = heelStrike * 4.5 * sc + toeOff * 7 * sc;
-            }
+            const heelStrike = Math.max(0, (sinV - 0.50) / 0.50);
+            const toeOff = Math.max(0, (-sinV - 0.50) / 0.50);
+            const pitchClearance = heelStrike * 3.2 * sc + toeOff * 6.5 * sc;
+            const swingLift = cosV > 0 ? Math.pow(cosV, 1.35) * lift : 0;
+            const footAngle = cosV > 0
+              ? (-sinV * 12 + cosV * 4) * dirSign
+              : (-heelStrike * 13 + toeOff * 16) * dirSign;
             return {
               x: strideCenter + xBias + sinV * strideX * dirSign,
-              y: floorAnkleY - ankleLift,
+              y: floorAnkleY - (swingLift + pitchClearance),
               footAngle
             };
           };
