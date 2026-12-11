@@ -423,7 +423,12 @@
       }
       const totalFrames = Math.max(10, Math.round(totalDur * fps));
 
-      if (btn) btn.textContent = "Fonts...";
+            if (btn) btn.textContent = "Assets...";
+      if (window.AnimeUniversal?.preloadConfig) {
+        studio.setStatus("Preloading external SVGs, Open Peeps, and Lottie assets...");
+        await window.AnimeUniversal.preloadConfig(cfg);
+      }
+if (btn) btn.textContent = "Fonts...";
       studio.setStatus(`Preparing ${fastMode ? "Fast Test" : "Final HD"} (${W}×${H} @ ${fps}fps, ${totalFrames} frames)...`);
       const fontStyleTag = await getEmbeddedFontStyleTag();
 
