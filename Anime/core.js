@@ -304,6 +304,35 @@
     }
     return currentState;
   }
+  // =========================================================================
+  // UNIVERSAL "HOLD ME HERE" GRIP BRIDGE TRANSFORM
+  // =========================================================================
+  function computeAttachedTransform(objCfg, anchor, defaultGrip = null) {
+    const grip = objCfg?.grip || defaultGrip || { x: 0, y: 0, angle: 0 };
+    const off = objCfg?.attachOffset || {};
+    const baseScale = objCfg?.root?.scale ?? 1;
+    const followScale = objCfg?.attachScale !== false;
+    const finalScale = baseScale * (followScale ? (anchor.scale ?? 1) : 1);
+    const followRot = objCfg?.followRotation !== false;
+    const flipSign = objCfg?.root?.flipX ? -1 : 1;
+    const sideFlip = (anchor.side === "L" && grip.flipWithHand !== false) ? -1 : 1;
+    const gripAngle = (grip.angle || 0) * sideFlip;
+    const totalRot = (followRot ? (anchor.angle || 0) : 0) + (objCfg?.root?.rotation || 0) + gripAngle + (off.angle || 0);
+
+    const gx = (grip.x || 0) * finalScale * flipSign * sideFlip;
+    const gy = (grip.y || 0) * finalScale;
+    const rotG = rotatePt({ x: gx, y: gy }, totalRot, { x: 0, y: 0 });
+
+    const targetX = anchor.x + (off.x || 0) * (anchor.scale ?? 1);
+    const targetY = anchor.y + (off.y || 0) * (anchor.scale ?? 1);
+
+    return {
+      x: targetX - rotG.x,
+      y: targetY - rotG.y,
+      rotation: totalRot,
+      scale: finalScale
+    };
+  }
 
   // =========================================================================
   // SCENE BACKDROP RENDERER (PAPER GROUND + MOTION LINES)
@@ -736,6 +765,10 @@
         ]
       },
       fxCapabilities: fxCap,
+      gripBridge: {
+        carryMode: "Set attachTo: 'charId', attachSlot: 'handR' or 'handL' on any object, plus optional grip: { x, y, angle } for its handle offset.",
+        reachMode: "Set armR: { grab: { target: 'objId', slot: 'wheel|grip|collar|head', handPose: 'fist|open' } } on any character."
+      },
       families: outFamilies,
       scenePresets: listScenePresets().map(s => s.id),
       moviePresets: listMoviePresets().map(m => m.id)
@@ -842,7 +875,7 @@
     registerMoviePreset, getMoviePreset, listMoviePresets,
     registerFXPlugin, getFXPlugin,
     registerExporterPlugin, getExporterPlugin,
-    wrapTextCanvas, getStageMetrics, evaluateCamera, evaluateObjectCues,
+    wrapTextCanvas, getStageMetrics, evaluateCamera, evaluateObjectCues, computeAttachedTransform,
     exportManifest,
     renderSceneBackdrop,
     cleanSvgXmlForRaster, rasterizeXmlFrames, encodeFramesToGifBlob,
