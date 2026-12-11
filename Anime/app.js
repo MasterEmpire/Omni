@@ -1359,9 +1359,15 @@
         xmlFrames.push(cleanSvgXmlForRaster(svgEl));
       }
 
-      btn.textContent = "Encoding...";
-      const frames = await rasterizeXmlFrames(xmlFrames, W, H);
-      const gifBlob = await encodeFramesToGifBlob(frames, W, H, delayCs);
+      btn.textContent = "Raster...";
+      const frames = await rasterizeXmlFrames(xmlFrames, W, H, "#FCF7EE", (cur, tot) => {
+        btn.textContent = `Rast ${cur}/${tot}`;
+        setStatus(`Rasterizing GIF frame ${cur}/${tot}...`);
+      });
+      const gifBlob = await encodeFramesToGifBlob(frames, W, H, delayCs, (cur, tot) => {
+        btn.textContent = `Enc ${cur}/${tot}`;
+        setStatus(`Encoding GIF frame ${cur}/${tot}...`);
+      });
       const dlUrl = URL.createObjectURL(gifBlob);
       const a = document.createElement("a");
       a.href = dlUrl;
