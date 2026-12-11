@@ -287,6 +287,7 @@ class BrowserStateHolder(
     var automationResult by mutableStateOf("")
     var automationError by mutableStateOf<String?>(null)
     var automationElapsedSec by mutableIntStateOf(0)
+    var automationImages by mutableStateOf<List<CapturedAiImage>>(emptyList())
 
     // Undo Banner State
     var lastClosedTabsSnapshot by mutableStateOf<List<BrowserTab>?>(null)
@@ -3588,6 +3589,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
         automationResult = ""
         automationError = null
         automationElapsedSec = 0
+        automationImages = emptyList()
 
         automator.start(
             profileId = autoSelectedProfileId,
@@ -4180,6 +4182,16 @@ poolManager.pool.remove(targetId)?.let { wv ->
         automationResult = output
         automationStatus = "Completed"
         isAutomating = false
+    }
+    override fun onImagesCaptured(images: List<CapturedAiImage>) {
+        if (images.isNotEmpty()) {
+            automationImages = automationImages + images
+            refreshCompletedDownloads()
+            images.lastOrNull()?.savedPath?.let { path ->
+                val f = File(path)
+                if (f.exists()) notifyDownloadCompleted(f)
+            }
+        }
     }
     override fun onError(err: String) {
         automationError = err
