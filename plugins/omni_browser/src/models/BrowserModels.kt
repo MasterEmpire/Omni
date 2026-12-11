@@ -345,6 +345,13 @@ data class AutomationAttachment(
     val sizeBytes: Long,
     val base64Data: String
 )
+data class CapturedAiImage(
+    val fileName: String,
+    val mimeType: String,
+    val savedPath: String? = null,
+    val sizeBytes: Long = 0L,
+    val dataUrl: String? = null
+)
 
 data class SequentialPromptStep(
     val id: String = java.util.UUID.randomUUID().toString(),
