@@ -94,11 +94,26 @@
     return s;
   }
 
-  function solve(state) {
+  function getDefaultGrip(state, bp) {
+    if (bp?.id === "icon") return { x: 0, y: 18, angle: 0 };
+    if (bp?.id === "arrow") return { x: -24, y: 0, angle: 0 };
+    return { x: 0, y: 0, angle: 0 };
+  }
+
+  function solve(state, bp) {
+    const sc = (state.root.scale ?? 1) * (state._scalePulse || 1);
+    const rot = state.root.rotation || 0;
+    const rx = state.root.x;
+    const ry = state.root.y + (state._offsetY || 0);
+    const g = state.grip || getDefaultGrip(state, bp);
+    const pt = C.rotatePt({ x: (g.x || 0) * sc, y: (g.y || 0) * sc }, rot, { x: 0, y: 0 });
     return {
-      rootPos: { x: state.root.x, y: state.root.y + (state._offsetY || 0) },
-      scale: (state.root.scale ?? 1) * (state._scalePulse || 1),
-      rotation: state.root.rotation || 0
+      rootPos: { x: rx, y: ry },
+      scale: sc,
+      rotation: rot,
+      anchors: {
+        grip: { x: rx + pt.x, y: ry + pt.y, angle: rot, scale: sc }
+      }
     };
   }
 
@@ -518,6 +533,7 @@
     sliderGroups: SLIDER_GROUPS,
     resolveBlueprint,
     applyAnimation,
+    getDefaultGrip,
     solve,
     render,
     renderOverlay,
@@ -569,6 +585,37 @@
           z: 1
         },
         { id: "bot_host", family: "character", character: "bot", preset: "idle", root: { x: 76, y: 318, scale: 0.80 }, z: 2 }
+      ]
+    }
+  });
+  C.registerScenePreset("holdAndGrabBridge", {
+    name: "Scene: Hold & Grab Bridge",
+    state: {
+      mood: "warm_dorm",
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 274, zoom: 0.88 } },
+      objects: [
+        {
+          id: "hero_holder", family: "character", character: "artist", preset: "waving",
+          armL: { grab: { target: "park_pup", slot: "head", handPose: "open" }, flipElbow: true },
+          armR: { shoulderAngle: -24, elbowAngle: -48, handPose: "fist", zOrder: "front" },
+          legL: { fadeBottom: false }, legR: { fadeBottom: false },
+          root: { x: 126, y: 316, scale: 0.86 },
+          z: 2
+        },
+        {
+          id: "held_torch", family: "explainer", blueprint: "icon", preset: "pulse",
+          attachTo: "hero_holder", attachSlot: "handR",
+          grip: { x: 0, y: 24, angle: 90 },
+          root: { scale: 0.62 },
+          content: { iconType: "lightbulb" },
+          z: 3
+        },
+        {
+          id: "park_pup", family: "animal", blueprint: "dog", preset: "sitting",
+          root: { x: 268, y: 405, scale: 0.88 },
+          body: { facing: "left" },
+          z: 1
+        }
       ]
     }
   });
