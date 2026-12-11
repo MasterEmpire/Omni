@@ -48,6 +48,7 @@
   const svgRawCache = new Map();
   const svgNormCache = new Map();
   const dataUrlCache = new Map();
+  const failedSvgUrls = new Set();
   const inFlight = new Map();
   let roughLoadPromise = null;
 
@@ -95,11 +96,14 @@
         if (txt && txt.includes("<svg")) {
           svgRawCache.set(url, txt);
           writeLs(url, txt);
+        } else {
+          failedSvgUrls.add(url);
         }
         inFlight.delete(url);
         return txt;
       })
       .catch(() => {
+        failedSvgUrls.add(url);
         inFlight.delete(url);
         return "";
       });
@@ -167,8 +171,8 @@
 
   function convertNodeToRough(rc, el, roughness) {
     const tag = el.tagName?.toLowerCase();
-    const fill = el.getAttribute("fill") || "#24211F";
-    const stroke = el.getAttribute("stroke") || "#24211F";
+    const fill = el.getAttribute("fill") || el.closest("[fill]")?.getAttribute("fill") || "#24211F";
+    const stroke = el.getAttribute("stroke") || el.closest("[stroke]")?.getAttribute("stroke") || "#24211F";
     const sw = parseFloat(el.getAttribute("stroke-width")) || 1.6;
     const opts = {
       roughness: roughness || 1.35,
@@ -247,12 +251,15 @@
         vh = parseFloat(svg.getAttribute("height")) || 100;
       }
 
+      const inkFallback = cnt.color || "#24211F";
+      svg.querySelectorAll("[fill='currentColor']").forEach(el => el.setAttribute("fill", inkFallback));
+      svg.querySelectorAll("[stroke='currentColor']").forEach(el => el.setAttribute("stroke", inkFallback));
       if (cnt.color) {
-        svg.querySelectorAll("[fill='currentColor']").forEach(el => el.setAttribute("fill", cnt.color));
-        svg.querySelectorAll("[stroke='currentColor']").forEach(el => el.setAttribute("stroke", cnt.color));
         if (!svg.innerHTML.includes("fill=\"#") && !svg.innerHTML.includes("fill='#")) {
           svg.setAttribute("fill", cnt.color);
         }
+      } else if (svg.getAttribute("fill") === "currentColor") {
+        svg.setAttribute("fill", inkFallback);
       }
 
       if (cnt.sketchy && window.rough) {
@@ -375,7 +382,7 @@
       `;
     }
 
-    if (isSvgAsset(bp.id, cnt) && url) {
+    if (isSvgAsset(bp.id, cnt) && url && !failedSvgUrls.has(url)) {
       const rawSvg = svgRawCache.get(url) || readLs(url) || "";
       if (!rawSvg) {
         fetchSvgCached(url);
