@@ -1291,16 +1291,20 @@
           `;
         } else if (handPose === "hip") {
           paths = `
-            <path d="M -5 -10 C 8 -13, 18 -8, 20 2 C 22 13, 16 24, 6 29 C 1 35, -8 39, -15 36 C -22 37, -28 33, -30 27 C -35 24, -36 18, -31 13 C -25 9, -18 11, -13 15 C -9 12, -8 4, -12 -2 Z"
+            <path d="M -5 -9 C 7 -12, 18 -9, 23 -2 C 27 4, 24 14, 15 17 C 7 19, -1 16, -5 10 Z"
                   fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-            <path d="M -13 15 C -8 18, -4 22, -3 27 M -27 26 C -22 25, -16 27, -13 32 M -9 31 C -6 33, -3 33, -1 31"
-                  fill="none" stroke="${pal.ink}" stroke-width="${f(inkW * 0.75)}" stroke-linecap="round" />
+            <path d="M 5 -10 C 10 -15, 16 -14, 18 -8 C 14 -5, 9 -5, 6 -7"
+                  fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 15 1 C 20 3, 22 8, 19 12 M 10 6 C 14 8, 16 12, 13 15"
+                  fill="none" stroke="${pal.ink}" stroke-width="${f(inkW * 0.78)}" stroke-linecap="round" />
           `;
         } else if (handPose === "open") {
           paths = `
-            <path d="M -5 -8 C 8 -14, 18 -14, 26 -9 L 42 -17 C 46 -18, 48 -14, 44 -10 L 32 -2 L 48 -3 C 53 -3, 54 2, 49 4 L 33 6 L 46 11 C 50 13, 49 17, 44 17 L 28 13 L 38 20 C 41 23, 39 27, 34 25 L 18 16 C 11 19, 3 16, -5 10 Z"
+            <path d="M -5 -7 C 4 -12, 14 -12, 20 -9 L 36 -16 C 40 -17, 42 -13, 38 -10 L 26 -3 L 43 -4 C 47 -4, 48 1, 43 2 L 26 4 L 41 9 C 45 11, 44 15, 39 14 L 24 10 L 34 17 C 37 20, 34 23, 29 21 L 16 13 C 9 16, 2 14, -5 9 Z"
                   fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" stroke-linecap="round" />
-            <path d="M 9 -10 C 12 -18, 17 -24, 21 -22 C 24 -20, 21 -13, 17 -8" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.88)}" stroke-linecap="round" />
+            <path d="M 4 -9 C 7 -17, 13 -22, 18 -20 C 21 -18, 17 -12, 13 -8"
+                  fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.88)}" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 11 1 C 15 1, 18 3, 19 6" fill="none" stroke="${pal.ink}" stroke-width="${f(inkW * 0.7)}" stroke-linecap="round" />
           `;
         } else if (handPose === "point") {
           paths = `
@@ -1497,8 +1501,12 @@
         const st = char.style;
         const fc = state.face;
         const turn = clamp(state.head?.turn ?? fc.turn ?? 0, -1, 1);
-        const turnPx = turn * 24;
-        const faceSquashX = 1 - Math.abs(turn) * 0.16;
+        const absT = Math.abs(turn);
+        const turnPx = turn * 20;
+        const faceSquashX = 1 - absT * 0.16;
+        // Foreshorten far-side features as the head turns in 3D so they stay inside the skull contour
+        const leftPersp = turn >= 0 ? (1 - absT * 0.10) : (1 - absT * 0.56);
+        const rightPersp = turn >= 0 ? (1 - absT * 0.56) : (1 - absT * 0.10);
 
         const invRot = -headWorldAngle * DEG;
         const hLagLocalX = (springState.hairLagX * Math.cos(invRot) - springState.hairLagY * Math.sin(invRot)) / hs;
@@ -1506,36 +1514,35 @@
 
         const { backHairInner, bangsSvg, hatSvg } = renderHatAndHair(char, state, turn, hLagLocalX, hLagLocalY);
 
-        const makeEye = (cx, cy, openVal, squintVal) => {
+        const makeEye = (cx, cy, openVal, squintVal, persp) => {
           const open = clamp(openVal, 0, 1.35);
           const sq = clamp(squintVal, 0, 1);
           if (st.eyeStyle === "visor") {
             const ry = Math.max(2, 9 * open * (1 - sq * 0.4));
+            const rw = 28 * persp;
             return `
-              <rect x="${f(cx - 14)}" y="${f(cy - ry)}" width="28" height="${f(ry * 2)}" rx="4" fill="#232B30" stroke="${pal.ink}" stroke-width="2.4" />
-              <circle cx="${f(cx + clamp(fc.gazeX, -1, 1) * 7)}" cy="${f(cy + clamp(fc.gazeY, -1, 1) * 3)}" r="4" fill="#63E2F5" />
+              <rect x="${f(cx - rw * 0.5)}" y="${f(cy - ry)}" width="${f(rw)}" height="${f(ry * 2)}" rx="4" fill="#232B30" stroke="${pal.ink}" stroke-width="2.4" />
+              <circle cx="${f(cx + clamp(fc.gazeX, -1, 1) * 7 * persp)}" cy="${f(cy + clamp(fc.gazeY, -1, 1) * 3)}" r="${f(3.8 * Math.max(0.75, persp))}" fill="#63E2F5" />
             `;
           }
           if (open < 0.15) {
-            return `<path d="M ${f(cx - 11)} ${f(cy + 2)} Q ${f(cx)} ${f(cy + 8)} ${f(cx + 11)} ${f(cy + 1)}" fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" />`;
+            return `<path d="M ${f(cx - 11 * persp)} ${f(cy + 2)} Q ${f(cx)} ${f(cy + 8)} ${f(cx + 11 * persp)} ${f(cy + 1)}" fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" />`;
           }
           if (sq > 0.65 && fc.mouthCurve > 0.25) {
-            return `<path d="M ${f(cx - 11)} ${f(cy + 3)} Q ${f(cx)} ${f(cy - 10)} ${f(cx + 11)} ${f(cy + 2)}" fill="none" stroke="${pal.ink}" stroke-width="3.0" stroke-linecap="round" />`;
+            return `<path d="M ${f(cx - 11 * persp)} ${f(cy + 3)} Q ${f(cx)} ${f(cy - 10)} ${f(cx + 11 * persp)} ${f(cy + 2)}" fill="none" stroke="${pal.ink}" stroke-width="3.0" stroke-linecap="round" />`;
           }
-          const isFarEye = (turn > 0 && cx > turnPx) || (turn < 0 && cx < turnPx);
-          const eyePersp = isFarEye ? (1 - Math.abs(turn) * 0.36) : (1 - Math.abs(turn) * 0.08);
-          const rx = 11.5 * eyePersp;
+          const rx = 11.5 * persp;
           const ry = (12.5 * open) * (1 - sq * 0.42);
           const pupilX = cx + clamp(fc.gazeX, -1, 1) * (rx * 0.45);
           const pupilY = cy + clamp(fc.gazeY, -1, 1) * (ry * 0.42);
           return `
             <ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(rx)}" ry="${f(ry)}" fill="#FFFFFF" stroke="${pal.ink}" stroke-width="2.6" />
-            <circle cx="${f(pupilX)}" cy="${f(pupilY)}" r="2.8" fill="#1C1A19" />
+            <circle cx="${f(pupilX)}" cy="${f(pupilY)}" r="${f(2.8 * Math.max(0.78, persp))}" fill="#1C1A19" />
           `;
         };
 
-        const eyeLX = -15 + turnPx, eyeLY = -8;
-        const eyeRX = 22 + turnPx, eyeRY = -16;
+        const eyeLX = turnPx - 15 * leftPersp, eyeLY = -8;
+        const eyeRX = turnPx + 22 * rightPersp, eyeRY = -16;
 
         const anger = clamp(fc.browAnger, -1, 1);
         const bHeight = clamp(fc.browHeight, -1, 1) * -10;
@@ -1544,21 +1551,24 @@
         const bRInnerY = -23 + anger * 6 + bHeight;
         const bROuterY = -39 - anger * 3 + bHeight;
 
+        const browMidX = turnPx + 3 * rightPersp;
         const browFurrowSvg = anger > 0.35 ? `
-          <path d="M ${f(-4 + turnPx)} ${f(-32 + bHeight)} C ${f(-2 + turnPx)} ${f(-28 + bHeight)}, ${f(-1 + turnPx)} ${f(-24 + bHeight)}, ${f(-1 + turnPx)} ${f(-20 + bHeight)}
-                   M ${f(-12 + turnPx)} ${f(-37 + bHeight)} C ${f(-8 + turnPx)} ${f(-35 + bHeight)}, ${f(-5 + turnPx)} ${f(-33 + bHeight)}, ${f(-3 + turnPx)} ${f(-30 + bHeight)}
-                   M ${f(2 + turnPx)} ${f(-38 + bHeight)} C ${f(4 + turnPx)} ${f(-40 + bHeight)}, ${f(7 + turnPx)} ${f(-42 + bHeight)}, ${f(9 + turnPx)} ${f(-43 + bHeight)}"
+          <path d="M ${f(browMidX - 4)} ${f(-32 + bHeight)} C ${f(browMidX - 2)} ${f(-28 + bHeight)}, ${f(browMidX - 1)} ${f(-24 + bHeight)}, ${f(browMidX - 1)} ${f(-20 + bHeight)}
+                   M ${f(browMidX - 12)} ${f(-37 + bHeight)} C ${f(browMidX - 8)} ${f(-35 + bHeight)}, ${f(browMidX - 5)} ${f(-33 + bHeight)}, ${f(browMidX - 3)} ${f(-30 + bHeight)}
+                   M ${f(browMidX + 2)} ${f(-38 + bHeight)} C ${f(browMidX + 4)} ${f(-40 + bHeight)}, ${f(browMidX + 7)} ${f(-42 + bHeight)}, ${f(browMidX + 9)} ${f(-43 + bHeight)}"
                 fill="none" stroke="${pal.ink}" stroke-width="1.8" stroke-linecap="round" opacity="${f(clamp((anger - 0.3) * 1.4, 0, 1))}" />
         ` : "";
 
-        // Nose
+        // Nose (projects naturally toward profile edge when turned)
+        const noseBaseX = turnPx + 12 * rightPersp;
+        const noseDir = turn >= -0.15 ? 1 : -1;
         let noseSvg = "";
         if (st.noseStyle === "pointed") {
-          noseSvg = `<path d="M ${f(12 + turnPx)} -14 L ${f(38 + turnPx)} 0 L ${f(11 + turnPx)} 8" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
+          noseSvg = `<path d="M ${f(noseBaseX)} -14 L ${f(noseBaseX + 25 * noseDir)} 0 L ${f(noseBaseX - 1)} 8" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
         } else if (st.noseStyle === "plate") {
-          noseSvg = `<polygon points="${f(10 + turnPx)},-8 ${f(22 + turnPx)},-8 ${f(25 + turnPx)},6 ${f(8 + turnPx)},6" fill="#6F7E87" stroke="${pal.ink}" stroke-width="2.2" />`;
+          noseSvg = `<polygon points="${f(noseBaseX - 2)},-8 ${f(noseBaseX + 10)},-8 ${f(noseBaseX + 13)},6 ${f(noseBaseX - 4)},6" fill="#6F7E87" stroke="${pal.ink}" stroke-width="2.2" />`;
         } else {
-          noseSvg = `<path d="M ${f(17 + turnPx)} -11 C ${f(26 + turnPx)} -11, ${f(33 + turnPx)} -7, ${f(33 + turnPx)} -1 C ${f(33 + turnPx)} 5, ${f(24 + turnPx)} 9, ${f(15 + turnPx)} 8 C ${f(11 + turnPx)} 7, ${f(9 + turnPx)} 5, ${f(9 + turnPx)} 3"
+          noseSvg = `<path d="M ${f(noseBaseX + 5)} -11 C ${f(noseBaseX + 14)} -11, ${f(noseBaseX + 20)} -7, ${f(noseBaseX + 20)} -1 C ${f(noseBaseX + 20)} 5, ${f(noseBaseX + 12)} 9, ${f(noseBaseX + 3)} 8 C ${f(noseBaseX - 1)} 7, ${f(noseBaseX - 3)} 5, ${f(noseBaseX - 3)} 3"
                           fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
         }
 
@@ -1578,35 +1588,45 @@
           `;
         }
 
-        // Mouth
-        const mCenterX = 7 + turnPx, mCenterY = 30;
-        const mW = 24 * (fc.mouthWidth ?? 1) * faceSquashX;
+        // Mouth (foreshortened on far side + strictly bounded inside jaw)
+        const mCenterX = turnPx + 6 * rightPersp, mCenterY = 30;
+        const mW = 24 * (fc.mouthWidth ?? 1);
         const mOpen = clamp(fc.mouthOpen, 0, 1);
         const mCurve = clamp(fc.mouthCurve, -1, 1);
-        const cornerDrop = -mCurve * 8;
-        const mLeftX = mCenterX - mW, mRightX = mCenterX + mW;
+        const cornerDrop = -mCurve * 7;
+        const mLeftX = mCenterX - mW * leftPersp, mRightX = mCenterX + mW * rightPersp;
         const mLeftY = mCenterY + cornerDrop * 0.7;
-        const mRightY = mCenterY - 4 + cornerDrop * 0.5;
+        const mRightY = mCenterY - 3 + cornerDrop * 0.5;
 
         let mouthSvg = "";
         if (mOpen < 0.08) {
           mouthSvg = `<path d="M ${f(mLeftX)} ${f(mLeftY)} Q ${f(mCenterX)} ${f(mCenterY - mCurve * 5)} ${f(mRightX)} ${f(mRightY)}" fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" />`;
         } else {
-          const topMidY = mCenterY - 12 - mCurve * 2 - mOpen * 5;
-          const botMidY = mCenterY + 4 + mOpen * 22 + mCurve * 6;
-          const cavityPath = `M ${f(mLeftX)} ${f(mLeftY)} C ${f(mLeftX + 7)} ${f(topMidY)}, ${f(mRightX - 12)} ${f(topMidY - 1)}, ${f(mRightX)} ${f(mRightY)} C ${f(mRightX - 2)} ${f(mRightY + 10)}, ${f(mRightX - 1)} ${f(botMidY - 8)}, ${f(mRightX + 2)} ${f(botMidY - 6)} C ${f(mCenterX + 8)} ${f(botMidY - 4)}, ${f(mCenterX)} ${f(botMidY + 5)}, ${f(mLeftX + 4)} ${f(botMidY)} C ${f(mLeftX - 2)} ${f(botMidY - 4)}, ${f(mLeftX - 1)} ${f(mLeftY + 4)}, ${f(mLeftX)} ${f(mLeftY)} Z`;
+          const smileAmt = Math.max(0, mCurve);
+          const topMidY = mCurve > 0
+            ? lerp(mLeftY, mRightY, 0.5) + smileAmt * 2 - mOpen * 2
+            : mCenterY - 12 - mCurve * 2 - mOpen * 5;
+          const botMidY = clamp(mCenterY + 5 + mOpen * 19 + mCurve * 2, 26, 52);
+
+          const cavityPath = mCurve > 0
+            ? `M ${f(mLeftX)} ${f(mLeftY)} Q ${f(mCenterX)} ${f(topMidY)} ${f(mRightX)} ${f(mRightY)} C ${f(mRightX - 1)} ${f(mRightY + 12)}, ${f(mCenterX + (mRightX - mCenterX) * 0.55)} ${f(botMidY)}, ${f(mCenterX)} ${f(botMidY)} C ${f(mCenterX - (mCenterX - mLeftX) * 0.55)} ${f(botMidY)}, ${f(mLeftX + 1)} ${f(mLeftY + 12)}, ${f(mLeftX)} ${f(mLeftY)} Z`
+            : `M ${f(mLeftX)} ${f(mLeftY)} C ${f(mLeftX + 7)} ${f(topMidY)}, ${f(mRightX - 10)} ${f(topMidY - 1)}, ${f(mRightX)} ${f(mRightY)} C ${f(mRightX - 2)} ${f(mRightY + 10)}, ${f(mRightX - 1)} ${f(botMidY - 8)}, ${f(mRightX)} ${f(botMidY - 5)} C ${f(mCenterX + 8)} ${f(botMidY - 3)}, ${f(mCenterX)} ${f(botMidY + 3)}, ${f(mLeftX + 4)} ${f(botMidY)} C ${f(mLeftX - 2)} ${f(botMidY - 4)}, ${f(mLeftX - 1)} ${f(mLeftY + 4)}, ${f(mLeftX)} ${f(mLeftY)} Z`;
           clipMouthPath.setAttribute("d", cavityPath);
+
+          const teethTopL = Math.min(mLeftY, topMidY) - 2;
+          const teethTopR = Math.min(mRightY, topMidY) - 2;
+          const teethBotY = Math.max(mLeftY, mRightY, topMidY) + 7;
 
           const tongueAmt = clamp(fc.tongueOut, 0, 1);
           const tongueSvg = tongueAmt > 0.05 ? `
-            <path d="M ${f(mLeftX + 4)} ${f(botMidY - 4)} C ${f(mLeftX + 9)} ${f(botMidY - 12 * tongueAmt)}, ${f(mCenterX + 4)} ${f(botMidY - 13 * tongueAmt)}, ${f(mCenterX + 10)} ${f(botMidY - 7)} C ${f(mCenterX + 12)} ${f(botMidY - 2)}, ${f(mCenterX + 5)} ${f(botMidY + 2)}, ${f(mLeftX + 4)} ${f(botMidY - 4)} Z"
+            <path d="M ${f(mLeftX + 4)} ${f(botMidY - 3)} C ${f(mLeftX + 9)} ${f(botMidY - 12 * tongueAmt)}, ${f(mCenterX + 4)} ${f(botMidY - 13 * tongueAmt)}, ${f(mCenterX + 10)} ${f(botMidY - 6)} C ${f(mCenterX + 12)} ${f(botMidY - 1)}, ${f(mCenterX + 5)} ${f(botMidY + 2)}, ${f(mLeftX + 4)} ${f(botMidY - 3)} Z"
                   fill="#E08B95" stroke="${pal.ink}" stroke-width="1.8" />
           ` : "";
 
           mouthSvg = `
             <path d="${cavityPath}" fill="#2D2826" />
             <g clip-path="url(#clipMouth)">
-              <path d="M ${f(mLeftX + 4)} ${f(topMidY - 2)} Q ${f(mCenterX)} ${f(topMidY - 1)} ${f(mRightX - 2)} ${f(mRightY - 1)} L ${f(mRightX - 2)} ${f(topMidY + 8)} Q ${f(mCenterX)} ${f(topMidY + 6)} ${f(mLeftX + 4)} ${f(topMidY + 8)} Z" fill="#EFE9DD" />
+              <path d="M ${f(mLeftX - 2)} ${f(teethTopL)} L ${f(mRightX + 2)} ${f(teethTopR)} L ${f(mRightX + 2)} ${f(teethBotY)} Q ${f(mCenterX)} ${f(teethBotY - 2)} ${f(mLeftX - 2)} ${f(teethBotY)} Z" fill="#EFE9DD" stroke="${pal.ink}" stroke-width="1.6" />
               ${tongueSvg}
             </g>
             <path d="${cavityPath}" fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
