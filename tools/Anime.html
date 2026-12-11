@@ -593,7 +593,7 @@
           id: "artist",
           name: "Beret Artist",
           proportions: {
-            spineLen: 78, neckLen: 22, shoulderW: 33, hipW: 30,
+            spineLen: 84, neckLen: 22, shoulderW: 33, hipW: 30,
             upperArmL: 96, foreArmL: 56, upperArmR: 68, foreArmR: 56,
             thighLen: 64, shinLen: 58, armRadius: 17.5, legRadius: 19, headScale: 1.0
           },
@@ -621,7 +621,7 @@
           id: "detective",
           name: "Noir Detective",
           proportions: {
-            spineLen: 86, neckLen: 22, shoulderW: 36, hipW: 29,
+            spineLen: 90, neckLen: 24, shoulderW: 36, hipW: 29,
             upperArmL: 84, foreArmL: 62, upperArmR: 78, foreArmR: 62,
             thighLen: 70, shinLen: 64, armRadius: 16, legRadius: 17.5, headScale: 0.96
           },
@@ -655,7 +655,7 @@
           id: "bot",
           name: "Scrap Bot",
           proportions: {
-            spineLen: 74, neckLen: 18, shoulderW: 38, hipW: 32,
+            spineLen: 78, neckLen: 20, shoulderW: 38, hipW: 32,
             upperArmL: 80, foreArmL: 58, upperArmR: 76, foreArmR: 58,
             thighLen: 60, shinLen: 56, armRadius: 16.5, legRadius: 18, headScale: 1.02
           },
@@ -752,24 +752,24 @@
         }),
         walking: deepMerge(BASE_STATE, {
           root: { x: 195, y: 304, rotation: 0, scale: 0.92 },
-          torso: { lean: 6, squash: 1, turn: 0.62 },
-          head: { tilt: 2, turn: 0.35 },
+          torso: { lean: 7, squash: 1, turn: 0.72 },
+          head: { tilt: 2, turn: 0.72 },
           armL: { handPose: "relaxed", zOrder: "front" },
           armR: { handPose: "relaxed", zOrder: "back" },
           legL: { fadeBottom: false, flipKnee: false },
           legR: { fadeBottom: false, flipKnee: false },
           face: {
             browAnger: 0.0, browHeight: 0.1, eyeOpenL: 0.95, eyeOpenR: 0.95, eyeSquint: 0.05,
-            gazeX: 0.5, gazeY: 0, mouthOpen: 0.04, mouthCurve: 0.4, tongueOut: 0,
+            gazeX: 0.55, gazeY: 0, mouthOpen: 0.04, mouthCurve: 0.4, tongueOut: 0,
             noseBlush: 0.22, eyeBags: 0.45, sweatDrops: 0
           },
           animation: { mode: "walk", speed: 1.0, intensity: 1.0, transitionMs: 420 },
-          scene: { showGroundLine: true, groundY: 438, motionLines: "none", camera: { x: 195, y: 268, zoom: 0.92 } }
+          scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 268, zoom: 0.92 } }
         }),
         running: deepMerge(BASE_STATE, {
-          root: { x: 195, y: 310, rotation: 0, scale: 0.9 },
-          torso: { lean: 20, squash: 0.96, turn: 0.78 },
-          head: { tilt: -8, turn: 0.45 },
+          root: { x: 195, y: 298, rotation: 0, scale: 0.9 },
+          torso: { lean: 19, squash: 0.96, turn: 0.82 },
+          head: { tilt: -6, turn: 0.82 },
           armL: { handPose: "fist", zOrder: "front" },
           armR: { handPose: "fist", zOrder: "back" },
           legL: { fadeBottom: false, flipKnee: false },
@@ -777,11 +777,11 @@
           face: {
             browAnger: 0.75, eyeOpenL: 1.0, eyeOpenR: 1.0, eyeSquint: 0.25,
             gazeX: 0.65, gazeY: 0, mouthOpen: 0.68, mouthCurve: -0.35, tongueOut: 0.4,
-            noseBlush: 1.25, sweatDrops: 0.9
+            noseBlush: 1.15, sweatDrops: 0.9
           },
-          cloth: { apronBillow: -0.65, apronLift: 0.45, hairWildness: 1.32, beretTilt: -10 },
+          cloth: { apronBillow: -0.55, apronLift: 0.42, hairWildness: 1.32, beretTilt: -10 },
           animation: { mode: "run", speed: 1.2, intensity: 1.05, transitionMs: 380 },
-          scene: { showGroundLine: true, groundY: 430, motionLines: "speedLines", camera: { x: 195, y: 265, zoom: 0.9 } }
+          scene: { showGroundLine: true, groundY: 440, motionLines: "speedLines", camera: { x: 195, y: 265, zoom: 0.9 } }
         }),
         lying: deepMerge(BASE_STATE, {
           root: { x: 245, y: 382, rotation: -88, scale: 0.92 },
@@ -917,15 +917,17 @@
         const legReach = (char.proportions.thighLen + char.proportions.shinLen) * sc;
 
         if (mode === "walk") {
-          const w = phase * 4.2;
-          const strideX = Math.min(28 * amp, legReach * 0.26);
-          const lift = 16 * amp;
-          const bounce = Math.abs(Math.sin(w)) * 4.5 * amp;
+          const w = phase * 4.5;
+          const strideX = Math.min(34 * amp, legReach * 0.30);
+          const lift = 19 * amp;
+          // Real walking inverted-pendulum bounce: tallest at passing (cos(2w)=1), lowest at wide contact (cos(2w)=-1)
+          const drop = (1 - Math.cos(w * 2)) * 3.5 * amp;
 
-          s.root.y -= bounce;
-          s.torso.lean += Math.sin(w * 2) * 1.5 * amp;
-          s.torso.turn = clamp((s.torso.turn ?? 0) + Math.sin(w) * 0.12 * amp, -1, 1);
-          s.head.tilt += Math.sin(w * 2 + 0.5) * 2 * amp;
+          s.root.y += drop;
+          s.torso.lean += Math.sin(w * 2) * 1.4 * amp;
+          const baseTurn = s.torso.turn ?? 0;
+          s.torso.turn = clamp(baseTurn + Math.sin(w) * 0.08 * amp, -1, 1);
+          s.head.tilt += Math.sin(w * 2 - 0.6) * 2.0 * amp;
 
           const lSin = Math.sin(w);
           const lCos = Math.cos(w);
@@ -933,42 +935,46 @@
           const rCos = Math.cos(w + Math.PI);
 
           const hipOffsetY = 18 * sc;
-          const groundDist = hipOffsetY + legReach * 0.90;
+          const groundDist = hipOffsetY + legReach * 0.89;
+          const strideCenter = s.root.x + baseTurn * 10 * sc;
+
           s.legL.mode = "ik";
           s.legL.flipKnee = false;
-          s.legL.targetX = s.root.x - 8 + lSin * strideX;
+          s.legL.targetX = strideCenter - 4 + lSin * strideX;
           s.legL.targetY = s.root.y + groundDist - Math.max(0, lCos) * lift;
-          s.legL.footAngle = lCos * 12 * amp - lSin * 8;
+          s.legL.footAngle = lCos * 12 * amp - lSin * 15;
 
           s.legR.mode = "ik";
           s.legR.flipKnee = false;
-          s.legR.targetX = s.root.x + 8 + rSin * strideX;
+          s.legR.targetX = strideCenter + 4 + rSin * strideX;
           s.legR.targetY = s.root.y + groundDist - Math.max(0, rCos) * lift;
-          s.legR.footAngle = rCos * 12 * amp - rSin * 8;
+          s.legR.footAngle = rCos * 12 * amp - rSin * 15;
 
-          // Opposite arm swing + dynamic Z-order so hands never look detached behind torso
+          // Natural arm swing with dynamic elbow bend and locked near/far depth (no z-popping!)
+          const dirSign = baseTurn >= 0 ? 1 : -1;
           s.armL.mode = "fk";
-          s.armL.shoulderAngle = 92 + rSin * 28 * amp;
-          s.armL.elbowAngle = -24 - Math.max(0, rSin) * 15 * amp;
-          s.armL.zOrder = "front";
+          s.armL.shoulderAngle = 92 + rSin * 32 * amp;
+          s.armL.elbowAngle = (-22 - Math.max(0, -rSin) * 24) * dirSign;
+          s.armL.zOrder = dirSign > 0 ? "front" : "back";
 
           s.armR.mode = "fk";
-          s.armR.shoulderAngle = 86 + lSin * 28 * amp;
-          s.armR.elbowAngle = -26 - Math.max(0, lSin) * 15 * amp;
-          s.armR.zOrder = lSin < -0.15 ? "front" : "back";
+          s.armR.shoulderAngle = 88 + lSin * 32 * amp;
+          s.armR.elbowAngle = (-22 - Math.max(0, -lSin) * 24) * dirSign;
+          s.armR.zOrder = dirSign > 0 ? "back" : "front";
 
-          s.cloth.apronBillow = -0.12 + Math.sin(w * 2) * 0.12 * amp;
+          s.cloth.apronBillow = -0.1 * dirSign + Math.sin(w * 2) * 0.08 * amp;
         }
         else if (mode === "run") {
-          const w = phase * 7.0;
-          const strideX = Math.min(38 * amp, legReach * 0.35);
-          const lift = 28 * amp;
-          const bounce = Math.sin(w * 2) * 6.5 * amp;
+          const w = phase * 7.2;
+          const strideX = Math.min(42 * amp, legReach * 0.36);
+          const lift = 30 * amp;
+          const drop = (1 - Math.cos(w * 2)) * 5.0 * amp;
 
-          s.root.y += bounce;
-          s.torso.lean += 3 + Math.sin(w * 2) * 2.5 * amp;
-          s.torso.turn = clamp((s.torso.turn ?? 0) + Math.sin(w) * 0.16 * amp, -1, 1);
-          s.head.tilt += Math.cos(w * 2) * 3 * amp;
+          s.root.y += drop;
+          s.torso.lean += 2 + Math.sin(w * 2) * 2.5 * amp;
+          const baseTurn = s.torso.turn ?? 0;
+          s.torso.turn = clamp(baseTurn + Math.sin(w) * 0.1 * amp, -1, 1);
+          s.head.tilt += Math.cos(w * 2) * 3.0 * amp;
 
           const lSin = Math.sin(w);
           const lCos = Math.cos(w);
@@ -976,32 +982,34 @@
           const rCos = Math.cos(w + Math.PI);
 
           const hipOffsetY = 18 * sc;
-          const groundDist = hipOffsetY + legReach * 0.86;
+          const groundDist = hipOffsetY + legReach * 0.85;
+          const strideCenter = s.root.x + baseTurn * 12 * sc;
+
           s.legL.mode = "ik";
           s.legL.flipKnee = false;
-          s.legL.targetX = s.root.x - 6 + lSin * strideX;
+          s.legL.targetX = strideCenter - 4 + lSin * strideX;
           s.legL.targetY = s.root.y + groundDist - Math.max(0, lCos) * lift;
-          s.legL.footAngle = -lSin * 22 * amp;
+          s.legL.footAngle = -lSin * 24 * amp;
 
           s.legR.mode = "ik";
           s.legR.flipKnee = false;
-          s.legR.targetX = s.root.x + 6 + rSin * strideX;
+          s.legR.targetX = strideCenter + 4 + rSin * strideX;
           s.legR.targetY = s.root.y + groundDist - Math.max(0, rCos) * lift;
-          s.legR.footAngle = -rSin * 22 * amp;
+          s.legR.footAngle = -rSin * 24 * amp;
 
-          // Arms swing cleanly in front/back without elbow pinch or hidden cuffs
+          const dirSign = baseTurn >= 0 ? 1 : -1;
           s.armL.mode = "fk";
-          s.armL.shoulderAngle = 92 + rSin * 46 * amp;
-          s.armL.elbowAngle = -72 - Math.max(0, -rSin) * 18;
-          s.armL.zOrder = "front";
+          s.armL.shoulderAngle = 92 + rSin * 48 * amp;
+          s.armL.elbowAngle = (-72 - Math.max(0, -rSin) * 18) * dirSign;
+          s.armL.zOrder = dirSign > 0 ? "front" : "back";
 
           s.armR.mode = "fk";
-          s.armR.shoulderAngle = 86 + lSin * 46 * amp;
-          s.armR.elbowAngle = -74 - Math.max(0, -lSin) * 18;
-          s.armR.zOrder = lSin < 0 ? "front" : "back";
+          s.armR.shoulderAngle = 88 + lSin * 48 * amp;
+          s.armR.elbowAngle = (-72 - Math.max(0, -lSin) * 18) * dirSign;
+          s.armR.zOrder = dirSign > 0 ? "back" : "front";
 
-          s.cloth.apronBillow = -0.68 + Math.sin(w * 2) * 0.2 * amp;
-          s.cloth.apronLift = 0.48 + Math.abs(Math.sin(w)) * 0.25;
+          s.cloth.apronBillow = -0.58 * dirSign + Math.sin(w * 2) * 0.14 * amp;
+          s.cloth.apronLift = 0.42 + Math.abs(Math.sin(w)) * 0.18;
         }
         else if (mode === "laugh") {
           const w = phase * 11.5;
@@ -1076,14 +1084,14 @@
         };
 
         const torsoAngle = state.torso.lean;
-        const spineLen = p.spineLen * squash;
+        const spineLen = (p.spineLen + 16) * squash;
         const neckLen = p.neckLen * squash;
 
         const chestLocal = rotatePt({ x: 0, y: -spineLen }, torsoAngle);
         const headPivotLocal = rotatePt({ x: 0, y: -(spineLen + neckLen) }, torsoAngle);
         const headCenterLocal = vecAdd(
           headPivotLocal,
-          rotatePt({ x: 0, y: -56 * p.headScale }, torsoAngle + state.head.tilt)
+          rotatePt({ x: 0, y: -62 * p.headScale }, torsoAngle + state.head.tilt)
         );
 
         const chestPos = toWorld(chestLocal);
@@ -1121,11 +1129,11 @@
 
         const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
         const tScaleW = 1 - Math.abs(tTurn) * 0.68;
-        const turnShift = (state.head.turn * 4) + (tTurn * 9);
-        const shoulderLLocal = vecAdd(chestLocal, rotatePt({ x: -p.shoulderW * tScaleW + turnShift * 0.45, y: -23 }, torsoAngle));
-        const shoulderRLocal = vecAdd(chestLocal, rotatePt({ x: p.shoulderW * tScaleW + turnShift * 0.45, y: -26 }, torsoAngle));
-        const hipLLocal = rotatePt({ x: -p.hipW * tScaleW + tTurn * 7, y: 18 }, torsoAngle * 0.35);
-        const hipRLocal = rotatePt({ x: p.hipW * tScaleW + tTurn * 7, y: 18 }, torsoAngle * 0.35);
+        const turnShift = (state.head.turn * 3) + (tTurn * 7);
+        const shoulderLLocal = vecAdd(chestLocal, rotatePt({ x: -p.shoulderW * tScaleW + turnShift * 0.35, y: 4 }, torsoAngle));
+        const shoulderRLocal = vecAdd(chestLocal, rotatePt({ x: p.shoulderW * tScaleW + turnShift * 0.35, y: 2 }, torsoAngle));
+        const hipLLocal = rotatePt({ x: -p.hipW * tScaleW + tTurn * 6, y: 18 }, torsoAngle * 0.35);
+        const hipRLocal = rotatePt({ x: p.hipW * tScaleW + tTurn * 6, y: 18 }, torsoAngle * 0.35);
 
         const shoulderL = toWorld(shoulderLLocal);
         const shoulderR = toWorld(shoulderRLocal);
@@ -1454,8 +1462,8 @@
         const st = char.style;
         const fc = state.face;
         const turn = clamp(fc.turn ?? 0, -1, 1);
-        const turnPx = turn * 15;
-        const faceSquashX = 1 - Math.abs(turn) * 0.1;
+        const turnPx = turn * 24;
+        const faceSquashX = 1 - Math.abs(turn) * 0.16;
 
         const invRot = -headWorldAngle * DEG;
         const hLagLocalX = (springState.hairLagX * Math.cos(invRot) - springState.hairLagY * Math.sin(invRot)) / hs;
@@ -1479,7 +1487,9 @@
           if (sq > 0.65 && fc.mouthCurve > 0.25) {
             return `<path d="M ${f(cx - 11)} ${f(cy + 3)} Q ${f(cx)} ${f(cy - 10)} ${f(cx + 11)} ${f(cy + 2)}" fill="none" stroke="${pal.ink}" stroke-width="3.0" stroke-linecap="round" />`;
           }
-          const rx = 11.5 * faceSquashX;
+          const isFarEye = (turn > 0 && cx > turnPx) || (turn < 0 && cx < turnPx);
+          const eyePersp = isFarEye ? (1 - Math.abs(turn) * 0.36) : (1 - Math.abs(turn) * 0.08);
+          const rx = 11.5 * eyePersp;
           const ry = (12.5 * open) * (1 - sq * 0.42);
           const pupilX = cx + clamp(fc.gazeX, -1, 1) * (rx * 0.45);
           const pupilY = cy + clamp(fc.gazeY, -1, 1) * (ry * 0.42);
@@ -1574,8 +1584,8 @@
           extrasSvg += `<path d="M ${f(mCenterX)} ${f(mCenterY - 14)} C ${f(mCenterX - 14)} ${f(mCenterY - 18)}, ${f(mCenterX - 26)} ${f(mCenterY - 6)}, ${f(mCenterX - 30)} ${f(mCenterY - 16)} M ${f(mCenterX)} ${f(mCenterY - 14)} C ${f(mCenterX + 14)} ${f(mCenterY - 18)}, ${f(mCenterX + 26)} ${f(mCenterY - 6)}, ${f(mCenterX + 30)} ${f(mCenterY - 16)}" fill="none" stroke="${pal.ink}" stroke-width="4.2" stroke-linecap="round" />`;
         }
 
-        const earOpacity = clamp(1 - turn * 0.7, 0.15, 1);
-        const earX = -49 - turn * 10;
+        const earOpacity = clamp(1 - Math.max(0, turn - 0.55) * 1.1, 0.2, 1);
+        const earX = -49 + turn * 11;
         const sweatAlpha = clamp(fc.sweatDrops ?? 0, 0, 1);
         const sweatSvg = sweatAlpha > 0.05 ? `
           <g opacity="${f(sweatAlpha)}" filter="url(#inkBleed)" fill="#FCF7EE" stroke="${pal.ink}" stroke-width="2.1" stroke-linejoin="round">
@@ -1697,24 +1707,32 @@
         }
 
         if (st.outfitStyle === "trenchcoat") {
-          const coatWLeft = { x: lerp(rig.shoulderL.x, hemL.x, 0.52), y: lerp(rig.shoulderL.y, hemL.y, 0.52) };
-          const coatWRight = { x: lerp(rig.shoulderR.x, hemR.x, 0.52), y: lerp(rig.shoulderR.y, hemR.y, 0.52) };
+          const neckTopL = vecAdd(rig.chestPos, vecScale(rightDir, (-15 * tNarrow + tTurn * 6) * s));
+          const neckTopR = vecAdd(rig.chestPos, vecScale(rightDir, (15 * tNarrow + tTurn * 6) * s));
+          const coatShL = vecSub(rig.shoulderL, vecScale(downDir, 10 * s));
+          const coatShR = vecSub(rig.shoulderR, vecScale(downDir, 10 * s));
+          const coatWLeft = { x: lerp(coatShL.x, hemL.x, 0.54), y: lerp(coatShL.y, hemL.y, 0.54) };
+          const coatWRight = { x: lerp(coatShR.x, hemR.x, 0.54), y: lerp(coatShR.y, hemR.y, 0.54) };
           const coatLineTop = vecAdd(bibMid, vecScale(rightDir, tFrontShift * 0.72));
-          const coatLineBot = vecAdd(hemMid, vecScale(rightDir, swayTotal + tFrontShift * 0.55));
-          const bucklePos = { x: lerp(coatWLeft.x, coatWRight.x, clamp(0.5 + tTurn * 0.25, 0.2, 0.8)), y: lerp(coatWLeft.y, coatWRight.y, clamp(0.5 + tTurn * 0.25, 0.2, 0.8)) };
+          const coatLineBot = vecAdd(hemMid, vecScale(rightDir, swayTotal + tFrontShift * 0.65));
+          const bucklePos = {
+            x: lerp(coatWLeft.x, coatWRight.x, clamp(0.5 + tTurn * 0.28, 0.2, 0.85)),
+            y: lerp(coatWLeft.y, coatWRight.y, clamp(0.5 + tTurn * 0.28, 0.2, 0.85))
+          };
           const coatPath = `
-            M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)}
-            L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}
-            C ${f(coatWRight.x)} ${f(coatWRight.y)}, ${f(hemR.x - downDir.x * 35 * s)} ${f(hemR.y - downDir.y * 35 * s)}, ${f(hemR.x)} ${f(hemR.y)}
+            M ${f(neckTopL.x)} ${f(neckTopL.y)}
+            L ${f(neckTopR.x)} ${f(neckTopR.y)}
+            L ${f(coatShR.x)} ${f(coatShR.y)}
+            C ${f(coatWRight.x)} ${f(coatWRight.y)}, ${f(hemR.x - downDir.x * 30 * s)} ${f(hemR.y - downDir.y * 30 * s)}, ${f(hemR.x)} ${f(hemR.y)}
             Q ${f((hemL.x + hemR.x) / 2)} ${f((hemL.y + hemR.y) / 2 + 8 * s)} ${f(hemL.x)} ${f(hemL.y)}
-            C ${f(hemL.x - downDir.x * 35 * s)} ${f(hemL.y - downDir.y * 35 * s)}, ${f(coatWLeft.x)} ${f(coatWLeft.y)}, ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)} Z
+            C ${f(hemL.x - downDir.x * 30 * s)} ${f(hemL.y - downDir.y * 30 * s)}, ${f(coatWLeft.x)} ${f(coatWLeft.y)}, ${f(coatShL.x)} ${f(coatShL.y)} Z
           `;
           return `
             <g>
               <g ${filterTooth}><path d="${coatPath}" fill="${pal.apron}" /></g>
               <g filter="url(#inkBleed)" fill="none" stroke="${pal.ink}" stroke-linejoin="round" stroke-linecap="round">
                 <path d="${coatPath}" stroke-width="${inkW}" />
-                <path d="M ${f(rig.shoulderL.x + rightDir.x * 8 * s)} ${f(rig.shoulderL.y)} L ${f(coatLineTop.x)} ${f(coatLineTop.y)} L ${f(rig.shoulderR.x - rightDir.x * 8 * s)} ${f(rig.shoulderR.y)}" stroke-width="2.2" />
+                <path d="M ${f(neckTopL.x)} ${f(neckTopL.y)} L ${f(coatLineTop.x)} ${f(coatLineTop.y)} L ${f(neckTopR.x)} ${f(neckTopR.y)}" stroke-width="2.2" />
                 <line x1="${f(coatLineTop.x)}" y1="${f(coatLineTop.y)}" x2="${f(coatLineBot.x)}" y2="${f(coatLineBot.y)}" stroke-width="2.1" />
                 <line x1="${f(coatWLeft.x)}" y1="${f(coatWLeft.y)}" x2="${f(coatWRight.x)}" y2="${f(coatWRight.y)}" stroke="#453E38" stroke-width="7.5" stroke-linecap="butt" />
                 <rect x="${f(bucklePos.x - 5 * s)}" y="${f(bucklePos.y - 5 * s)}" width="${f(10 * s)}" height="${f(10 * s)}" rx="1.5" fill="#D5B25C" stroke="${pal.ink}" stroke-width="2" transform="rotate(${f(torsoAngleDeg)}, ${f(bucklePos.x)}, ${f(bucklePos.y)})" />
@@ -1796,10 +1814,14 @@
         let sceneHtml = "";
         if (state.scene.showGroundLine) {
           const gy = state.scene.groundY ?? 397;
-          sceneHtml += `
-            <path d="M -120 ${f(gy)} L ${f(rig.rootPos.x - 94)} ${f(gy)}" fill="none" stroke="${pal.ink}" stroke-width="2.4" stroke-linecap="round" />
-            <path d="M ${f(rig.rootPos.x + 88)} ${f(gy)} L 520 ${f(gy)}" fill="none" stroke="${pal.ink}" stroke-width="2.4" stroke-linecap="round" />
-          `;
+          if (!state.legL.fadeBottom) {
+            sceneHtml += `<path d="M -120 ${f(gy)} L 520 ${f(gy)}" fill="none" stroke="${pal.ink}" stroke-width="2.4" stroke-linecap="round" />`;
+          } else {
+            sceneHtml += `
+              <path d="M -120 ${f(gy)} L ${f(rig.rootPos.x - 94)} ${f(gy)}" fill="none" stroke="${pal.ink}" stroke-width="2.4" stroke-linecap="round" />
+              <path d="M ${f(rig.rootPos.x + 88)} ${f(gy)} L 520 ${f(gy)}" fill="none" stroke="${pal.ink}" stroke-width="2.4" stroke-linecap="round" />
+            `;
+          }
         }
         if (state.scene.motionLines === "rightSwoosh") {
           sceneHtml += `
@@ -1829,29 +1851,43 @@
                 const torsoAngleDeg = rig.rootRot + rig.torsoAngle;
         const neckPos = rig.headPivot;
         const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
+        const tN = 1 - Math.abs(tTurn) * 0.36;
         const hipPad = 14 * (1 - Math.abs(tTurn) * 0.72) * s;
+        const rotRadT = torsoAngleDeg * DEG;
+        const rDir = { x: Math.cos(rotRadT), y: Math.sin(rotRadT) };
+        const dDir = { x: -Math.sin(rotRadT), y: Math.cos(rotRadT) };
+        const nBaseL = vecAdd(rig.chestPos, vecScale(rDir, (-15 * tN + tTurn * 6) * s));
+        const nBaseR = vecAdd(rig.chestPos, vecScale(rDir, (15 * tN + tTurn * 6) * s));
+        const shTopL = vecSub(rig.shoulderL, vecScale(dDir, 12 * s));
+        const shTopR = vecSub(rig.shoulderR, vecScale(dDir, 12 * s));
+
         const shirtPath = `
-          M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)}
+          M ${f(nBaseL.x)} ${f(nBaseL.y)}
+          L ${f(nBaseR.x)} ${f(nBaseR.y)}
+          L ${f(shTopR.x)} ${f(shTopR.y)}
           L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}
           L ${f(rig.hipR.x + hipPad)} ${f(rig.hipR.y)}
-          L ${f(rig.hipL.x - hipPad)} ${f(rig.hipL.y)} Z
+          L ${f(rig.hipL.x - hipPad)} ${f(rig.hipL.y)}
+          L ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)}
+          L ${f(shTopL.x)} ${f(shTopL.y)} Z
         `;
-        const collarScaleX = s * (1 - Math.abs(tTurn) * 0.36);
+        const collarScaleX = s * tN;
+        const neckH = char.proportions.neckLen;
         torsoLayer.innerHTML = `
           <g>
             <g ${filterTooth}><path d="${shirtPath}" fill="${pal.shirtTorso}" /></g>
             <path d="${shirtPath}" fill="none" filter="url(#inkBleed)" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
-            <g transform="translate(${f(neckPos.x)}, ${f(neckPos.y)}) rotate(${f(torsoAngleDeg)}) translate(${f(tTurn * 8 * s)}, 0) scale(${f(collarScaleX)}, ${f(s)})"> 
-              <g ${filterTooth}><path d="M -16 -32 L 15 -33 L 18 -13 L -14 -13 Z" fill="${pal.skin}" /></g>
+            <g transform="translate(${f(neckPos.x)}, ${f(neckPos.y)}) rotate(${f(torsoAngleDeg)}) translate(${f(tTurn * 6 * s)}, 0) scale(${f(collarScaleX)}, ${f(s)})">
+              <g ${filterTooth}><path d="M -14 -8 L 14 -8 L 15 ${f(neckH + 4)} L -15 ${f(neckH + 4)} Z" fill="${pal.skin}" /></g>
               <g ${filterTooth}>
-                <path d="M -17 -26 C -20 -22, -24 -18, -24 -14 L -12 14 L 3 -6 L -14 -22 Z" fill="${pal.collar}" />
-                <path d="M 15 -30 L 30 -25 L 35 -7 L 23 2 L 10 -11 Z" fill="${pal.collar}" />
+                <path d="M -16 ${f(neckH - 6)} C -20 ${f(neckH - 2)}, -24 ${f(neckH + 2)}, -24 ${f(neckH + 8)} L -11 ${f(neckH + 28)} L 3 ${f(neckH + 10)} L -14 ${f(neckH - 6)} Z" fill="${pal.collar}" />
+                <path d="M 15 ${f(neckH - 7)} L 29 ${f(neckH - 1)} L 33 ${f(neckH + 14)} L 21 ${f(neckH + 22)} L 9 ${f(neckH + 10)} Z" fill="${pal.collar}" />
               </g>
               <g filter="url(#inkBleed)" fill="none" stroke="${pal.ink}" stroke-linejoin="round">
-                <path d="M -16 -32 L 15 -33 L 18 -13 L -14 -13 Z" stroke-width="2.5" />
-                <path d="M -15 -31 L 15 -32 L 16 -23 C 6 -20, -7 -21, -15 -25 Z" fill="#7D7872" stroke="none" opacity="0.55" />
-                <path d="M -17 -26 C -20 -22, -24 -18, -24 -14 L -12 14 L 3 -6 L -14 -22 Z" stroke-width="2.7" />
-                <path d="M 15 -30 L 30 -25 L 35 -7 L 23 2 L 10 -11 Z" stroke-width="2.7" />
+                <path d="M -14 -8 L 14 -8 L 15 ${f(neckH + 4)} L -15 ${f(neckH + 4)} Z" stroke-width="2.5" />
+                <path d="M -14 -8 L 14 -8 L 14 2 C 5 6, -6 6, -14 2 Z" fill="#7D7872" stroke="none" opacity="0.52" />
+                <path d="M -16 ${f(neckH - 6)} C -20 ${f(neckH - 2)}, -24 ${f(neckH + 2)}, -24 ${f(neckH + 8)} L -11 ${f(neckH + 28)} L 3 ${f(neckH + 10)} L -14 ${f(neckH - 6)} Z" stroke-width="2.6" />
+                <path d="M 15 ${f(neckH - 7)} L 29 ${f(neckH - 1)} L 33 ${f(neckH + 14)} L 21 ${f(neckH + 22)} L 9 ${f(neckH + 10)} Z" stroke-width="2.6" />
               </g>
             </g>
           </g>
