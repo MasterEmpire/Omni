@@ -272,9 +272,21 @@
           scene: { showGroundLine: false, groundY: 444, motionLines: "none" },
           objects: [
             {
+              id: "pier_6", family: "explainer", blueprint: "kitbash", preset: "static",
+              root: { x: 64, y: 300, scale: 1.0 },
+              content: {
+                parts: [
+                  { shape: "box", x: 0, y: 0, w: 120, h: 16, color: "#785D4E" },
+                  { shape: "box", x: -24, y: 56, w: 12, h: 100, color: "#523E33" },
+                  { shape: "box", x: 24, y: 56, w: 12, h: 100, color: "#523E33" }
+                ]
+              },
+              z: 2
+            },
+            {
               id: "freud_6", family: "character", character: "professor", preset: "thinking",
               legL: { fadeBottom: false }, legR: { fadeBottom: false },
-              root: { x: 76, y: 205, scale: 0.78 },
+              root: { x: 72, y: 192, scale: 0.72 },
               z: 3
             },
             {
@@ -537,10 +549,11 @@
           ],
           scene: { showGroundLine: true, groundY: 444, motionLines: "none" },
           objects: [
+            { id: "bench_12", family: "prop", blueprint: "bench", preset: "static", root: { x: 195, y: 444, scale: 0.62 }, z: 2 },
             {
               id: "hero_12", family: "character", character: "student", preset: "sitting",
-              scene: { prop: "stool" },
-              root: { x: 195, y: 342, scale: 0.86 },
+              scene: { prop: "none" },
+              root: { x: 195, y: 344, scale: 0.84 },
               z: 3
             },
             {
