@@ -135,13 +135,17 @@
       ? { x: -4, y: -80 }
       : (bp?.id === "dorm_bed" ? { x: 0, y: -74 } : { x: -6, y: -88 });
     const sPt = C.rotatePt({ x: seatLocal.x * sc * flip, y: seatLocal.y * sc }, rot, { x: 0, y: 0 });
+    const lyingPt = bp?.id === "dorm_bed"
+      ? C.rotatePt({ x: -14 * sc * flip, y: -48 * sc }, rot, { x: 0, y: 0 })
+      : sPt;
     return {
       rootPos: { x: state.root.x, y: state.root.y },
       scale: sc,
       rotation: rot,
       anchors: {
         grip: { x: state.root.x + pt.x, y: state.root.y + pt.y, angle: rot, scale: sc },
-        seat: { x: state.root.x + sPt.x, y: state.root.y + sPt.y, angle: rot }
+        seat: { x: state.root.x + sPt.x, y: state.root.y + sPt.y, angle: rot },
+        lying: { x: state.root.x + lyingPt.x, y: state.root.y + lyingPt.y, angle: -86 }
       }
     };
   }
