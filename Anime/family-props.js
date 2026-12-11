@@ -121,11 +121,23 @@
     return s;
   }
 
+  function getDefaultGrip() {
+    return { x: 0, y: -24, angle: 0 };
+  }
+
   function solve(state) {
+    const sc = state.root.scale ?? 1;
+    const rot = state.root.rotation ?? 0;
+    const flip = state.root.flipX ? -1 : 1;
+    const g = state.grip || { x: 0, y: -48 };
+    const pt = C.rotatePt({ x: (g.x || 0) * sc * flip, y: (g.y || 0) * sc }, rot, { x: 0, y: 0 });
     return {
       rootPos: { x: state.root.x, y: state.root.y },
-      scale: state.root.scale ?? 1,
-      rotation: state.root.rotation ?? 0
+      scale: sc,
+      rotation: rot,
+      anchors: {
+        grip: { x: state.root.x + pt.x, y: state.root.y + pt.y, angle: rot, scale: sc }
+      }
     };
   }
 
@@ -369,6 +381,7 @@
     sliderGroups: SLIDER_GROUPS,
     resolveBlueprint,
     applyAnimation,
+    getDefaultGrip,
     solve,
     render,
     renderOverlay,
