@@ -441,6 +441,9 @@ class OmniStudioLabBridge(
         mainHandler.post {
             try {
                 val json = JSONObject(configJson)
+                val tempVal = if (json.has("temperature") && !json.isNull("temperature")) {
+                    json.optDouble("temperature").takeIf { !it.isNaN() }
+                } else null
                 automator.configureSession(
                     sessionId = sessionId,
                     sysTitle = json.optString("sysTitle", ""),
@@ -449,7 +452,11 @@ class OmniStudioLabBridge(
                     model = json.optString("model", ""),
                     fallbackEnabled = json.optBoolean("fallbackEnabled", true),
                     temporaryChat = json.optBoolean("temporaryChat", false),
-                    headlessTurbo = json.optBoolean("headlessTurbo", true)
+                    headlessTurbo = json.optBoolean("headlessTurbo", true),
+                    outputFormat = json.optString("outputFormat", ""),
+                    temperature = tempVal,
+                    aspectRatio = json.optString("aspectRatio", ""),
+                    resolution = json.optString("resolution", "")
                 ) { success, err ->
                     if (success) resolve(callId, "Configured")
                     else reject(callId, err ?: "Configuration error")
@@ -460,6 +467,20 @@ class OmniStudioLabBridge(
         }
     }
 
+    private fun serializeCapturedImages(images: List<CapturedAiImage>): JSONArray {
+        val arr = JSONArray()
+        images.forEach { img ->
+            arr.put(JSONObject().apply {
+                put("fileName", img.fileName)
+                put("mimeType", img.mimeType)
+                put("sizeBytes", img.sizeBytes)
+                if (!img.savedPath.isNullOrEmpty()) put("savedPath", img.savedPath)
+                if (!img.dataUrl.isNullOrEmpty()) put("dataUrl", img.dataUrl)
+            })
+        }
+        return arr
+    }
+
     @JavascriptInterface
     fun studioSendSessionTurn(callId: String, sessionId: String, turnJson: String) {
         mainHandler.post {
@@ -467,8 +488,11 @@ class OmniStudioLabBridge(
                 val json = JSONObject(turnJson)
                 val prompt = json.optString("prompt", "")
                 val label = json.optString("label", "Turn")
+                val saveImages = json.optBoolean("saveImages", true)
+                val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
+                val includeBase64 = json.optBoolean("includeBase64", false)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
-                bridge.log("LAB_TURN_START", "callId=$callId session=$sessionId label='$label' promptLen=${prompt.length} attach=${attachments.size}")
+                bridge.log("LAB_TURN_START", "callId=$callId session=$sessionId label='$label' promptLen=${prompt.length} attach=${attachments.size} saveImages=$saveImages")
 
                 automator.executeSessionTurn(
                     sessionId = sessionId,
@@ -491,6 +515,7 @@ class OmniStudioLabBridge(
                         val resObj = JSONObject().apply {
                             put("thoughts", thoughts)
                             put("output", output)
+                            put("images", JSONArray())
                             put("finishReason", 0)
                             put("truncated", false)
                             put("url", chatUrl)
@@ -498,26 +523,17 @@ class OmniStudioLabBridge(
                         }
                         resolve(callId, resObj)
                     },
-                    onCompleteMeta = { thoughts, output, finishReason, truncated ->
+                    saveImages = saveImages,
+                    saveDir = saveDir,
+                    includeBase64 = includeBase64,
+                    onCompleteWithImages = { thoughts, output, finishReason, truncated, telemetryJson, images ->
                         val chatUrl = automator.getSessionUrl(sessionId)
                         val profId = automator.sessions[sessionId]?.profileId ?: ""
+                        bridge.log("LAB_TURN_DONE", "callId=$callId session=$sessionId prof=$profId label='$label' outLen=${output.length} imgs=${images.size} thoughtsLen=${thoughts.length} finish=$finishReason trunc=$truncated telemetry=$telemetryJson head=${output.take(120).replace("\n", "\\n")}")
                         val resObj = JSONObject().apply {
                             put("thoughts", thoughts)
                             put("output", output)
-                            put("finishReason", finishReason)
-                            put("truncated", truncated)
-                            put("url", chatUrl)
-                            put("profileId", profId)
-                        }
-                        resolve(callId, resObj)
-                    },
-                    onCompleteTelemetry = { thoughts, output, finishReason, truncated, telemetryJson ->
-                        val chatUrl = automator.getSessionUrl(sessionId)
-                        val profId = automator.sessions[sessionId]?.profileId ?: ""
-                        bridge.log("LAB_TURN_DONE", "callId=$callId session=$sessionId prof=$profId label='$label' outLen=${output.length} thoughtsLen=${thoughts.length} finish=$finishReason trunc=$truncated telemetry=$telemetryJson head=${output.take(120).replace("\n", "\\n")}")
-                        val resObj = JSONObject().apply {
-                            put("thoughts", thoughts)
-                            put("output", output)
+                            put("images", serializeCapturedImages(images))
                             put("finishReason", finishReason)
                             put("truncated", truncated)
                             put("url", chatUrl)
@@ -580,13 +596,20 @@ class OmniStudioLabBridge(
         mainHandler.post {
             try {
                 val json = JSONObject(configJson)
+                val tempVal = if (json.has("temperature") && !json.isNull("temperature")) {
+                    json.optDouble("temperature").takeIf { !it.isNaN() }
+                } else null
                 automator.configure(
                     sysTitle = json.optString("sysTitle", ""),
                     sysPrompt = json.optString("sysPrompt", ""),
                     thinkingLevel = json.optString("thinkingLevel", "Default"),
                     model = json.optString("model", "Gemini 3.7 Flash"),
                     fallbackEnabled = json.optBoolean("fallbackEnabled", true),
-                    temporaryChat = json.optBoolean("temporaryChat", false)
+                    temporaryChat = json.optBoolean("temporaryChat", false),
+                    outputFormat = json.optString("outputFormat", ""),
+                    temperature = tempVal,
+                    aspectRatio = json.optString("aspectRatio", ""),
+                    resolution = json.optString("resolution", "")
                 ) { success, err ->
                     if (success) resolve(callId, "Configured")
                     else reject(callId, err ?: "Configuration error")
@@ -604,6 +627,9 @@ class OmniStudioLabBridge(
                 val json = JSONObject(turnJson)
                 val prompt = json.optString("prompt", "")
                 val label = json.optString("label", "Playbook Turn")
+                val saveImages = json.optBoolean("saveImages", true)
+                val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
+                val includeBase64 = json.optBoolean("includeBase64", false)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
 
                 automator.executeTurn(
@@ -621,11 +647,25 @@ class OmniStudioLabBridge(
                         val resObj = JSONObject().apply {
                             put("thoughts", thoughts)
                             put("output", output)
+                            put("images", JSONArray())
                         }
                         resolve(callId, resObj)
                     },
                     onError = { err ->
                         reject(callId, err)
+                    },
+                    saveImages = saveImages,
+                    saveDir = saveDir,
+                    includeBase64 = includeBase64,
+                    onCompleteWithImages = { thoughts, output, finishReason, truncated, _, images ->
+                        val resObj = JSONObject().apply {
+                            put("thoughts", thoughts)
+                            put("output", output)
+                            put("images", serializeCapturedImages(images))
+                            put("finishReason", finishReason)
+                            put("truncated", truncated)
+                        }
+                        resolve(callId, resObj)
                     }
                 )
             } catch (e: Exception) {
