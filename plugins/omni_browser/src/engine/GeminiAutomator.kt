@@ -28,12 +28,17 @@ data class ActiveGeminiPuppetSession(
     val webView: WebView,
     @Volatile var currentUrl: String = "",
     @Volatile var conversationId: String = "",
+    val turnImages: java.util.concurrent.CopyOnWriteArrayList<com.omni.plugin.browser.models.CapturedAiImage> = java.util.concurrent.CopyOnWriteArrayList(),
+    @Volatile var saveImagesForCurrentTurn: Boolean = true,
+    @Volatile var imageSaveSubFolder: String = "Images",
+    @Volatile var includeBase64ForCurrentTurn: Boolean = false,
     var onReadyCallback: ((Boolean, String?) -> Unit)? = null,
     var onConfigCallback: ((Boolean, String?) -> Unit)? = null,
     var onNewChatCallback: ((Boolean, String?) -> Unit)? = null,
     var onTurnProgressCallback: ((String, String) -> Unit)? = null,
     var onTurnDeltaCallback: ((String, String, Boolean) -> Unit)? = null,
     var onTurnCompleteCallback: ((String, String) -> Unit)? = null,
+    var onTurnCompleteWithImagesCallback: ((String, String, List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null,
     var onTurnErrorCallback: ((String) -> Unit)? = null,
     var isAborted: Boolean = false
 )
@@ -51,6 +56,7 @@ class GeminiAutomator(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val nextBootSlotAtMs = java.util.concurrent.atomic.AtomicLong(0L)
     private val siteCacheManager = com.omni.plugin.browser.services.SiteCacheManager(context, bridge)
+    private val downloadController = com.omni.plugin.browser.services.DownloadController(context, bridge)
 
     val headlessWv: WebView?
         get() = defaultSessionId?.let { sessions[it]?.webView } ?: sessions.values.firstOrNull()?.webView
@@ -134,7 +140,7 @@ class GeminiAutomator(
                 allowContentAccess = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                blockNetworkImage = true
+                blockNetworkImage = false
                 mediaPlaybackRequiresUserGesture = true
                 setGeolocationEnabled(false)
                 setSupportMultipleWindows(true)
@@ -226,14 +232,63 @@ class GeminiAutomator(
                 }
 
                 @JavascriptInterface
+                fun onPuppetTurnImage(indexStr: String, fileName: String, mimeType: String, dataUrl: String) {
+                    if (dataUrl.isBlank()) return
+                    val safeMime = mimeType.ifBlank { "image/png" }
+                    val cleanName = fileName.ifBlank { "gemini_image_${indexStr.ifBlank { "1" }}.png" }
+                    val cleanB64 = if (dataUrl.contains(",")) dataUrl.substringAfter(",") else dataUrl
+                    val estimatedBytes = try {
+                        android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT).size.toLong()
+                    } catch (_: Exception) {
+                        0L
+                    }
+
+                    val savedFile = if (sessionInstance.saveImagesForCurrentTurn) {
+                        downloadController.saveBase64ToDownloads(
+                            base64Data = dataUrl,
+                            mimeType = safeMime,
+                            rawFilename = cleanName,
+                            subFolder = sessionInstance.imageSaveSubFolder.ifBlank { "Images" },
+                            showToastOnComplete = false
+                        )
+                    } else null
+
+                    val actualSize = savedFile?.takeIf { it.exists() }?.length() ?: estimatedBytes
+                    val keepDataUrl = sessionInstance.includeBase64ForCurrentTurn || !sessionInstance.saveImagesForCurrentTurn
+
+                    val item = com.omni.plugin.browser.models.CapturedAiImage(
+                        fileName = savedFile?.name ?: cleanName,
+                        mimeType = safeMime,
+                        savedPath = savedFile?.absolutePath,
+                        sizeBytes = actualSize,
+                        dataUrl = if (keepDataUrl) dataUrl else null
+                    )
+                    sessionInstance.turnImages.add(item)
+                    bridge.log("GEMINI_IMAGE[$sessionId]", "🖼️ Captured image #${sessionInstance.turnImages.size}: ${item.fileName} (${actualSize} bytes, saved=${item.savedPath ?: "memory-only"})")
+                }
+
+                @JavascriptInterface
                 fun onPuppetTurnComplete(thoughts: String, output: String) {
+                    val capturedImages = sessionInstance.turnImages.toList()
+                    sessionInstance.turnImages.clear()
                     mainHandler.post {
-                        sessionInstance.onTurnCompleteCallback?.invoke(thoughts, output)
+                        val imgCb = sessionInstance.onTurnCompleteWithImagesCallback
+                        if (imgCb != null) {
+                            imgCb.invoke(thoughts, output, capturedImages)
+                        } else {
+                            sessionInstance.onTurnCompleteCallback?.invoke(thoughts, output)
+                        }
+                        if (capturedImages.isNotEmpty()) {
+                            try {
+                                sessionInstance.webView.clearCache(false)
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
 
                 @JavascriptInterface
                 fun onPuppetTurnError(err: String) {
+                    sessionInstance.turnImages.clear()
                     mainHandler.post {
                         sessionInstance.onTurnErrorCallback?.invoke(err)
                     }
@@ -346,6 +401,8 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         model: String = "",
         temporaryChat: Boolean? = null,
         headlessTurbo: Boolean = true,
+        createImage: Boolean = false,
+        aspectRatio: String = "",
         onDone: (Boolean, String?) -> Unit
     ) {
         val session = sessions[sessionId]
@@ -359,6 +416,8 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             put("model", model.ifEmpty { session.model })
             if (temporaryChat != null) put("temporaryChat", temporaryChat)
             put("headlessTurbo", headlessTurbo)
+            if (createImage) put("createImage", true)
+            if (aspectRatio.isNotBlank()) put("aspectRatio", aspectRatio.trim())
         }
 
         val script = "if (window.__omniGeminiPuppet) { window.__omniGeminiPuppet.configure(${configObj}); }"
@@ -392,7 +451,13 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         onProgress: (thoughts: String, output: String) -> Unit,
         onComplete: (thoughts: String, output: String) -> Unit,
         onError: (String) -> Unit,
-        onDelta: ((thoughtsDelta: String, outputDelta: String, isFirst: Boolean) -> Unit)? = null
+        onDelta: ((thoughtsDelta: String, outputDelta: String, isFirst: Boolean) -> Unit)? = null,
+        saveImages: Boolean = true,
+        saveDir: String = "Images",
+        includeBase64: Boolean = false,
+        releaseImageMemory: Boolean = true,
+        expectImage: Boolean = false,
+        onCompleteWithImages: ((thoughts: String, output: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val session = sessions[sessionId]
         if (session == null) {
@@ -400,9 +465,14 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             return
         }
 
+        session.turnImages.clear()
+        session.saveImagesForCurrentTurn = saveImages
+        session.imageSaveSubFolder = saveDir.ifBlank { "Images" }
+        session.includeBase64ForCurrentTurn = includeBase64
         session.onTurnProgressCallback = onProgress
         session.onTurnDeltaCallback = onDelta
         session.onTurnCompleteCallback = onComplete
+        session.onTurnCompleteWithImagesCallback = onCompleteWithImages
         session.onTurnErrorCallback = onError
 
         val attachmentsArray = JSONArray()
@@ -421,6 +491,8 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             put("attachments", attachmentsArray)
             put("label", label)
             put("deltaMode", onDelta != null)
+            put("releaseImageMemory", releaseImageMemory)
+            if (expectImage) put("expectImage", true)
         }
 
         val script = "if (window.__omniGeminiPuppet) { window.__omniGeminiPuppet.executeTurn(${turnObj}); }"
@@ -429,6 +501,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
 
     fun closeSession(sessionId: String) {
         val session = sessions.remove(sessionId) ?: return
+        session.turnImages.clear()
         bridge.log("GEMINI_POOL", "Closing Session [$sessionId]. Remaining: ${sessions.size}")
         try {
             session.webView.evaluateJavascript("if (window.__omniGeminiPuppet) { window.__omniGeminiPuppet.abort(); }", null)
@@ -463,9 +536,16 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         }
     }
 
-    fun configure(model: String = "", temporaryChat: Boolean? = null, headlessTurbo: Boolean = true, onDone: (Boolean, String?) -> Unit) {
+    fun configure(
+        model: String = "",
+        temporaryChat: Boolean? = null,
+        headlessTurbo: Boolean = true,
+        createImage: Boolean = false,
+        aspectRatio: String = "",
+        onDone: (Boolean, String?) -> Unit
+    ) {
         val sId = defaultSessionId ?: return onDone(false, "No active Gemini session.")
-        configureSession(sId, model, temporaryChat, headlessTurbo, onDone)
+        configureSession(sId, model, temporaryChat, headlessTurbo, createImage, aspectRatio, onDone)
     }
 
     fun newChat(temporaryChat: Boolean? = null, onDone: (Boolean, String?) -> Unit) {
@@ -480,9 +560,30 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         onProgress: (thoughts: String, output: String) -> Unit,
         onComplete: (thoughts: String, output: String) -> Unit,
         onError: (String) -> Unit,
-        onDelta: ((thoughtsDelta: String, outputDelta: String, isFirst: Boolean) -> Unit)? = null
+        onDelta: ((thoughtsDelta: String, outputDelta: String, isFirst: Boolean) -> Unit)? = null,
+        saveImages: Boolean = true,
+        saveDir: String = "Images",
+        includeBase64: Boolean = false,
+        releaseImageMemory: Boolean = true,
+        expectImage: Boolean = false,
+        onCompleteWithImages: ((thoughts: String, output: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val sId = defaultSessionId ?: return onError("No active Gemini session.")
-        executeSessionTurn(sId, prompt, attachments, label, onProgress, onComplete, onError, onDelta)
+        executeSessionTurn(
+            sessionId = sId,
+            prompt = prompt,
+            attachments = attachments,
+            label = label,
+            onProgress = onProgress,
+            onComplete = onComplete,
+            onError = onError,
+            onDelta = onDelta,
+            saveImages = saveImages,
+            saveDir = saveDir,
+            includeBase64 = includeBase64,
+            releaseImageMemory = releaseImageMemory,
+            expectImage = expectImage,
+            onCompleteWithImages = onCompleteWithImages
+        )
     }
 }
