@@ -753,9 +753,9 @@
       },
       objects: [
         { id: "tree_l", family: "prop", blueprint: "tree", preset: "breezy", root: { x: 75, y: 444, scale: 1.02 }, z: 1 },
-        { id: "bench_m", family: "prop", blueprint: "bench", preset: "calm", root: { x: 168, y: 444, scale: 0.96 }, z: 2 },
+        { id: "bench_m", family: "prop", blueprint: "bench", preset: "calm", root: { x: 152, y: 444, scale: 0.96 }, z: 2 },
         { id: "lamp_r", family: "prop", blueprint: "streetlight", preset: "night", root: { x: 328, y: 444, scale: 0.95 }, z: 3 },
-        { id: "det_sit", family: "character", character: "detective", preset: "sitting", root: { x: 162, y: 342, scale: 0.82 }, scene: { prop: "none" }, z: 4 },
+        { id: "det_sit", family: "character", character: "detective", preset: "sitting", attachTo: "bench_m", attachSlot: "seat", root: { scale: 0.82 }, scene: { prop: "none" }, z: 4 },
         { id: "cat_sit", family: "animal", blueprint: "cat", preset: "sitting", root: { x: 256, y: 405, scale: 0.90 }, body: { facing: "left" }, z: 5 },
         { id: "bird_fly", family: "animal", blueprint: "bird", preset: "flying", root: { x: 292, y: 310, scale: 0.92 }, body: { facing: "left", flyingHeight: 118 }, z: 6 }
       ]
