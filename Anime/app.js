@@ -1,0 +1,1406 @@
+(() => {
+  "use strict";
+
+  const C = window.AnimeCore;
+  const {
+    DEG, clamp, lerp, easeInOutCubic, f,
+    deepClone, deepMerge, lerpState,
+    renderSceneBackdrop, getStageMetrics, evaluateCamera, evaluateObjectCues,
+    cleanSvgXmlForRaster, rasterizeXmlFrames, encodeFramesToGifBlob,
+    createGifWorkerPool, buildZipBlob
+  } = C;
+
+  // =========================================================================
+  // 1. ENGINE RUNTIME & TIMELINE STATE
+  // =========================================================================
+  const charFamily = C.getFamily("character");
+  let targetConfig = deepClone(charFamily.defaultState);
+  let tweenFromConfig = deepClone(targetConfig);
+  let tweenStartMs = 0;
+  let tweenDurationMs = 0;
+
+  const springBank = new Map();
+  function getSpringFor(id, family, keyPrefix = "") {
+    const key = `${keyPrefix}:${id}`;
+    if (!springBank.has(key)) {
+      springBank.set(key, family.createSpringState ? family.createSpringState() : {});
+    }
+    return springBank.get(key);
+  }
+
+  let animPaused = false;
+  let isExporting = false;
+  let aliveEnabled = true;
+  let physicsEnabled = true;
+  let showRigOverlay = false;
+  let simTime = 0;
+  let lastFrameMs = performance.now();
+  let fpsCounter = 60;
+  let currentEvaluatedState = deepClone(targetConfig);
+  let lastSolvedSingle = null;
+
+  // Movie Timeline & Audio State
+  let movieTime = 0;
+  let movieDuration = 0;
+  let sceneRanges = [];
+  let activeSceneIdx = 0;
+  let aspectOverride = "auto";
+
+  const audioEl = new Audio();
+  let audioLoaded = false;
+  let audioMuted = false;
+
+  // DOM References
+  const svgEl = document.getElementById("characterSvg");
+  const paperFrame = document.getElementById("paperFrame");
+  const paperBg = document.getElementById("paperBg");
+  const paperGrainRect = document.getElementById("paperGrainRect");
+  const backdropLayer = document.getElementById("backdropLayer");
+  const cameraWorld = document.getElementById("cameraWorld");
+  const atmosphereBackLayer = document.getElementById("atmosphereBackLayer");
+  const transitionGhostLayer = document.getElementById("transitionGhostLayer");
+  const sceneLayer = document.getElementById("sceneLayer");
+  const worldObjectsLayer = document.getElementById("worldObjectsLayer");
+  const particlesLayer = document.getElementById("particlesLayer");
+  const atmosphereFrontLayer = document.getElementById("atmosphereFrontLayer");
+  const rigOverlayLayer = document.getElementById("rigOverlayLayer");
+  const screenFxLayer = document.getElementById("screenFxLayer");
+  const captionLayer = document.getElementById("captionLayer");
+
+  const stageSelect = document.getElementById("stageSelect");
+  const aspectSelect = document.getElementById("aspectSelect");
+  const presetButtons = document.getElementById("presetButtons");
+  const jsonInput = document.getElementById("jsonInput");
+  const jsonStatus = document.getElementById("jsonStatus");
+  const chkMergeBase = document.getElementById("chkMergeBase");
+  const chkTween = document.getElementById("chkTween");
+  const slidersContainer = document.getElementById("slidersContainer");
+  const scenesContainer = document.getElementById("scenesContainer");
+  const guideContainer = document.getElementById("guideContainer");
+
+  const hudActor = document.getElementById("hudActor");
+  const hudScene = document.getElementById("hudScene");
+  const hudAnim = document.getElementById("hudAnim");
+  const hudFps = document.getElementById("hudFps");
+
+  const timelineScrubber = document.getElementById("timelineScrubber");
+  const sceneTrack = document.getElementById("sceneTrack");
+  const timeDisplay = document.getElementById("timeDisplay");
+  const btnPlayPause = document.getElementById("btnPlayPause");
+  const btnRewind = document.getElementById("btnRewind");
+  const btnUploadAudio = document.getElementById("btnUploadAudio");
+  const audioFileInput = document.getElementById("audioFileInput");
+  const btnMuteAudio = document.getElementById("btnMuteAudio");
+  const audioStatusPill = document.getElementById("audioStatusPill");
+
+  const isMultiScene = (cfg) => Array.isArray(cfg?.objects);
+  const isMovie = (cfg) => Array.isArray(cfg?.scenes);
+
+  // =========================================================================
+  // 2. STAGE ASPECT & TIMELINE INDEXING
+  // =========================================================================
+  function syncStageViewport(cfg) {
+    const m = getStageMetrics(cfg, aspectOverride);
+    svgEl.setAttribute("viewBox", `0 0 ${m.width} ${m.height}`);
+    svgEl.setAttribute("width", String(m.width));
+    svgEl.setAttribute("height", String(m.height));
+    paperBg.setAttribute("width", String(m.width));
+    paperBg.setAttribute("height", String(m.height));
+    paperGrainRect.setAttribute("width", String(m.width));
+    paperGrainRect.setAttribute("height", String(m.height));
+    paperFrame.style.aspectRatio = `${m.width} / ${m.height}`;
+    return m;
+  }
+
+  function rebuildMovieTimeline(cfg) {
+    if (!isMovie(cfg)) {
+      movieDuration = 0;
+      sceneRanges = [];
+      activeSceneIdx = 0;
+      timelineScrubber.min = 0;
+      timelineScrubber.max = 10;
+      timelineScrubber.value = 0;
+      sceneTrack.innerHTML = `<div class="scene-block active" style="flex:1;"><span>Single Loop Mode</span><span class="dur">∞</span></div>`;
+      scenesContainer.innerHTML = `
+        <div class="group-card">
+          <h3>Single-Scene Mode</h3>
+          <p style="font-size:12px;color:var(--muted);line-height:1.5;">Load a <strong>Movie Preset</strong> from the top dropdown (or paste JSON with a <code>"scenes": [...]</code> array) to unlock the multi-scene timeline, transitions, and voiceover sync.</p>
+        </div>
+      `;
+      return;
+    }
+
+    let cursor = 0;
+    sceneRanges = cfg.scenes.map((sc, idx) => {
+      const dur = Math.max(0.4, Number(sc.duration) || 5.0);
+      const item = { idx, id: sc.id || `scene_${idx + 1}`, name: sc.name || `Scene ${idx + 1}`, start: cursor, end: cursor + dur, duration: dur, scene: sc };
+      cursor += dur;
+      return item;
+    });
+    movieDuration = Math.max(0.5, cursor);
+    movieTime = clamp(movieTime, 0, movieDuration - 0.001);
+    timelineScrubber.min = 0;
+    timelineScrubber.max = movieDuration.toFixed(2);
+
+    sceneTrack.innerHTML = "";
+    scenesContainer.innerHTML = "";
+
+    sceneRanges.forEach((r) => {
+      const pct = (r.duration / movieDuration) * 100;
+      const blk = document.createElement("div");
+      blk.className = "scene-block";
+      blk.style.width = `${pct}%`;
+      blk.dataset.idx = r.idx;
+      blk.title = `${r.name} (${r.duration.toFixed(1)}s)`;
+      blk.innerHTML = `<span>${r.name}</span><span class="dur">${r.duration.toFixed(1)}s</span>`;
+      blk.addEventListener("click", () => jumpToTime(r.start + 0.01));
+      sceneTrack.appendChild(blk);
+
+      const card = document.createElement("div");
+      card.className = "scene-card";
+      card.dataset.idx = r.idx;
+      const objsCount = Array.isArray(r.scene.objects) ? r.scene.objects.length : 0;
+      card.innerHTML = `
+        <div class="scene-card-head">
+          <span>${r.name}</span>
+          <span style="color:var(--accent);font-family:monospace;">${r.start.toFixed(1)}s → ${r.end.toFixed(1)}s</span>
+        </div>
+        <div class="scene-card-meta">
+          <span>Mood: <strong>${r.scene.mood || "paper"}</strong></span>
+          <span>Transition: <strong>${r.scene.transition?.type || "cut"}</strong></span>
+          <span>Objects: <strong>${objsCount}</strong></span>
+        </div>
+      `;
+      card.addEventListener("click", () => jumpToTime(r.start + 0.01));
+      scenesContainer.appendChild(card);
+    });
+  }
+
+  function jumpToTime(t) {
+    if (isMovie(targetConfig)) {
+      movieTime = clamp(t, 0, Math.max(0, movieDuration - 0.01));
+      if (audioLoaded && Number.isFinite(audioEl.duration)) {
+        audioEl.currentTime = Math.min(movieTime, Math.max(0, audioEl.duration - 0.05));
+      }
+      renderAtTime(movieTime, 0.016);
+    } else {
+      simTime = Math.max(0, t);
+    }
+  }
+
+  function formatTimecode(sec) {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${String(mins).padStart(2, "0")}:${rem < 10 ? "0" : ""}${rem.toFixed(1)}`;
+  }
+
+  // =========================================================================
+  // 3. UI BUILDERS (STAGE DROPDOWN, PRESETS, SLIDERS, GUIDE)
+  // =========================================================================
+  function populateStageDropdown() {
+    stageSelect.innerHTML = "";
+    const movies = C.listMoviePresets();
+    if (movies.length > 0) {
+      const mGrp = document.createElement("optgroup");
+      mGrp.label = "Director Movies (Multi-Scene)";
+      for (const mv of movies) {
+        const opt = document.createElement("option");
+        opt.value = `movie:${mv.id}`;
+        opt.textContent = mv.name;
+        mGrp.appendChild(opt);
+      }
+      stageSelect.appendChild(mGrp);
+    }
+
+    const scenes = C.listScenePresets();
+    if (scenes.length > 0) {
+      const sGrp = document.createElement("optgroup");
+      sGrp.label = "Multi-Object Scenes";
+      for (const sc of scenes) {
+        const opt = document.createElement("option");
+        opt.value = `scene:${sc.id}`;
+        opt.textContent = sc.name;
+        sGrp.appendChild(opt);
+      }
+      stageSelect.appendChild(sGrp);
+    }
+
+    for (const fam of C.listFamilies()) {
+      const grp = document.createElement("optgroup");
+      grp.label = fam.label;
+      for (const bp of Object.values(fam.blueprints)) {
+        const opt = document.createElement("option");
+        opt.value = `${fam.id}:${bp.id}`;
+        opt.textContent = bp.name;
+        grp.appendChild(opt);
+      }
+      stageSelect.appendChild(grp);
+    }
+  }
+
+  function populateGuideTab() {
+    let html = `
+      <div class="group-card">
+        <h3>Director Studio Architecture</h3>
+        <p>Run single actors, multi-object vignettes, or full <strong>Multi-Scene Movies</strong> with voiceover audio, camera keyframes, mid-scene cues, FX, and Amharic captions.</p>
+      </div>
+    `;
+    for (const fam of C.listFamilies()) {
+      const bpList = Object.keys(fam.blueprints).map(k => `<code>"${k}"</code>`).join(", ");
+      const prList = Object.keys(fam.presets).map(k => `<code>"${k}"</code>`).join(", ");
+      html += `
+        <div class="group-card">
+          <h3>${fam.label} (<code>family: "${fam.id}"</code>)</h3>
+          <p><strong>Blueprints:</strong> ${bpList}</p>
+          <p><strong>Presets:</strong> ${prList}</p>
+        </div>
+      `;
+    }
+    html += `
+      <div class="group-card">
+        <h3>Movie JSON Structure</h3>
+        <p>Use <code>"aspect": "9:16"</code> and <code>"scenes": [ ... ]</code>. Each scene supports <code>duration</code>, <code>mood</code>, <code>lighting</code>, <code>particles</code>, <code>transition</code>, <code>camera.keyframes</code>, <code>captions</code>, and <code>objects</code> with <code>enter</code>, <code>exit</code>, <code>cues</code>, and <code>behaviors</code>.</p>
+      </div>
+    `;
+    guideContainer.innerHTML = html;
+  }
+
+  let activePresetFamilyId = "";
+  let activeSliderFamilyId = "";
+  let sliderInputs = [];
+
+  const getByPath = (obj, path) => path.split(".").reduce((acc, k) => (acc ? acc[k] : undefined), obj);
+  function setByPath(obj, path, val) {
+    const parts = path.split(".");
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!cur[parts[i]] || typeof cur[parts[i]] !== "object") cur[parts[i]] = {};
+      cur = cur[parts[i]];
+    }
+    cur[parts[parts.length - 1]] = val;
+  }
+
+  function rebuildPresetBar(cfg) {
+    if (isMovie(cfg)) {
+      if (activePresetFamilyId === "__movie__") return;
+      activePresetFamilyId = "__movie__";
+      presetButtons.innerHTML = "";
+      for (const mv of C.listMoviePresets()) {
+        const btn = document.createElement("button");
+        btn.dataset.movie = mv.id;
+        btn.textContent = mv.name.replace(/^Movie:\s*/, "");
+        presetButtons.appendChild(btn);
+      }
+      return;
+    }
+
+    if (isMultiScene(cfg)) {
+      if (activePresetFamilyId === "__scene__") return;
+      activePresetFamilyId = "__scene__";
+      presetButtons.innerHTML = "";
+      for (const sc of C.listScenePresets()) {
+        const btn = document.createElement("button");
+        btn.dataset.scene = sc.id;
+        btn.textContent = sc.name.replace(/^Scene:\s*/, "");
+        presetButtons.appendChild(btn);
+      }
+      return;
+    }
+
+    const famId = cfg.family || "character";
+    if (activePresetFamilyId === famId) return;
+    activePresetFamilyId = famId;
+    const fam = C.getFamily(famId);
+    presetButtons.innerHTML = "";
+    if (!fam) return;
+    for (const pName of Object.keys(fam.presets)) {
+      const btn = document.createElement("button");
+      btn.dataset.preset = pName;
+      btn.textContent = pName.charAt(0).toUpperCase() + pName.slice(1).replace(/([A-Z])/g, " $1");
+      if (pName === fam.defaultPreset) btn.classList.add("active");
+      presetButtons.appendChild(btn);
+    }
+  }
+
+  function rebuildSliders(cfg) {
+    if (isMovie(cfg)) {
+      if (activeSliderFamilyId === "__movie__") return;
+      activeSliderFamilyId = "__movie__";
+      sliderInputs = [];
+      slidersContainer.innerHTML = `
+        <div class="group-card">
+          <h3>Movie Studio Active</h3>
+          <p style="font-size:12px;color:var(--muted);line-height:1.5;">Use the <strong>Scenes</strong> tab to jump between scenes, or edit exact timing, camera keyframes, lighting, cues, and captions inside the <strong>JSON Driver</strong> tab.</p>
+        </div>
+      `;
+      return;
+    }
+
+    if (isMultiScene(cfg)) {
+      if (activeSliderFamilyId === "__scene__") return;
+      activeSliderFamilyId = "__scene__";
+      sliderInputs = [];
+      slidersContainer.innerHTML = `
+        <div class="group-card">
+          <h3>Multi-Object Stage Camera</h3>
+          <div class="slider-row"><label>Camera X</label><input id="camXRange" type="range" min="0" max="390" step="1" /><span id="camXVal"></span></div>
+          <div class="slider-row"><label>Camera Y</label><input id="camYRange" type="range" min="80" max="550" step="1" /><span id="camYVal"></span></div>
+          <div class="slider-row"><label>Camera Zoom</label><input id="camZRange" type="range" min="0.45" max="1.8" step="0.02" /><span id="camZVal"></span></div>
+        </div>
+        <div class="group-card">
+          <h3>Editing Stage Objects</h3>
+          <p style="font-size:12px;color:var(--muted);line-height:1.5;">Turn on <strong>Core Points</strong> to drag any character or building directly on the canvas.</p>
+        </div>
+      `;
+      const bindCam = (id, spanId, path, dec) => {
+        const el = document.getElementById(id);
+        const sp = document.getElementById(spanId);
+        el.addEventListener("input", () => {
+          const v = parseFloat(el.value);
+          sp.textContent = v.toFixed(dec);
+          setByPath(targetConfig, path, v);
+          tweenDurationMs = 0;
+          syncTextareaFromConfig(targetConfig);
+        });
+        sliderInputs.push({ type: "range", path, step: dec ? 0.02 : 1, el, valSpan: sp });
+      };
+      bindCam("camXRange", "camXVal", "scene.camera.x", 0);
+      bindCam("camYRange", "camYVal", "scene.camera.y", 0);
+      bindCam("camZRange", "camZVal", "scene.camera.zoom", 2);
+      return;
+    }
+
+    const famId = cfg.family || "character";
+    if (activeSliderFamilyId === famId) return;
+    activeSliderFamilyId = famId;
+    const fam = C.getFamily(famId);
+    slidersContainer.innerHTML = "";
+    sliderInputs = [];
+    if (!fam || !fam.sliderGroups) return;
+
+    fam.sliderGroups.forEach((grp) => {
+      const card = document.createElement("div");
+      card.className = "group-card";
+      card.innerHTML = `<h3>${grp.title}</h3>`;
+
+      if (grp.selects) {
+        grp.selects.forEach((sel) => {
+          const row = document.createElement("div");
+          row.className = "select-row";
+          const lbl = document.createElement("label");
+          lbl.textContent = sel.label;
+          const selectEl = document.createElement("select");
+          sel.options.forEach((opt) => {
+            const o = document.createElement("option");
+            o.value = opt; o.textContent = opt;
+            selectEl.appendChild(o);
+          });
+          selectEl.addEventListener("change", () => {
+            setByPath(targetConfig, sel.path, selectEl.value);
+            syncTextareaFromConfig(targetConfig);
+          });
+          row.appendChild(lbl); row.appendChild(selectEl);
+          card.appendChild(row);
+          sliderInputs.push({ type: "select", path: sel.path, el: selectEl });
+        });
+      }
+
+      if (grp.texts) {
+        grp.texts.forEach((txt) => {
+          const row = document.createElement("div");
+          row.className = "select-row";
+          const lbl = document.createElement("label");
+          lbl.textContent = txt.label;
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.style.cssText = "background:#1b1917;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:4px 6px;font-size:11.5px;width:100%;";
+          inp.addEventListener("input", () => {
+            setByPath(targetConfig, txt.path, inp.value);
+            tweenDurationMs = 0;
+            syncTextareaFromConfig(targetConfig);
+          });
+          row.appendChild(lbl); row.appendChild(inp);
+          card.appendChild(row);
+          sliderInputs.push({ type: "text", path: txt.path, el: inp });
+        });
+      }
+
+      grp.items.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "slider-row";
+        const lbl = document.createElement("label");
+        lbl.textContent = item.label;
+        const inp = document.createElement("input");
+        inp.type = "range";
+        inp.min = item.min; inp.max = item.max; inp.step = item.step;
+        const valSpan = document.createElement("span");
+        inp.addEventListener("input", () => {
+          const num = parseFloat(inp.value);
+          valSpan.textContent = num.toFixed(item.step < 1 ? 2 : 0);
+          if (famId === "character") {
+            if (item.path.startsWith("armL.")) targetConfig.armL.mode = "fk";
+            if (item.path.startsWith("armR.")) targetConfig.armR.mode = "fk";
+            if (item.path.startsWith("legL.")) targetConfig.legL.mode = "fk";
+            if (item.path.startsWith("legR.")) targetConfig.legR.mode = "fk";
+          }
+          setByPath(targetConfig, item.path, num);
+          tweenDurationMs = 0;
+          syncTextareaFromConfig(targetConfig);
+        });
+        row.appendChild(lbl); row.appendChild(inp); row.appendChild(valSpan);
+        card.appendChild(row);
+        sliderInputs.push({ type: "range", path: item.path, step: item.step, el: inp, valSpan });
+      });
+
+      slidersContainer.appendChild(card);
+    });
+  }
+
+  function syncSlidersFromConfig(cfg) {
+    sliderInputs.forEach((entry) => {
+      const v = getByPath(cfg, entry.path);
+      if (v === undefined) return;
+      if (entry.type === "select" || entry.type === "text") entry.el.value = v;
+      else { entry.el.value = v; entry.valSpan.textContent = Number(v).toFixed(entry.step < 1 ? 2 : 0); }
+    });
+  }
+
+  function setStatus(msg, isErr = false) {
+    jsonStatus.textContent = msg;
+    jsonStatus.className = "json-status" + (isErr ? " error" : "");
+  }
+
+  function syncTextareaFromConfig(cfg) {
+    jsonInput.value = JSON.stringify(cfg, null, 2);
+  }
+
+  function syncDropdownFromConfig(cfg) {
+    if (isMovie(cfg) || isMultiScene(cfg)) return;
+    const famId = cfg.family || "character";
+    const fam = C.getFamily(famId);
+    if (!fam) return;
+    const bpId = cfg[fam.blueprintKey] || fam.defaultBlueprint;
+    const val = `${famId}:${bpId}`;
+    if ([...stageSelect.options].some(o => o.value === val)) stageSelect.value = val;
+  }
+
+  function syncLimbTweenModes(fromCfg, toCfg, rig) {
+    if (!rig || isMovie(fromCfg) || isMovie(toCfg) || isMultiScene(fromCfg) || isMultiScene(toCfg)) return;
+    if ((toCfg.family || "character") !== "character") return;
+    const rotOffset = (fromCfg.root?.rotation || 0) + (fromCfg.torso?.lean || 0) * 0.6;
+    for (const side of ["armL", "armR"]) {
+      const rArm = rig[side];
+      if (!rArm || !fromCfg[side] || !toCfg[side]) continue;
+      if (toCfg[side].mode === "ik") {
+        fromCfg[side].mode = "ik";
+        fromCfg[side].targetX = rArm.wrist.x;
+        fromCfg[side].targetY = rArm.wrist.y;
+      } else {
+        const a1 = Math.atan2(rArm.elbow.y - rArm.shoulder.y, rArm.elbow.x - rArm.shoulder.x) / DEG;
+        const a2 = Math.atan2(rArm.wrist.y - rArm.elbow.y, rArm.wrist.x - rArm.elbow.x) / DEG;
+        fromCfg[side].mode = "fk";
+        fromCfg[side].shoulderAngle = a1 - rotOffset;
+        fromCfg[side].elbowAngle = a2 - a1;
+      }
+    }
+    for (const side of ["legL", "legR"]) {
+      const rLeg = rig[side];
+      if (!rLeg || !fromCfg[side] || !toCfg[side]) continue;
+      if (toCfg[side].mode === "ik") {
+        fromCfg[side].mode = "ik";
+        fromCfg[side].targetX = rLeg.ankle.x;
+        fromCfg[side].targetY = rLeg.ankle.y;
+      } else {
+        const a1 = Math.atan2(rLeg.knee.y - rLeg.hip.y, rLeg.knee.x - rLeg.hip.x) / DEG;
+        const a2 = Math.atan2(rLeg.ankle.y - rLeg.knee.y, rLeg.ankle.x - rLeg.knee.x) / DEG;
+        fromCfg[side].mode = "fk";
+        fromCfg[side].hipAngle = a1 - (fromCfg.root?.rotation || 0);
+        fromCfg[side].kneeAngle = a2 - a1;
+      }
+    }
+  }
+
+  function applyNewConfig(newCfg, useTween = true) {
+    const sameSingle = !isMovie(newCfg) && !isMovie(currentEvaluatedState) &&
+      !isMultiScene(newCfg) && !isMultiScene(currentEvaluatedState) &&
+      (newCfg.family || "character") === (currentEvaluatedState.family || "character");
+
+    if (useTween && chkTween.checked && sameSingle) {
+      tweenFromConfig = deepClone(currentEvaluatedState);
+      syncLimbTweenModes(tweenFromConfig, newCfg, lastSolvedSingle);
+      tweenStartMs = performance.now();
+      tweenDurationMs = newCfg.animation?.transitionMs ?? 420;
+    } else {
+      tweenDurationMs = 0;
+    }
+
+    targetConfig = deepClone(newCfg);
+    if (isMovie(targetConfig)) {
+      movieTime = 0;
+      if (audioLoaded) audioEl.currentTime = 0;
+    }
+    syncStageViewport(targetConfig);
+    rebuildMovieTimeline(targetConfig);
+    rebuildPresetBar(targetConfig);
+    rebuildSliders(targetConfig);
+    syncDropdownFromConfig(targetConfig);
+    syncTextareaFromConfig(targetConfig);
+    syncSlidersFromConfig(targetConfig);
+  }
+
+  // =========================================================================
+  // 4. SCENE & MOVIE COMPOSITE RENDERER
+  // =========================================================================
+  function resolveSceneItemState(obj) {
+    const fam = C.getFamily(obj.family || "character");
+    if (!fam) return null;
+    let base = deepClone(fam.defaultState);
+    if (obj.preset && fam.presets?.[obj.preset]) {
+      base = deepMerge(base, fam.presets[obj.preset]);
+    }
+    return { fam, state: deepMerge(base, obj) };
+  }
+
+  function renderMultiObjectSlice(sceneObj, localT, sceneDur, dt, springKeyPrefix, metrics, allowOverlay = true) {
+    const objectsArr = Array.isArray(sceneObj.objects) ? sceneObj.objects : [];
+    const sorted = objectsArr.map((obj, idx) => ({ obj, idx })).sort((a, b) => (a.obj.z ?? 0) - (b.obj.z ?? 0));
+    const fx = C.getFXPlugin();
+
+    let objectsHtml = "";
+    let overlayHtml = "";
+    const solvedById = {};
+    const prepared = [];
+
+    const evalItem = (obj, idx) => {
+      const resolved = evaluateObjectCues(obj, localT, resolveSceneItemState);
+      if (!resolved) return;
+      const { fam, state: itemState } = resolved;
+      const uid = obj.id || `obj_${idx}`;
+
+      if (obj.attachTo && solvedById[obj.attachTo]) {
+        const parent = solvedById[obj.attachTo];
+        const anchor = parent.anchors?.[obj.attachSlot || "seat"] || parent.rootPos;
+        if (anchor) {
+          if (!itemState.root) itemState.root = {};
+          itemState.root.x = anchor.x + (obj.attachOffset?.x || 0);
+          itemState.root.y = anchor.y + (obj.attachOffset?.y || 0);
+          itemState.root.rotation = (itemState.root.rotation || 0) + (anchor.angle || 0);
+        }
+      }
+
+      const bp = fam.resolveBlueprint(itemState);
+      const springState = getSpringFor(uid, fam, springKeyPrefix);
+      const animState = fam.applyAnimation(itemState, bp, localT, {
+        aliveEnabled, isCapturingGif: isExporting, scene: sceneObj.scene || sceneObj
+      });
+      const solved = fam.solve(animState, bp, dt, { springState, physicsEnabled });
+      solvedById[uid] = solved;
+      prepared[idx] = { fam, bp, uid, obj, animState, solved };
+    };
+
+    for (const { obj, idx } of sorted) { if (!obj.attachTo) evalItem(obj, idx); }
+    for (const { obj, idx } of sorted) { if (obj.attachTo) evalItem(obj, idx); }
+
+    for (const { idx } of sorted) {
+      const item = prepared[idx];
+      if (!item) continue;
+      let rawHtml = item.fam.render(item.animState, item.solved, item.bp, { uid: `${springKeyPrefix}_${item.uid}` });
+
+      if (fx?.wrapObjectWithFX) {
+        rawHtml = fx.wrapObjectWithFX(rawHtml, item.obj, item.solved, localT, sceneDur);
+      } else {
+        // Clean Wave 1 Enter/Exit Fade fallback before Wave 2 FX plugin lands
+        let op = item.obj.opacity ?? 1;
+        if (item.obj.enter && localT < (item.obj.enter.delay || 0) + (item.obj.enter.duration || 0.4)) {
+          const d = item.obj.enter.delay || 0;
+          const dur = Math.max(0.05, item.obj.enter.duration || 0.4);
+          op *= clamp((localT - d) / dur, 0, 1);
+        }
+        if (item.obj.exit && sceneDur > 0) {
+          const dur = Math.max(0.05, item.obj.exit.duration || 0.4);
+          const startExit = sceneDur - dur;
+          if (localT > startExit) op *= clamp(1 - (localT - startExit) / dur, 0, 1);
+        }
+        if (op < 0.999) rawHtml = `<g opacity="${f(op)}">${rawHtml}</g>`;
+      }
+
+      objectsHtml += rawHtml;
+      if (allowOverlay && showRigOverlay && !isExporting && item.fam.renderOverlay) {
+        overlayHtml += `<g data-obj-idx="${idx}">${item.fam.renderOverlay(item.solved, item.animState, item.bp)}</g>`;
+      }
+    }
+
+    const moodInk = fx?.getMoodInk ? fx.getMoodInk(sceneObj.mood) : "#24211F";
+    const sceneBackdropHtml = renderSceneBackdrop(sceneObj.scene || {}, null, false, moodInk);
+    return { objectsHtml, overlayHtml, sceneBackdropHtml, count: sorted.length };
+  }
+
+  function renderDefaultCaptions(captions, localT, metrics) {
+    if (!Array.isArray(captions) || captions.length === 0) return "";
+    let out = "";
+    for (const cap of captions) {
+      if (localT < (cap.from ?? 0) || localT > (cap.to ?? 999)) continue;
+      const y = cap.y ?? (metrics.height - 82);
+      const lines = C.wrapTextCanvas(cap.text || "", metrics.width - 56, "700 15px 'Noto Sans Ethiopic', Inter, sans-serif", 2);
+      const boxH = lines.length * 22 + 16;
+      out += `
+        <g>
+          <rect x="20" y="${f(y - boxH * 0.5)}" width="${f(metrics.width - 40)}" height="${f(boxH)}" rx="10" fill="rgba(20,19,17,0.84)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2" />
+          ${lines.map((ln, i) => `<text x="${f(metrics.width * 0.5)}" y="${f(y - (lines.length - 1) * 11 + i * 22 + 5)}" text-anchor="middle" fill="#FFF8EC" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="15" font-weight="700">${ln.replace(/&/g,"&").replace(/</g,"<")}</text>`).join("")}
+        </g>
+      `;
+    }
+    return out;
+  }
+
+  function applyCameraTransform(el, cam, metrics) {
+    const cx = metrics.width * 0.5;
+    const cy = metrics.height * 0.5;
+    el.setAttribute(
+      "transform",
+      `translate(${f(cx)}, ${f(cy)}) rotate(${f(cam.rotation || 0)}) scale(${Number(cam.zoom || 1).toFixed(3)}) translate(${Number(-(cam.x ?? cx)).toFixed(2)}, ${Number(-(cam.y ?? cy)).toFixed(2)})`
+    );
+  }
+
+  function renderMovieFrame(movieCfg, tMovie, dt) {
+    const metrics = syncStageViewport(movieCfg);
+    const fx = C.getFXPlugin();
+
+    if (sceneRanges.length === 0) rebuildMovieTimeline(movieCfg);
+    let range = sceneRanges[sceneRanges.length - 1];
+    for (const r of sceneRanges) {
+      if (tMovie >= r.start && tMovie < r.end) { range = r; break; }
+    }
+    if (!range) return movieCfg;
+
+    activeSceneIdx = range.idx;
+    const sc = range.scene;
+    const localT = Math.max(0, tMovie - range.start);
+    const prog01 = clamp(localT / range.duration, 0, 1);
+
+    const cam = evaluateCamera(sc.camera || sc.scene?.camera, prog01, localT, metrics);
+    applyCameraTransform(cameraWorld, cam, metrics);
+
+    // Backdrop & Mood
+    if (fx?.renderBackdrop) {
+      backdropLayer.innerHTML = fx.renderBackdrop(sc, localT, range.duration, metrics);
+      atmosphereBackLayer.innerHTML = fx.renderAtmosphereBack ? fx.renderAtmosphereBack(sc, localT, range.duration, metrics) : "";
+      atmosphereFrontLayer.innerHTML = fx.renderAtmosphereFront ? fx.renderAtmosphereFront(sc, localT, range.duration, metrics) : "";
+      particlesLayer.innerHTML = fx.renderParticles ? fx.renderParticles(sc, localT, range.duration, metrics) : "";
+      screenFxLayer.innerHTML = fx.renderScreenFX ? fx.renderScreenFX(sc, localT, range.duration, metrics) : "";
+    } else {
+      backdropLayer.innerHTML = "";
+      atmosphereBackLayer.innerHTML = "";
+      atmosphereFrontLayer.innerHTML = "";
+      particlesLayer.innerHTML = "";
+      screenFxLayer.innerHTML = "";
+    }
+
+    // Active Scene Render
+    const activeRes = renderMultiObjectSlice(sc, localT, range.duration, dt, `m_${range.id}`, metrics, true);
+    sceneLayer.innerHTML = activeRes.sceneBackdropHtml;
+    worldObjectsLayer.innerHTML = activeRes.objectsHtml;
+
+    // Cross-Scene Transition Ghost Layer
+    const trans = sc.transition;
+    const transDur = trans?.duration ?? 0.45;
+    if (range.idx > 0 && trans && trans.type && trans.type !== "cut" && localT < transDur) {
+      const prevRange = sceneRanges[range.idx - 1];
+      const u = easeInOutCubic(clamp(localT / transDur, 0, 1));
+      const prevRes = renderMultiObjectSlice(prevRange.scene, prevRange.duration, prevRange.duration, 0.016, `m_${prevRange.id}`, metrics, false);
+      const prevCam = evaluateCamera(prevRange.scene.camera || prevRange.scene.scene?.camera, 1, prevRange.duration, metrics);
+
+      if (fx?.applyTransition) {
+        fx.applyTransition(trans.type, u, {
+          transitionGhostLayer, sceneLayer, worldObjectsLayer, cameraWorld, prevHtml: prevRes.sceneBackdropHtml + prevRes.objectsHtml, prevCam, activeCam: cam, metrics
+        });
+      } else {
+        transitionGhostLayer.style.display = "block";
+        transitionGhostLayer.setAttribute("opacity", f(1 - u));
+        transitionGhostLayer.innerHTML = prevRes.sceneBackdropHtml + prevRes.objectsHtml;
+        worldObjectsLayer.setAttribute("opacity", f(u));
+        sceneLayer.setAttribute("opacity", f(u));
+      }
+    } else {
+      transitionGhostLayer.style.display = "none";
+      transitionGhostLayer.innerHTML = "";
+      transitionGhostLayer.removeAttribute("transform");
+      transitionGhostLayer.removeAttribute("opacity");
+      worldObjectsLayer.removeAttribute("opacity");
+      worldObjectsLayer.removeAttribute("transform");
+      sceneLayer.removeAttribute("opacity");
+      sceneLayer.removeAttribute("transform");
+    }
+
+    if (showRigOverlay && !isExporting && activeRes.overlayHtml) {
+      rigOverlayLayer.style.display = "block";
+      rigOverlayLayer.innerHTML = activeRes.overlayHtml;
+    } else {
+      rigOverlayLayer.style.display = "none";
+    }
+
+    // Captions
+    captionLayer.innerHTML = fx?.renderCaptions
+      ? fx.renderCaptions(sc.captions, localT, metrics)
+      : renderDefaultCaptions(sc.captions, localT, metrics);
+
+    // Sync Timeline UI
+    timelineScrubber.value = tMovie.toFixed(2);
+    timeDisplay.textContent = `${formatTimecode(tMovie)} / ${formatTimecode(movieDuration)}`;
+    sceneTrack.querySelectorAll(".scene-block").forEach((el, i) => el.classList.toggle("active", i === activeSceneIdx));
+    scenesContainer.querySelectorAll(".scene-card").forEach((el, i) => el.classList.toggle("active", i === activeSceneIdx));
+
+    hudActor.textContent = movieCfg.title || "Movie";
+    hudScene.textContent = `${range.idx + 1}/${sceneRanges.length} · ${range.name}`;
+    hudAnim.textContent = sc.mood || "paper";
+    return movieCfg;
+  }
+
+  function evaluateAndRenderFrame(baseState, t, dt) {
+    if (isMovie(baseState)) {
+      return renderMovieFrame(baseState, t, dt);
+    }
+
+    const metrics = syncStageViewport(baseState);
+    const fx = C.getFXPlugin();
+    transitionGhostLayer.style.display = "none";
+    worldObjectsLayer.removeAttribute("opacity");
+    sceneLayer.removeAttribute("opacity");
+
+    if (fx?.renderBackdrop && baseState.mood) {
+      backdropLayer.innerHTML = fx.renderBackdrop(baseState, t, 10, metrics);
+      atmosphereBackLayer.innerHTML = fx.renderAtmosphereBack ? fx.renderAtmosphereBack(baseState, t, 10, metrics) : "";
+      atmosphereFrontLayer.innerHTML = fx.renderAtmosphereFront ? fx.renderAtmosphereFront(baseState, t, 10, metrics) : "";
+      particlesLayer.innerHTML = fx.renderParticles ? fx.renderParticles(baseState, t, 10, metrics) : "";
+      screenFxLayer.innerHTML = fx.renderScreenFX ? fx.renderScreenFX(baseState, t, 10, metrics) : "";
+    } else {
+      backdropLayer.innerHTML = "";
+      atmosphereBackLayer.innerHTML = "";
+      atmosphereFrontLayer.innerHTML = "";
+      particlesLayer.innerHTML = "";
+      screenFxLayer.innerHTML = "";
+    }
+    captionLayer.innerHTML = fx?.renderCaptions
+      ? fx.renderCaptions(baseState.captions, t, metrics)
+      : renderDefaultCaptions(baseState.captions, t, metrics);
+
+    const cam = evaluateCamera(baseState.scene?.camera, 0, t, metrics);
+    applyCameraTransform(cameraWorld, cam, metrics);
+
+    if (isMultiScene(baseState)) {
+      const res = renderMultiObjectSlice(baseState, t, 0, dt, "single_scene", metrics, true);
+      sceneLayer.innerHTML = res.sceneBackdropHtml;
+      worldObjectsLayer.innerHTML = res.objectsHtml;
+      if (showRigOverlay && !isExporting && res.overlayHtml) {
+        rigOverlayLayer.style.display = "block";
+        rigOverlayLayer.innerHTML = res.overlayHtml;
+      } else {
+        rigOverlayLayer.style.display = "none";
+      }
+      hudActor.textContent = `Scene (${res.count} objs)`;
+      hudScene.textContent = "Multi-Object";
+      hudAnim.textContent = "loop";
+      timeDisplay.textContent = formatTimecode(t);
+      return baseState;
+    }
+
+    const famId = baseState.family || "character";
+    const fam = C.getFamily(famId);
+    if (!fam) return baseState;
+    const bp = fam.resolveBlueprint(baseState);
+    const springState = getSpringFor("__single__", fam, "single");
+    const animState = fam.applyAnimation(baseState, bp, t, {
+      aliveEnabled, isCapturingGif: isExporting, scene: baseState.scene
+    });
+    const solved = fam.solve(animState, bp, dt, { springState, physicsEnabled });
+    lastSolvedSingle = solved;
+
+    sceneLayer.innerHTML = renderSceneBackdrop(animState.scene || baseState.scene || {}, solved, true);
+    worldObjectsLayer.innerHTML = fam.render(animState, solved, bp, { uid: "single" });
+
+    if (showRigOverlay && !isExporting && fam.renderOverlay) {
+      rigOverlayLayer.style.display = "block";
+      rigOverlayLayer.innerHTML = fam.renderOverlay(solved, animState, bp);
+    } else {
+      rigOverlayLayer.style.display = "none";
+    }
+
+    hudActor.textContent = bp.name;
+    hudScene.textContent = "Single";
+    hudAnim.textContent = animState.animation?.mode || "none";
+    timeDisplay.textContent = formatTimecode(t);
+    return animState;
+  }
+
+  function renderAtTime(tSeconds, dtStep = 0.016) {
+    currentEvaluatedState = evaluateAndRenderFrame(targetConfig, tSeconds, dtStep);
+    return currentEvaluatedState;
+  }
+
+  // =========================================================================
+  // 5. MAIN STUDIO LOOP
+  // =========================================================================
+  function tick(now) {
+    if (isExporting) {
+      requestAnimationFrame(tick);
+      return;
+    }
+    const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
+    lastFrameMs = now;
+    if (dt > 0) fpsCounter = fpsCounter * 0.9 + (1 / dt) * 0.1;
+    hudFps.textContent = Math.round(fpsCounter);
+
+    if (isMovie(targetConfig)) {
+      if (!animPaused) {
+        if (audioLoaded && !audioEl.paused && Number.isFinite(audioEl.currentTime)) {
+          movieTime = audioEl.currentTime;
+        } else {
+          movieTime += dt;
+        }
+        if (movieTime >= movieDuration) {
+          movieTime = 0;
+          if (audioLoaded) audioEl.currentTime = 0;
+        }
+      }
+      currentEvaluatedState = evaluateAndRenderFrame(targetConfig, movieTime, dt);
+    } else {
+      if (!animPaused) simTime += dt;
+      let baseState = targetConfig;
+      if (tweenDurationMs > 0) {
+        const elapsed = now - tweenStartMs;
+        if (elapsed < tweenDurationMs) {
+          baseState = lerpState(tweenFromConfig, targetConfig, easeInOutCubic(clamp(elapsed / tweenDurationMs, 0, 1)));
+        } else {
+          tweenDurationMs = 0;
+        }
+      }
+      currentEvaluatedState = evaluateAndRenderFrame(baseState, simTime, dt);
+    }
+
+    requestAnimationFrame(tick);
+  }
+
+  // =========================================================================
+  // 6. UI EVENTS, TIMELINE & AUDIO SYNC
+  // =========================================================================
+  function togglePlayPause() {
+    animPaused = !animPaused;
+    btnPlayPause.textContent = animPaused ? "Play" : "Pause";
+    btnPlayPause.classList.toggle("primary", !animPaused);
+    if (audioLoaded) {
+      if (animPaused) audioEl.pause();
+      else {
+        audioEl.currentTime = Math.min(movieTime, Math.max(0, (audioEl.duration || 999) - 0.05));
+        audioEl.play().catch(() => {});
+      }
+    }
+  }
+
+  btnPlayPause.addEventListener("click", togglePlayPause);
+  btnRewind.addEventListener("click", () => {
+    movieTime = 0;
+    simTime = 0;
+    if (audioLoaded) audioEl.currentTime = 0;
+    renderAtTime(0, 0.016);
+  });
+
+  timelineScrubber.addEventListener("input", () => {
+    jumpToTime(parseFloat(timelineScrubber.value) || 0);
+  });
+
+  btnUploadAudio.addEventListener("click", () => audioFileInput.click());
+  audioFileInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    audioEl.src = url;
+    audioEl.load();
+    audioLoaded = true;
+    audioStatusPill.textContent = file.name;
+    audioStatusPill.classList.add("loaded");
+    audioEl.onloadedmetadata = () => {
+      setStatus(`Audio loaded: "${file.name}" (${audioEl.duration.toFixed(1)}s)`);
+      if (!animPaused && isMovie(targetConfig)) {
+        audioEl.currentTime = movieTime;
+        audioEl.play().catch(() => {});
+      }
+    };
+  });
+
+  btnMuteAudio.addEventListener("click", () => {
+    audioMuted = !audioMuted;
+    audioEl.muted = audioMuted;
+    btnMuteAudio.textContent = audioMuted ? "🔇" : "🔊";
+  });
+
+  aspectSelect.addEventListener("change", () => {
+    aspectOverride = aspectSelect.value;
+    syncStageViewport(targetConfig);
+  });
+
+  stageSelect.addEventListener("change", () => {
+    const [kind, id] = stageSelect.value.split(":");
+    if (kind === "movie") {
+      const mv = C.getMoviePreset(id);
+      if (!mv) return;
+      applyNewConfig(deepClone(mv.state), false);
+      setStatus(`Loaded ${mv.name}`);
+      return;
+    }
+    if (kind === "scene") {
+      const sc = C.getScenePreset(id);
+      if (!sc) return;
+      applyNewConfig(deepClone(sc.state), false);
+      document.querySelectorAll("#presetButtons button").forEach(b => b.classList.toggle("active", b.dataset.scene === id));
+      setStatus(`Loaded ${sc.name}`);
+      return;
+    }
+
+    const fam = C.getFamily(kind);
+    if (!fam) return;
+    let nextCfg;
+    if (!isMovie(targetConfig) && !isMultiScene(targetConfig) && (targetConfig.family || "character") === kind) {
+      nextCfg = deepClone(targetConfig);
+    } else {
+      nextCfg = deepClone(fam.defaultState);
+    }
+    nextCfg.family = kind;
+    nextCfg[fam.blueprintKey] = id;
+    applyNewConfig(nextCfg, false);
+    setStatus(`Switched to "${fam.blueprints[id].name}"`);
+  });
+
+  presetButtons.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.movie) {
+      const mv = C.getMoviePreset(btn.dataset.movie);
+      if (!mv) return;
+      stageSelect.value = `movie:${mv.id}`;
+      applyNewConfig(deepClone(mv.state), false);
+      setStatus(`Loaded ${mv.name}`);
+      return;
+    }
+    if (btn.dataset.scene) {
+      const sc = C.getScenePreset(btn.dataset.scene);
+      if (!sc) return;
+      document.querySelectorAll("#presetButtons button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      stageSelect.value = `scene:${sc.id}`;
+      applyNewConfig(deepClone(sc.state), false);
+      setStatus(`Loaded ${sc.name}`);
+      return;
+    }
+    const name = btn.dataset.preset;
+    const fam = C.getFamily(targetConfig.family || "character");
+    if (!fam || !fam.presets[name]) return;
+    document.querySelectorAll("#presetButtons button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const nextCfg = deepClone(fam.presets[name]);
+    nextCfg.family = fam.id;
+    nextCfg[fam.blueprintKey] = targetConfig[fam.blueprintKey] || fam.defaultBlueprint;
+    applyNewConfig(nextCfg, true);
+    setStatus(`Loaded preset "${name}" on ${fam.blueprints[nextCfg[fam.blueprintKey]].name}`);
+  });
+
+  document.getElementById("btnApplyJson").addEventListener("click", () => {
+    try {
+      const parsed = JSON.parse(jsonInput.value);
+      if (isMovie(parsed)) {
+        applyNewConfig(parsed, false);
+        setStatus(`Applied Movie (${parsed.scenes.length} scenes, ${movieDuration.toFixed(1)}s)!`);
+        return;
+      }
+      if (isMultiScene(parsed)) {
+        applyNewConfig(parsed, true);
+        setStatus(`Applied Multi-Object Scene (${parsed.objects.length} objects)!`);
+        return;
+      }
+      const famId = parsed.family || (!isMovie(targetConfig) && !isMultiScene(targetConfig) ? (targetConfig.family || "character") : "character");
+      const fam = C.getFamily(famId) || charFamily;
+      const baseWithActor = deepClone(fam.defaultState);
+      if (!parsed[fam.blueprintKey] && !isMovie(targetConfig) && !isMultiScene(targetConfig) && (targetConfig.family || "character") === famId) {
+        baseWithActor[fam.blueprintKey] = targetConfig[fam.blueprintKey];
+      }
+      const finalState = chkMergeBase.checked ? deepMerge(baseWithActor, parsed) : parsed;
+      finalState.family = fam.id;
+      applyNewConfig(finalState, true);
+      document.querySelectorAll("#presetButtons button").forEach(b => b.classList.remove("active"));
+      setStatus("Applied JSON successfully!");
+    } catch (err) {
+      setStatus("JSON Error: " + err.message, true);
+    }
+  });
+
+  document.getElementById("btnFormatJson").addEventListener("click", () => {
+    try {
+      jsonInput.value = JSON.stringify(JSON.parse(jsonInput.value), null, 2);
+      setStatus("Formatted JSON.");
+    } catch (err) {
+      setStatus("Cannot format invalid JSON: " + err.message, true);
+    }
+  });
+
+  document.getElementById("btnCopyJson").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(jsonInput.value); setStatus("Copied JSON to clipboard."); }
+    catch { jsonInput.select(); document.execCommand("copy"); setStatus("Copied JSON."); }
+  });
+
+  document.getElementById("btnCopyManifest").addEventListener("click", async () => {
+    const manifestJson = JSON.stringify(C.exportManifest(), null, 2);
+    try { await navigator.clipboard.writeText(manifestJson); setStatus("Copied AI Director Menu JSON to clipboard!"); }
+    catch { jsonInput.value = manifestJson; jsonInput.select(); document.execCommand("copy"); setStatus("AI Menu placed in editor & copied!"); }
+  });
+
+  document.getElementById("btnResetBase").addEventListener("click", () => {
+    if (isMovie(targetConfig)) {
+      const mv = C.listMoviePresets()[0];
+      if (mv) applyNewConfig(deepClone(mv.state), false);
+      setStatus("Reset Movie.");
+      return;
+    }
+    if (isMultiScene(targetConfig)) {
+      const firstScene = C.listScenePresets()[0];
+      if (firstScene) applyNewConfig(deepClone(firstScene.state), false);
+      setStatus("Reset Multi-Object Scene.");
+      return;
+    }
+    const fam = C.getFamily(targetConfig.family || "character") || charFamily;
+    const resetCfg = deepClone(fam.defaultState);
+    resetCfg[fam.blueprintKey] = targetConfig[fam.blueprintKey] || fam.defaultBlueprint;
+    applyNewConfig(resetCfg, true);
+    document.querySelectorAll("#presetButtons button").forEach(b => b.classList.toggle("active", b.dataset.preset === fam.defaultPreset));
+    setStatus(`Reset to Base ${fam.label}.`);
+  });
+
+  document.getElementById("btnRigOverlay").addEventListener("click", (e) => {
+    showRigOverlay = !showRigOverlay;
+    e.target.classList.toggle("active", showRigOverlay);
+  });
+
+  document.getElementById("btnAlive").addEventListener("click", (e) => {
+    aliveEnabled = !aliveEnabled;
+    e.target.classList.toggle("active", aliveEnabled);
+  });
+
+  document.getElementById("btnPhysics").addEventListener("click", (e) => {
+    physicsEnabled = !physicsEnabled;
+    e.target.classList.toggle("active", physicsEnabled);
+  });
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(btn.dataset.tab).classList.add("active");
+    });
+  });
+
+  // Pointer Dragging & Camera Pan/Zoom
+  let activeDragHandle = null;
+  let dragStart = null;
+  function clientToWorld(clientX, clientY) {
+    const m = getStageMetrics(targetConfig, aspectOverride);
+    const rect = svgEl.getBoundingClientRect();
+    const svgX = ((clientX - rect.left) / rect.width) * m.width;
+    const svgY = ((clientY - rect.top) / rect.height) * m.height;
+    const cam = currentEvaluatedState.scene?.camera || { x: m.defaultCamX, y: m.defaultCamY, zoom: 1 };
+    return { x: (svgX - m.width * 0.5) / (cam.zoom || 1) + (cam.x ?? m.defaultCamX), y: (svgY - m.height * 0.5) / (cam.zoom || 1) + (cam.y ?? m.defaultCamY) };
+  }
+
+  svgEl.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest(".ik-handle");
+    if (handle) {
+      const objWrap = handle.closest("[data-obj-idx]");
+      const objIdx = objWrap ? parseInt(objWrap.dataset.objIdx, 10) : null;
+      activeDragHandle = handle.dataset.handle;
+      dragStart = {
+        clientX: e.clientX, clientY: e.clientY, objIdx,
+        headTurn: targetConfig.head?.turn || 0, headPitch: targetConfig.head?.pitch || 0, headTilt: targetConfig.head?.tilt || 0,
+        torsoTurn: targetConfig.torso?.turn || 0, torsoLean: targetConfig.torso?.lean || 0
+      };
+    } else if (!isMovie(targetConfig)) {
+      activeDragHandle = "pan";
+      const m = getStageMetrics(targetConfig, aspectOverride);
+      const cam = targetConfig.scene?.camera || { x: m.defaultCamX, y: m.defaultCamY, zoom: 1 };
+      dragStart = { clientX: e.clientX, clientY: e.clientY, camX: cam.x ?? m.defaultCamX, camY: cam.y ?? m.defaultCamY, zoom: cam.zoom || 1 };
+    }
+    if (activeDragHandle) svgEl.setPointerCapture(e.pointerId);
+  });
+
+  svgEl.addEventListener("pointermove", (e) => {
+    if (!activeDragHandle || !dragStart) return;
+    tweenDurationMs = 0;
+    const m = getStageMetrics(targetConfig, aspectOverride);
+    const rect = svgEl.getBoundingClientRect();
+    const scaleSvg = m.width / (rect.width || m.width);
+    const dxScreen = (e.clientX - dragStart.clientX) * scaleSvg;
+    const dyScreen = (e.clientY - dragStart.clientY) * scaleSvg;
+
+    if (activeDragHandle === "pan") {
+      if (!targetConfig.scene) targetConfig.scene = {};
+      if (!targetConfig.scene.camera) targetConfig.scene.camera = { x: m.defaultCamX, y: m.defaultCamY, zoom: 1 };
+      targetConfig.scene.camera.x = Math.round(dragStart.camX - dxScreen / dragStart.zoom);
+      targetConfig.scene.camera.y = Math.round(dragStart.camY - dyScreen / dragStart.zoom);
+    } else if (isMovie(targetConfig) && dragStart.objIdx !== null) {
+      const sc = sceneRanges[activeSceneIdx]?.scene;
+      const obj = sc?.objects?.[dragStart.objIdx];
+      if (!obj) return;
+      const pt = clientToWorld(e.clientX, e.clientY);
+      if (!obj.root) obj.root = {};
+      if (activeDragHandle === "root") { obj.root.x = Math.round(pt.x); obj.root.y = Math.round(pt.y); }
+    } else if (isMultiScene(targetConfig) && dragStart.objIdx !== null) {
+      const obj = targetConfig.objects[dragStart.objIdx];
+      if (!obj) return;
+      const pt = clientToWorld(e.clientX, e.clientY);
+      if (!obj.root) obj.root = {};
+      if (activeDragHandle === "root") { obj.root.x = Math.round(pt.x); obj.root.y = Math.round(pt.y); }
+    } else if (activeDragHandle === "head" && targetConfig.head) {
+      if (e.shiftKey) targetConfig.head.tilt = Math.round(clamp(dragStart.headTilt + dxScreen * 0.45, -40, 40));
+      else {
+        targetConfig.head.turn = Number(clamp(dragStart.headTurn + dxScreen * 0.015, -1, 1).toFixed(2));
+        targetConfig.head.pitch = Number(clamp(dragStart.headPitch - dyScreen * 0.015, -1, 1).toFixed(2));
+      }
+    } else if (activeDragHandle === "torso" && targetConfig.torso) {
+      targetConfig.torso.turn = Number(clamp(dragStart.torsoTurn + dxScreen * 0.014, -1, 1).toFixed(2));
+      targetConfig.torso.lean = Math.round(clamp(dragStart.torsoLean + dxScreen * 0.25 - dyScreen * 0.2, -45, 45));
+    } else if (activeDragHandle === "root") {
+      const pt = clientToWorld(e.clientX, e.clientY);
+      targetConfig.root.x = Math.round(pt.x);
+      targetConfig.root.y = Math.round(pt.y);
+    } else if (targetConfig[activeDragHandle]) {
+      const pt = clientToWorld(e.clientX, e.clientY);
+      targetConfig[activeDragHandle].mode = "ik";
+      targetConfig[activeDragHandle].targetX = Math.round(pt.x);
+      targetConfig[activeDragHandle].targetY = Math.round(pt.y);
+    }
+    syncTextareaFromConfig(targetConfig);
+    syncSlidersFromConfig(targetConfig);
+  });
+
+  svgEl.addEventListener("pointerup", () => { activeDragHandle = null; dragStart = null; });
+  svgEl.addEventListener("wheel", (e) => {
+    if (isMovie(targetConfig)) return;
+    e.preventDefault();
+    const m = getStageMetrics(targetConfig, aspectOverride);
+    if (!targetConfig.scene) targetConfig.scene = {};
+    const cam = targetConfig.scene.camera || (targetConfig.scene.camera = { x: m.defaultCamX, y: m.defaultCamY, zoom: 1 });
+    cam.zoom = Number(clamp((cam.zoom || 1) - Math.sign(e.deltaY) * 0.08, 0.45, 1.8).toFixed(2));
+    syncTextareaFromConfig(targetConfig);
+    syncSlidersFromConfig(targetConfig);
+  }, { passive: false });
+
+  // =========================================================================
+  // 7. GIF, BULK ZIP & HD VIDEO EXPORT HANDLERS
+  // =========================================================================
+  function getCycleSpecForConfig(cfg) {
+    if (isMovie(cfg)) {
+      const dur = Math.min(movieDuration || 5, 12);
+      const totalFrames = Math.round(clamp(dur * 15, 18, 90));
+      return { mode: "movie", cycleDur: dur, totalFrames, delayCs: Math.max(4, Math.round((dur / totalFrames) * 100)) };
+    }
+    if (isMultiScene(cfg)) {
+      let bestSpec = { mode: "scene", cycleDur: 2.8, totalFrames: 42, delayCs: 6 };
+      for (const obj of cfg.objects) {
+        const resolved = resolveSceneItemState(obj);
+        if (resolved?.fam.getCycleSpec) {
+          const spec = resolved.fam.getCycleSpec(resolved.state);
+          if (spec.mode && spec.mode !== "none") {
+            bestSpec = spec;
+            if (resolved.fam.id === "character") break;
+          }
+        }
+      }
+      return bestSpec;
+    }
+    const fam = C.getFamily(cfg.family || "character");
+    return fam?.getCycleSpec ? fam.getCycleSpec(cfg) : { mode: "loop", cycleDur: 1.4, totalFrames: 24, delayCs: 6 };
+  }
+
+  document.getElementById("btnSaveGif").addEventListener("click", async () => {
+    const btn = document.getElementById("btnSaveGif");
+    if (btn.disabled || isExporting) return;
+    btn.disabled = true;
+    const wasPaused = animPaused;
+    animPaused = true;
+    isExporting = true;
+
+    try {
+      const m = getStageMetrics(targetConfig, aspectOverride);
+      const { mode, cycleDur, totalFrames, delayCs } = getCycleSpecForConfig(targetConfig);
+      const W = 312, H = Math.round(312 * (m.height / m.width));
+      const dtStep = cycleDur / totalFrames;
+      for (let i = 0; i < totalFrames; i++) evaluateAndRenderFrame(targetConfig, i * dtStep, dtStep);
+
+      const xmlFrames = [];
+      for (let i = 0; i < totalFrames; i++) {
+        btn.textContent = `GIF ${i + 1}/${totalFrames}`;
+        setStatus(`Capturing GIF frame ${i + 1}/${totalFrames}...`);
+        currentEvaluatedState = evaluateAndRenderFrame(targetConfig, i * dtStep, dtStep);
+        await new Promise(r => requestAnimationFrame(r));
+        xmlFrames.push(cleanSvgXmlForRaster(svgEl));
+      }
+
+      btn.textContent = "Encoding...";
+      const frames = await rasterizeXmlFrames(xmlFrames, W, H);
+      const gifBlob = await encodeFramesToGifBlob(frames, W, H, delayCs);
+      const dlUrl = URL.createObjectURL(gifBlob);
+      const a = document.createElement("a");
+      a.href = dlUrl;
+      a.download = isMovie(targetConfig) ? "movie-preview.gif" : (isMultiScene(targetConfig) ? `scene-${mode}.gif` : `${targetConfig[C.getFamily(targetConfig.family || "character").blueprintKey]}-${mode}.gif`);
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+      setStatus(`Saved ${a.download} (${(gifBlob.size / 1024).toFixed(0)} KB)!`);
+    } catch (err) {
+      setStatus("GIF Export Error: " + err.message, true);
+    } finally {
+      isExporting = false;
+      animPaused = wasPaused;
+      btn.disabled = false;
+      btn.textContent = "Save GIF";
+    }
+  });
+
+  document.getElementById("btnBulkGif").addEventListener("click", async () => {
+    const bulkBtn = document.getElementById("btnBulkGif");
+    if (bulkBtn.disabled || isExporting) return;
+    bulkBtn.disabled = true;
+    const wasPaused = animPaused;
+    animPaused = true;
+    isExporting = true;
+    let pool = null;
+
+    try {
+      const m = getStageMetrics(targetConfig, aspectOverride);
+      const W = 312, H = Math.round(312 * (m.height / m.width));
+      const jobsList = [];
+      if (isMovie(targetConfig)) {
+        sceneRanges.forEach(r => jobsList.push({ name: r.id, cfg: deepClone(r.scene) }));
+      } else if (isMultiScene(targetConfig)) {
+        for (const sc of C.listScenePresets()) jobsList.push({ name: sc.id, cfg: deepClone(sc.state) });
+      } else {
+        const fam = C.getFamily(targetConfig.family || "character") || charFamily;
+        const bpId = targetConfig[fam.blueprintKey] || fam.defaultBlueprint;
+        for (const pName of Object.keys(fam.presets)) {
+          const poseCfg = deepClone(fam.presets[pName]);
+          poseCfg.family = fam.id;
+          poseCfg[fam.blueprintKey] = bpId;
+          jobsList.push({ name: `${bpId}-${pName}`, cfg: poseCfg });
+        }
+      }
+
+      const captured = [];
+      for (let idx = 0; idx < jobsList.length; idx++) {
+        const job = jobsList[idx];
+        bulkBtn.textContent = `Snap ${idx + 1}/${jobsList.length}`;
+        springBank.clear();
+        const { totalFrames, cycleDur, delayCs } = getCycleSpecForConfig(job.cfg);
+        const dtStep = cycleDur / totalFrames;
+        for (let i = 0; i < totalFrames; i++) evaluateAndRenderFrame(job.cfg, i * dtStep, dtStep);
+        const xmlFrames = [];
+        for (let i = 0; i < totalFrames; i++) {
+          evaluateAndRenderFrame(job.cfg, i * dtStep, dtStep);
+          xmlFrames.push(cleanSvgXmlForRaster(svgEl));
+        }
+        captured.push({ name: job.name, delayCs, xmlFrames });
+        await new Promise(r => setTimeout(r, 0));
+      }
+
+      const rasterized = await Promise.all(captured.map(async (item) => ({
+        name: item.name, delayCs: item.delayCs, frames: await rasterizeXmlFrames(item.xmlFrames, W, H)
+      })));
+
+      const zipEntries = [];
+      try {
+        pool = createGifWorkerPool(Math.min(jobsList.length, Math.max(2, navigator.hardwareConcurrency || 4)));
+        let nextIdx = 0;
+        const runWorker = (worker) => new Promise((resolve, reject) => {
+          const dispatchNext = () => {
+            if (nextIdx >= rasterized.length) { resolve(); return; }
+            const jIdx = nextIdx++;
+            const job = rasterized[jIdx];
+            const buffers = job.frames.map(fr => fr.buffer);
+            worker.onmessage = (ev) => {
+              if (ev.data.error) { reject(new Error(ev.data.error)); return; }
+              zipEntries[jIdx] = { name: `${job.name}.gif`, bytes: new Uint8Array(ev.data.bytes) };
+              dispatchNext();
+            };
+            worker.postMessage({ id: jIdx, buffers, width: W, height: H, delayCs: job.delayCs }, buffers);
+          };
+          dispatchNext();
+        });
+        await Promise.all(pool.workers.map(w => runWorker(w)));
+      } catch {
+        await Promise.all(rasterized.map(async (job, idx) => {
+          const blob = await encodeFramesToGifBlob(job.frames, W, H, job.delayCs);
+          zipEntries[idx] = { name: `${job.name}.gif`, bytes: new Uint8Array(await blob.arrayBuffer()) };
+        }));
+      }
+
+      const zipBlob = buildZipBlob(zipEntries);
+      const zipUrl = URL.createObjectURL(zipBlob);
+      const a = document.createElement("a");
+      a.href = zipUrl; a.download = "anime-studio-bundle.zip";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(zipUrl), 5000);
+      setStatus(`Saved ${a.download} (${zipEntries.length} GIFs)!`);
+    } catch (err) {
+      setStatus("Bulk GIF Error: " + err.message, true);
+    } finally {
+      if (pool) pool.dispose();
+      springBank.clear();
+      isExporting = false;
+      animPaused = wasPaused;
+      bulkBtn.disabled = false;
+      bulkBtn.textContent = "Bulk (.zip)";
+    }
+  });
+
+  document.getElementById("btnExportVideo").addEventListener("click", async () => {
+    const exporter = C.getExporterPlugin();
+    if (!exporter || !exporter.exportVideo) {
+      setStatus("HD Video Exporter loads in Wave 4! Use Save GIF for preview right now.", true);
+      return;
+    }
+    await exporter.exportVideo();
+  });
+
+  // Expose Clean Studio API for Wave 4 HD Video+Audio Exporter
+  window.AnimeStudio = {
+    getSvgElement: () => svgEl,
+    getCurrentConfig: () => targetConfig,
+    getStageMetrics: () => getStageMetrics(targetConfig, aspectOverride),
+    getTimelineInfo: () => ({
+      isMovie: isMovie(targetConfig),
+      totalDuration: isMovie(targetConfig) ? movieDuration : 4.0,
+      currentTime: movieTime,
+      sceneRanges
+    }),
+    renderAtTime,
+    getAudioElement: () => (audioLoaded ? audioEl : null),
+    setExporting: (flag) => {
+      isExporting = Boolean(flag);
+      if (flag) {
+        animPaused = true;
+        btnPlayPause.textContent = "Play";
+        if (audioLoaded) audioEl.pause();
+      }
+    },
+    setStatus
+  };
+
+  // =========================================================================
+  // 8. BOOTSTRAP ENGINE
+  // =========================================================================
+  populateStageDropdown();
+  populateGuideTab();
+  const initialMovie = C.getMoviePreset("demoDirectorReel");
+  if (initialMovie) {
+    applyNewConfig(deepClone(initialMovie.state), false);
+    stageSelect.value = "movie:demoDirectorReel";
+  } else {
+    applyNewConfig(deepClone(charFamily.defaultState), false);
+  }
+  requestAnimationFrame(tick);
+})();
