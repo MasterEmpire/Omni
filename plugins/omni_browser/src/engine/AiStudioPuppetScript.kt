@@ -474,6 +474,45 @@ fun buildAiStudioPuppetScript(): String {
                 }
                 return found;
             }
+            function releaseTurnMemory(turnContainers, wireToken) {
+                try {
+                    if (wireToken && window.__omniWire && window.__omniWire.purgeTurn) {
+                        window.__omniWire.purgeTurn(wireToken);
+                    }
+                    if (!document.getElementById('omni-headless-diet')) {
+                        const st = document.createElement('style');
+                        st.id = 'omni-headless-diet';
+                        st.textContent = [
+                            'ms-chat-turn { content-visibility: auto; contain-intrinsic-size: auto 180px; }',
+                            '*, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }',
+                            'ms-thought-chunk * { backdrop-filter: none !important; box-shadow: none !important; }'
+                        ].join('\n');
+                        (document.head || document.documentElement).appendChild(st);
+                    }
+                    const targets = (turnContainers && turnContainers.length > 0)
+                        ? turnContainers
+                        : Array.from(document.querySelectorAll('.chat-turn-container.model, ms-chat-turn .chat-turn-container.model'));
+                    let releasedImgs = 0;
+                    for (const turn of targets) {
+                        if (!turn) continue;
+                        turn.querySelectorAll('ms-image-chunk img').forEach(img => {
+                            if (img.getAttribute('data-omni-released') === '1') return;
+                            img.setAttribute('data-omni-released', '1');
+                            img.removeAttribute('srcset');
+                            img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+                            releasedImgs++;
+                        });
+                        turn.querySelectorAll('ms-thought-chunk mat-expansion-panel-header[aria-expanded="true"], ms-thought-chunk button[aria-expanded="true"]').forEach(hdr => {
+                            try { hdr.click(); } catch(_) {}
+                        });
+                    }
+                    if (releasedImgs > 0) {
+                        hostLog('MEM_TRIM', '🧹 Released ' + releasedImgs + ' rendered image texture(s) & purged wire buffers.');
+                    }
+                } catch(e) {
+                    hostLog('MEM_TRIM_WARN', 'Memory trim error: ' + e.message);
+                }
+            }
 function isRunButtonReady(btn) {
                 if (!btn) return false;
                 if (btn.disabled || btn.hasAttribute('disabled')) return false;
@@ -972,6 +1011,9 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     hostLog('NEW_CHAT', 'Resetting warm AI Studio session to a fresh chat...');
                     uploadedAttachmentKeys.clear();
                     this.isConfigured = false;
+                    if (window.__omniWire && window.__omniWire.resetAll) {
+                        window.__omniWire.resetAll();
+                    }
                     const newBtn = document.querySelector('a[href="/prompts/new_chat"], button[aria-label*="New chat"], button[data-test-new-chat], ms-nav-bar a[href*="new_chat"]');
                     if (newBtn && isElementVisible(newBtn)) {
                         await humanClick(newBtn);
@@ -1001,6 +1043,8 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     const stepLabel = turnOpts.label || 'Turn';
                     const useDeltaMode = !!turnOpts.deltaMode;
                     this.aborted = false;
+                    const releaseImageMemory = turnOpts.releaseImageMemory !== false;
+                    const keepJsDataUrl = !!turnOpts.keepJsDataUrl;
                     this.isBusy = true;
 
                     // Native AIS Attachment Router: Ingest text/code files via [AIS_METADATA] directly, binary via DataTransfer
@@ -1692,7 +1736,21 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     } else if (window.OmniAutomator && window.OmniAutomator.onPuppetTurnComplete) {
                         window.OmniAutomator.onPuppetTurnComplete(latestTurnThoughts, currentTurnOutput);
                     }
-                    return { thoughts: latestTurnThoughts, output: currentTurnOutput, images: exportedImages, finishReason: finalFinishReason, truncated: isTruncated, telemetry: telemetry, error: null };
+
+                    const lightImages = keepJsDataUrl
+                        ? exportedImages
+                        : exportedImages.map(im => ({ fileName: im.fileName, mimeType: im.mimeType, source: im.source }));
+                    currentTurnImages.length = 0;
+                    seenImageKeys.clear();
+                    exportedImages.length = 0;
+
+                    if (releaseImageMemory) {
+                        releaseTurnMemory(getModelTurnNodes().slice(baselineModelTurnCount), activeWireToken);
+                    } else if (activeWireToken && window.__omniWire && window.__omniWire.purgeTurn) {
+                        window.__omniWire.purgeTurn(activeWireToken);
+                    }
+
+                    return { thoughts: latestTurnThoughts, output: currentTurnOutput, images: lightImages, finishReason: finalFinishReason, truncated: isTruncated, telemetry: telemetry, error: null };
                 },
 
                 runBatch: async function(config, steps) {
