@@ -1105,6 +1105,7 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
         rec.active = false;
         rec.done = true;
         rec.endedAt = Date.now();
+        rec.__imgKeys = null;
         if (httpStatus) rec.httpStatus = httpStatus;
         if (errMsg && !rec.error) rec.error = errMsg;
         if (rec.httpStatus === 429 && !rec.error) {
@@ -1359,6 +1360,49 @@ if (!isGenerationStreamUrl(url)) {
         },
         getLatest: function() {
             return latestStreamId > 0 ? (streamsById[latestStreamId] || null) : null;
+        },
+        purgeTurn: function(token) {
+            try {
+                var rec = token ? streamsByTurn[token] : null;
+                if (rec) {
+                    rec.images = [];
+                    rec.__imgKeys = null;
+                    rec.rawSample = '';
+                    rec.output = '';
+                    rec.prefixOutput = '';
+                    rec.stitchedOutput = '';
+                    rec.thoughts = '';
+                }
+                if (token) {
+                    delete streamsByTurn[token];
+                    delete unmatchedByTurn[token];
+                }
+                var ids = Object.keys(streamsById);
+                for (var i = 0; i < ids.length; i++) {
+                    var sid = Number(ids[i]);
+                    var srec = streamsById[ids[i]];
+                    if (!srec) continue;
+                    if ((token && srec.turnToken === token) || sid < latestStreamId - 1) {
+                        srec.images = [];
+                        srec.__imgKeys = null;
+                        srec.rawSample = '';
+                        srec.output = '';
+                        srec.prefixOutput = '';
+                        srec.stitchedOutput = '';
+                        srec.thoughts = '';
+                        if (sid < latestStreamId - 1) {
+                            delete streamsById[ids[i]];
+                        }
+                    }
+                }
+            } catch(_) {}
+        },
+        resetAll: function() {
+            streamsById = {};
+            streamsByTurn = {};
+            unmatchedByTurn = {};
+            activeTurnToken = 0;
+            latestStreamId = 0;
         }
     };
 })();
