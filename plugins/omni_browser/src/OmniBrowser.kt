@@ -1727,6 +1727,12 @@ class OmniBrowser : PluginEntry() {
                         automationError = state.automationError,
                         automationElapsedSec = state.automationElapsedSec,
                         automationWebView = state.automator.headlessWv,
+                        automationImages = state.automationImages,
+                        onOpenImage = { img ->
+                            img.savedPath?.let { path ->
+                                openDownloadedFile(context, File(path), bridge)
+                            }
+                        },
                         onBackToStaging = {
                             state.showAutomationResultDialog = false
                             state.showAutomationDialog = true
