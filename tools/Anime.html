@@ -344,12 +344,13 @@
           <button id="btnRigOverlay" class="secondary">Show Core Points</button>
           <button id="btnPause">Pause Anim</button>
           <button id="btnPhysics" class="active">Spring Physics</button>
+          <button id="btnSaveGif" class="primary">Save GIF</button>
         </div>
       </div>
 
       <div class="canvas-wrap">
         <div class="paper-frame">
-          <svg id="characterSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 500">
+          <svg id="characterSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 500" width="390" height="500">
             <defs>
               <!-- Hand-drawn ink edge wobble + subtle ink bleed -->
               <filter id="inkBleed" x="-14%" y="-14%" width="128%" height="128%">
@@ -751,7 +752,7 @@
         }),
         walking: deepMerge(BASE_STATE, {
           root: { x: 195, y: 318, rotation: 0, scale: 0.92 },
-          torso: { lean: 7, squash: 1 },
+          torso: { lean: 7, squash: 1, turn: 0.62 },
           head: { tilt: 2, turn: 0.35 },
           armL: { handPose: "relaxed", zOrder: "front" },
           armR: { handPose: "relaxed", zOrder: "back" },
@@ -767,7 +768,7 @@
         }),
         running: deepMerge(BASE_STATE, {
           root: { x: 195, y: 310, rotation: 0, scale: 0.9 },
-          torso: { lean: 20, squash: 0.96 },
+          torso: { lean: 20, squash: 0.96, turn: 0.78 },
           head: { tilt: -8, turn: 0.45 },
           armL: { handPose: "fist", zOrder: "front" },
           armR: { handPose: "fist", zOrder: "back" },
@@ -922,6 +923,7 @@
 
           s.root.y -= bounce;
           s.torso.lean += Math.sin(w * 2) * 1.5 * amp;
+          s.torso.turn = clamp((s.torso.turn ?? 0) + Math.sin(w) * 0.12 * amp, -1, 1);
           s.head.tilt += Math.sin(w * 2 + 0.5) * 2 * amp;
 
           const lSin = Math.sin(w);
@@ -963,6 +965,7 @@
 
           s.root.y += bounce;
           s.torso.lean += 3 + Math.sin(w * 2) * 2.5 * amp;
+          s.torso.turn = clamp((s.torso.turn ?? 0) + Math.sin(w) * 0.16 * amp, -1, 1);
           s.head.tilt += Math.cos(w * 2) * 3 * amp;
 
           const lSin = Math.sin(w);
@@ -1113,11 +1116,13 @@
           springState.hairLagX = springState.hairLagY = springState.beretLagY = springState.apronSway = 0;
         }
 
-        const turnShift = state.head.turn * 6;
-        const shoulderLLocal = vecAdd(chestLocal, rotatePt({ x: -p.shoulderW + turnShift * 0.4, y: -23 }, torsoAngle));
-        const shoulderRLocal = vecAdd(chestLocal, rotatePt({ x: p.shoulderW + turnShift * 0.4, y: -26 }, torsoAngle));
-        const hipLLocal = rotatePt({ x: -p.hipW, y: 18 }, torsoAngle * 0.35);
-        const hipRLocal = rotatePt({ x: p.hipW, y: 18 }, torsoAngle * 0.35);
+        const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
+        const tScaleW = 1 - Math.abs(tTurn) * 0.58;
+        const turnShift = (state.head.turn * 4) + (tTurn * 5);
+        const shoulderLLocal = vecAdd(chestLocal, rotatePt({ x: -p.shoulderW * tScaleW + turnShift * 0.4, y: -23 }, torsoAngle));
+        const shoulderRLocal = vecAdd(chestLocal, rotatePt({ x: p.shoulderW * tScaleW + turnShift * 0.4, y: -26 }, torsoAngle));
+        const hipLLocal = rotatePt({ x: -p.hipW * tScaleW + tTurn * 4, y: 18 }, torsoAngle * 0.35);
+        const hipRLocal = rotatePt({ x: p.hipW * tScaleW + tTurn * 4, y: 18 }, torsoAngle * 0.35);
 
         const shoulderL = toWorld(shoulderLLocal);
         const shoulderR = toWorld(shoulderRLocal);
@@ -1642,6 +1647,11 @@
         const downDir = { x: -Math.sin(rotRad), y: Math.cos(rotRad) };
         const filterTooth = st.pencilTexture ? `filter="url(#pencilTooth)"` : "";
 
+        // 2.5D Torso/Waist Twist
+        const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
+        const tNarrow = 1 - Math.abs(tTurn) * 0.52;
+        const tFrontShift = tTurn * 24 * s;
+
         // Dynamic thigh-push on apron skirt when running/kicking
         const legPushL = Math.max(0, (rig.pelvisPos.x - rig.legL.knee.x) * 0.25);
         const legPushR = Math.max(0, (rig.legR.knee.x - rig.pelvisPos.x) * 0.25);
@@ -1650,17 +1660,23 @@
         const liftTotal = (state.cloth.apronLift || 0) * 28 * s;
 
         const bibMid = vecAdd(rig.chestPos, vecScale(downDir, 18 * s));
-        const bibL = vecSub(bibMid, vecScale(rightDir, 30 * s));
-        const bibR = vecAdd(bibMid, vecScale(rightDir, 35 * s));
-        const waistL = vecSub(rig.pelvisPos, vecScale(rightDir, 52 * s));
-        const waistR = vecAdd(rig.pelvisPos, vecScale(rightDir, 44 * s));
+        const bibL = vecAdd(vecSub(bibMid, vecScale(rightDir, 30 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.72));
+        const bibR = vecAdd(vecAdd(bibMid, vecScale(rightDir, 35 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.72));
+        const waistL = vecAdd(vecSub(rig.pelvisPos, vecScale(rightDir, 52 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.65));
+        const waistR = vecAdd(vecAdd(rig.pelvisPos, vecScale(rightDir, 44 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.65));
 
         const hemMid = vecAdd(rig.pelvisPos, vecScale(downDir, (84 - liftTotal * 0.45) * s));
-        const hemL = vecAdd(vecSub(hemMid, vecScale(rightDir, (68 + legSpread * 0.4 + liftTotal + legPushL) * s)), vecScale(rightDir, swayTotal));
-        const hemR = vecAdd(vecAdd(hemMid, vecScale(rightDir, (98 + legSpread * 0.5 + liftTotal + legPushR) * s)), vecScale(rightDir, swayTotal));
+        const hemL = vecAdd(
+          vecSub(hemMid, vecScale(rightDir, (68 * tNarrow + legSpread * 0.35 + liftTotal + legPushL) * s)),
+          vecScale(rightDir, swayTotal + tFrontShift * 0.55)
+        );
+        const hemR = vecAdd(
+          vecAdd(hemMid, vecScale(rightDir, (98 * tNarrow + legSpread * 0.45 + liftTotal + legPushR) * s)),
+          vecScale(rightDir, swayTotal + tFrontShift * 0.55)
+        );
 
-        const strapTopL = vecAdd(rig.shoulderL, vecScale(rightDir, 6 * s));
-        const strapTopR = vecSub(rig.shoulderR, vecScale(rightDir, 4 * s));
+        const strapTopL = vecAdd(rig.shoulderL, vecScale(rightDir, 6 * tNarrow * s));
+        const strapTopR = vecSub(rig.shoulderR, vecScale(rightDir, 4 * tNarrow * s));
 
         if (st.outfitStyle === "tee") {
           return "";
@@ -1669,15 +1685,17 @@
         if (st.outfitStyle === "armor") {
           const chestCore = char.slots?.chestFront ? char.slots.chestFront() : "";
           return `
-            <g transform="translate(${f(rig.chestPos.x)}, ${f(rig.chestPos.y)}) rotate(${f(torsoAngleDeg)}) scale(${f(s)})" filter="url(#inkBleed)">
+            <g transform="translate(${f(rig.chestPos.x + rightDir.x * tTurn * 10 * s)}, ${f(rig.chestPos.y + rightDir.y * tTurn * 10 * s)}) rotate(${f(torsoAngleDeg)}) scale(${f(s * (1 - Math.abs(tTurn) * 0.36))}, ${f(s)})" filter="url(#inkBleed)">
               <path d="M -38 -20 L 38 -20 L 32 58 L -32 58 Z" fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
               <path d="M -34 45 L 34 45 L 28 66 L -28 66 Z" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-              ${chestCore}
+              <g transform="translate(${f(tTurn * 16)}, 0)">${chestCore}</g>
             </g>
           `;
         }
 
         if (st.outfitStyle === "trenchcoat") {
+          const coatLineTop = vecAdd(bibMid, vecScale(rightDir, tFrontShift * 0.72));
+          const coatLineBot = vecAdd(hemMid, vecScale(rightDir, swayTotal + tFrontShift * 0.55));
           const coatPath = `
             M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)}
             L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}
@@ -1690,18 +1708,18 @@
               <g ${filterTooth}><path d="${coatPath}" fill="${pal.apron}" /></g>
               <g filter="url(#inkBleed)" fill="none" stroke="${pal.ink}" stroke-linejoin="round" stroke-linecap="round">
                 <path d="${coatPath}" stroke-width="${inkW}" />
-                <line x1="${f(waistL.x + 8 * s)}" y1="${f(waistL.y)}" x2="${f(waistR.x - 4 * s)}" y2="${f(waistR.y)}" stroke-width="7" />
-                <line x1="${f(bibMid.x)}" y1="${f(bibMid.y)}" x2="${f(hemMid.x)}" y2="${f(hemMid.y)}" stroke-width="2.1" />
+                <line x1="${f(waistL.x + rightDir.x * 6 * s)}" y1="${f(waistL.y + rightDir.y * 6 * s)}" x2="${f(waistR.x - rightDir.x * 3 * s)}" y2="${f(waistR.y - rightDir.y * 3 * s)}" stroke-width="7" />
+                <line x1="${f(coatLineTop.x)}" y1="${f(coatLineTop.y)}" x2="${f(coatLineBot.x)}" y2="${f(coatLineBot.y)}" stroke-width="2.1" />
               </g>
             </g>
           `;
         }
 
-        // Default: Artist Apron (faithful to original illustration)
+        // Default: Artist Apron with 2.5D wrap
         const apronOutline = `
           M ${f(bibL.x)} ${f(bibL.y)}
           Q ${f((bibL.x + bibR.x) / 2)} ${f((bibL.y + bibR.y) / 2 + 4 * s)} ${f(bibR.x)} ${f(bibR.y)}
-          C ${f(bibR.x + rightDir.x * 16 * s + downDir.x * 38 * s)} ${f(bibR.y + rightDir.y * 16 * s + downDir.y * 38 * s)},
+          C ${f(bibR.x + rightDir.x * 16 * tNarrow * s + downDir.x * 38 * s)} ${f(bibR.y + rightDir.y * 16 * tNarrow * s + downDir.y * 38 * s)},
             ${f(hemR.x - downDir.x * 50 * s)} ${f(hemR.y - downDir.y * 50 * s)},
             ${f(hemR.x)} ${f(hemR.y)}
           Q ${f((hemL.x + hemR.x) / 2 + downDir.x * 10 * s)} ${f((hemL.y + hemR.y) / 2 + downDir.y * 10 * s)} ${f(hemL.x)} ${f(hemL.y)}
@@ -1712,34 +1730,36 @@
         clipApronPath.setAttribute("d", apronOutline);
 
         const pocketPos = {
-          x: lerp(waistL.x, hemL.x, 0.56) + rightDir.x * 26 * s,
-          y: lerp(waistL.y, hemL.y, 0.56) + rightDir.y * 26 * s
+          x: lerp(waistL.x, hemL.x, 0.56) + rightDir.x * (26 * tNarrow + tTurn * 10) * s,
+          y: lerp(waistL.y, hemL.y, 0.56) + rightDir.y * (26 * tNarrow + tTurn * 10) * s
         };
         const apronSkirtAngle = Math.atan2(hemR.y - hemL.y, hemR.x - hemL.x) / DEG;
+        const tieAnchor = tTurn < -0.35 ? waistR : waistL;
+        const tieDir = tTurn < -0.35 ? -1 : 1;
 
         return `
           <g>
             <g filter="url(#inkBleed)">
-              <path d="M ${f(strapTopL.x - rightDir.x * 5 * s)} ${f(strapTopL.y - rightDir.y * 5 * s)} L ${f(bibL.x)} ${f(bibL.y)} L ${f(bibL.x + rightDir.x * 10 * s)} ${f(bibL.y + rightDir.y * 10 * s)} L ${f(strapTopL.x + rightDir.x * 6 * s)} ${f(strapTopL.y + rightDir.y * 6 * s)} Z"
+              <path d="M ${f(strapTopL.x - rightDir.x * 5 * s)} ${f(strapTopL.y - rightDir.y * 5 * s)} L ${f(bibL.x)} ${f(bibL.y)} L ${f(bibL.x + rightDir.x * 10 * tNarrow * s)} ${f(bibL.y + rightDir.y * 10 * tNarrow * s)} L ${f(strapTopL.x + rightDir.x * 6 * s)} ${f(strapTopL.y + rightDir.y * 6 * s)} Z"
                     fill="${pal.apron}" stroke="${pal.ink}" stroke-width="2.7" stroke-linejoin="round" />
-              <path d="M ${f(strapTopR.x - rightDir.x * 6 * s)} ${f(strapTopR.y - rightDir.y * 6 * s)} L ${f(bibR.x - rightDir.x * 9 * s)} ${f(bibR.y - rightDir.y * 9 * s)} L ${f(bibR.x)} ${f(bibR.y)} L ${f(strapTopR.x + rightDir.x * 4 * s)} ${f(strapTopR.y + rightDir.y * 4 * s)} Z"
+              <path d="M ${f(strapTopR.x - rightDir.x * 6 * s)} ${f(strapTopR.y - rightDir.y * 6 * s)} L ${f(bibR.x - rightDir.x * 9 * tNarrow * s)} ${f(bibR.y - rightDir.y * 9 * tNarrow * s)} L ${f(bibR.x)} ${f(bibR.y)} L ${f(strapTopR.x + rightDir.x * 4 * s)} ${f(strapTopR.y + rightDir.y * 4 * s)} Z"
                     fill="${pal.apron}" stroke="${pal.ink}" stroke-width="2.7" stroke-linejoin="round" />
             </g>
             <path d="${apronOutline}" fill="${pal.apron}" />
             <g clip-path="url(#clipApron)" ${filterTooth}>
-              <g transform="translate(${f(pocketPos.x)}, ${f(pocketPos.y)}) rotate(${f(apronSkirtAngle)}) scale(${f(s)})">
+              <g transform="translate(${f(pocketPos.x)}, ${f(pocketPos.y)}) rotate(${f(apronSkirtAngle)}) scale(${f(s * tNarrow)}, ${f(s)})">
                 <path d="M 10 -4 C 32 -28, 58 -54, 82 -72 L 99 -60 C 73 -34, 46 -7, 23 10 Z" fill="${pal.outfitAccent}" opacity="0.62" filter="url(#softWash)" />
                 <path d="M 39 44 C 62 26, 89 3, 110 -12 L 126 14 C 100 34, 76 49, 52 54 Z" fill="${pal.outfitAccent}" opacity="0.56" filter="url(#softWash)" />
                 <path d="M 56 -50 L 80 -70 M 48 -30 L 86 -61 M 38 -9 L 79 -43 M 68 34 L 107 4" stroke="#DFC77A" stroke-width="2.4" stroke-linecap="round" opacity="0.48" />
               </g>
-              <path d="M ${f(bibL.x)} ${f(bibL.y)} L ${f(waistL.x)} ${f(waistL.y)} L ${f(hemL.x)} ${f(hemL.y)} L ${f(hemL.x + rightDir.x * 26 * s)} ${f(hemL.y + rightDir.y * 26 * s)} L ${f(bibL.x + rightDir.x * 12 * s)} ${f(bibL.y + rightDir.y * 12 * s)} Z"
+              <path d="M ${f(bibL.x)} ${f(bibL.y)} L ${f(waistL.x)} ${f(waistL.y)} L ${f(hemL.x)} ${f(hemL.y)} L ${f(hemL.x + rightDir.x * 24 * tNarrow * s)} ${f(hemL.y + rightDir.y * 24 * tNarrow * s)} L ${f(bibL.x + rightDir.x * 12 * tNarrow * s)} ${f(bibL.y + rightDir.y * 12 * tNarrow * s)} Z"
                     fill="#D2CDC4" opacity="0.5" />
             </g>
             <g filter="url(#inkBleed)" fill="none" stroke="${pal.ink}" stroke-linecap="round" stroke-linejoin="round">
               <path d="${apronOutline}" stroke-width="${inkW}" />
-              <path d="M ${f(waistL.x)} ${f(waistL.y)} C ${f(waistL.x - rightDir.x * 12 * s)} ${f(waistL.y - downDir.y * 7 * s)}, ${f(waistL.x - rightDir.x * 16 * s)} ${f(waistL.y + downDir.y * 2 * s)}, ${f(waistL.x - rightDir.x * 9 * s)} ${f(waistL.y + downDir.y * 6 * s)}"
+              <path d="M ${f(tieAnchor.x)} ${f(tieAnchor.y)} C ${f(tieAnchor.x - rightDir.x * 12 * tieDir * s)} ${f(tieAnchor.y - downDir.y * 7 * s)}, ${f(tieAnchor.x - rightDir.x * 16 * tieDir * s)} ${f(tieAnchor.y + downDir.y * 2 * s)}, ${f(tieAnchor.x - rightDir.x * 9 * tieDir * s)} ${f(tieAnchor.y + downDir.y * 6 * s)}"
                     fill="#EDE8DF" stroke-width="2.3" />
-              <g transform="translate(${f(pocketPos.x)}, ${f(pocketPos.y)}) rotate(${f(apronSkirtAngle)}) scale(${f(s)})">
+              <g transform="translate(${f(pocketPos.x)}, ${f(pocketPos.y)}) rotate(${f(apronSkirtAngle)}) scale(${f(s * tNarrow)}, ${f(s)})">
                 <path d="M -18 -8 C -4 -6, 9 -7, 21 -9 C 20 3, 18 17, 17 27 C 4 29, -8 29, -19 26 C -18 15, -18 3, -18 -8 Z" fill="${pal.apron}" stroke-width="2.4" />
                 <path d="M -17 -4 C -5 -2, 8 -3, 20 -5" stroke="#635F5B" stroke-width="1.3" opacity="0.65" />
               </g>
@@ -1748,7 +1768,8 @@
         `;
       }
 
-      // =========================================================================
+      
+// =========================================================================
       // 8. FULL FRAME RENDERER
       // =========================================================================
       function renderFrame(state, rig, char) {
@@ -1797,19 +1818,22 @@
         legsLayer.innerHTML = renderLeg(rig.legL, state.legL, s, char) + renderLeg(rig.legR, state.legR, s, char);
 
         // 3. Torso, Neck & Collar
-        const torsoAngleDeg = rig.rootRot + rig.torsoAngle;
+                const torsoAngleDeg = rig.rootRot + rig.torsoAngle;
         const neckPos = rig.headPivot;
+        const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
+        const hipPad = 14 * (1 - Math.abs(tTurn) * 0.55) * s;
         const shirtPath = `
           M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)}
           L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}
-          L ${f(rig.hipR.x + 12 * s)} ${f(rig.hipR.y)}
-          L ${f(rig.hipL.x - 18 * s)} ${f(rig.hipL.y)} Z
+          L ${f(rig.hipR.x + hipPad)} ${f(rig.hipR.y)}
+          L ${f(rig.hipL.x - hipPad)} ${f(rig.hipL.y)} Z
         `;
+        const collarScaleX = s * (1 - Math.abs(tTurn) * 0.25);
         torsoLayer.innerHTML = `
           <g>
             <g ${filterTooth}><path d="${shirtPath}" fill="${pal.shirtTorso}" /></g>
             <path d="${shirtPath}" fill="none" filter="url(#inkBleed)" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
-            <g transform="translate(${f(neckPos.x)}, ${f(neckPos.y)}) rotate(${f(torsoAngleDeg)}) scale(${f(s)})">
+            <g transform="translate(${f(neckPos.x)}, ${f(neckPos.y)}) rotate(${f(torsoAngleDeg)}) translate(${f(tTurn * 8 * s)}, 0) scale(${f(collarScaleX)}, ${f(s)})"> 
               <g ${filterTooth}><path d="M -16 -32 L 15 -33 L 18 -13 L -14 -13 Z" fill="${pal.skin}" /></g>
               <g ${filterTooth}>
                 <path d="M -17 -26 C -20 -22, -24 -18, -24 -14 L -12 14 L 3 -6 L -14 -22 Z" fill="${pal.collar}" />
@@ -2020,6 +2044,7 @@
             { path: "root.rotation", label: "Whole Rotation", min: -180, max: 180, step: 1 },
             { path: "root.scale", label: "Scale", min: 0.5, max: 1.5, step: 0.02 },
             { path: "torso.lean", label: "Torso Lean", min: -45, max: 45, step: 1 },
+            { path: "torso.turn", label: "Torso 2.5D Turn", min: -1, max: 1, step: 0.02 },
             { path: "torso.squash", label: "Squash/Stretch", min: 0.75, max: 1.25, step: 0.01 },
             { path: "head.tilt", label: "Head Tilt", min: -40, max: 40, step: 1 },
             { path: "head.turn", label: "Head 2.5D Turn", min: -1, max: 1, step: 0.02 }
@@ -2189,7 +2214,266 @@
       });
       svgEl.addEventListener("pointerup", () => { activeDragHandle = null; });
 
-      applyNewConfig(deepClone(BASE_STATE), false);
+            // =========================================================================
+      // 11. BUILT-IN OFFLINE GIF89a EXPORTER
+      // =========================================================================
+      function buildMedianCutPalette(samples, maxColors = 256) {
+        let buckets = [samples];
+        while (buckets.length < maxColors) {
+          let bestIdx = -1, bestRange = -1, bestCh = 0;
+          for (let i = 0; i < buckets.length; i++) {
+            const b = buckets[i];
+            if (b.length < 2) continue;
+            for (let ch = 0; ch < 3; ch++) {
+              let mn = 255, mx = 0;
+              for (let j = 0; j < b.length; j++) {
+                const v = b[j][ch];
+                if (v < mn) mn = v;
+                if (v > mx) mx = v;
+              }
+              if (mx - mn > bestRange) { bestRange = mx - mn; bestIdx = i; bestCh = ch; }
+            }
+          }
+          if (bestIdx === -1 || bestRange === 0) break;
+          const target = buckets.splice(bestIdx, 1)[0];
+          target.sort((a, b) => a[bestCh] - b[bestCh]);
+          const mid = target.length >> 1;
+          buckets.push(target.slice(0, mid), target.slice(mid));
+        }
+
+        const palette = new Uint8Array(256 * 3);
+        const count = Math.min(256, buckets.length);
+        for (let i = 0; i < count; i++) {
+          const b = buckets[i];
+          let r = 0, g = 0, bl = 0;
+          for (let j = 0; j < b.length; j++) { r += b[j][0]; g += b[j][1]; bl += b[j][2]; }
+          const n = b.length || 1;
+          palette[i * 3] = Math.round(r / n);
+          palette[i * 3 + 1] = Math.round(g / n);
+          palette[i * 3 + 2] = Math.round(bl / n);
+        }
+        return { palette, count };
+      }
+
+      function encodeGif89a(framesRgba, width, height, delayCs) {
+        // Sample pixels from first and middle frame for crisp shared palette
+        const samples = [];
+        const sampleFrames = framesRgba.length > 1 ? [framesRgba[0], framesRgba[framesRgba.length >> 1]] : [framesRgba[0]];
+        for (const fr of sampleFrames) {
+          for (let i = 0; i < fr.length; i += 16) {
+            samples.push([fr[i], fr[i + 1], fr[i + 2]]);
+          }
+        }
+        const { palette, count } = buildMedianCutPalette(samples, 256);
+        const lut = new Uint8Array(32768);
+        const mapPixel = (r, g, b) => {
+          const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+          const cached = lut[key];
+          if (cached) return cached - 1;
+          let best = 0, bestD = 1e9;
+          for (let i = 0; i < count; i++) {
+            const dr = r - palette[i * 3];
+            const dg = g - palette[i * 3 + 1];
+            const db = b - palette[i * 3 + 2];
+            const d = dr * dr + dg * dg + db * db;
+            if (d < bestD) { bestD = d; best = i; }
+          }
+          lut[key] = best + 1;
+          return best;
+        };
+
+        const out = [];
+        const pushBytes = (...arr) => { for (const x of arr) out.push(x & 0xff); };
+        const pushU16 = (v) => { out.push(v & 0xff, (v >> 8) & 0xff); };
+        const pushStr = (s) => { for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i)); };
+
+        // Header & Global Screen Descriptor
+        pushStr("GIF89a");
+        pushU16(width); pushU16(height);
+        pushBytes(0xF7, 0x00, 0x00);
+        for (let i = 0; i < 768; i++) out.push(palette[i]);
+
+        // Infinite Loop Extension (NETSCAPE2.0)
+        pushBytes(0x21, 0xFF, 0x0B);
+        pushStr("NETSCAPE2.0");
+        pushBytes(0x03, 0x01, 0x00, 0x00, 0x00);
+
+        // LZW tables
+        const HASH = 5003;
+        const keys = new Int32Array(HASH);
+        const codes = new Int32Array(HASH);
+
+        for (const rgba of framesRgba) {
+          // Graphic Control Extension
+          pushBytes(0x21, 0xF9, 0x04, 0x04);
+          pushU16(delayCs);
+          pushBytes(0x00, 0x00);
+
+          // Image Descriptor
+          pushBytes(0x2C);
+          pushU16(0); pushU16(0); pushU16(width); pushU16(height);
+          pushBytes(0x00, 0x08); // min code size = 8
+
+          const pixels = new Uint8Array(width * height);
+          for (let p = 0, q = 0; p < pixels.length; p++, q += 4) {
+            pixels[p] = mapPixel(rgba[q], rgba[q + 1], rgba[q + 2]);
+          }
+
+          const compressed = [];
+          let bitBuf = 0, bitCount = 0;
+          const writeBits = (code, bits) => {
+            bitBuf |= code << bitCount;
+            bitCount += bits;
+            while (bitCount >= 8) {
+              compressed.push(bitBuf & 0xff);
+              bitBuf >>= 8;
+              bitCount -= 8;
+            }
+          };
+
+          const clearCode = 256, eoiCode = 257;
+          let nextCode = 258, codeSize = 9;
+          keys.fill(-1);
+          writeBits(clearCode, codeSize);
+
+          let ent = pixels[0];
+          for (let i = 1; i < pixels.length; i++) {
+            const c = pixels[i];
+            const fcode = (ent << 8) | c;
+            let h = ((c << 4) ^ ent) % HASH;
+            if (h < 0) h += HASH;
+            let found = false;
+            while (keys[h] !== -1) {
+              if (keys[h] === fcode) { ent = codes[h]; found = true; break; }
+              h = (h + 1) % HASH;
+            }
+            if (!found) {
+              writeBits(ent, codeSize);
+              if (nextCode < 4096) {
+                keys[h] = fcode;
+                codes[h] = nextCode++;
+                if (nextCode === (1 << codeSize) && codeSize < 12) codeSize++;
+              } else {
+                writeBits(clearCode, codeSize);
+                nextCode = 258;
+                codeSize = 9;
+                keys.fill(-1);
+              }
+              ent = c;
+            }
+          }
+          writeBits(ent, codeSize);
+          writeBits(eoiCode, codeSize);
+          if (bitCount > 0) compressed.push(bitBuf & 0xff);
+
+          // Sub-blocks
+          for (let i = 0; i < compressed.length; i += 255) {
+            const chunk = Math.min(255, compressed.length - i);
+            out.push(chunk);
+            for (let j = 0; j < chunk; j++) out.push(compressed[i + j]);
+          }
+          out.push(0x00);
+        }
+
+        out.push(0x3B);
+        return new Blob([new Uint8Array(out)], { type: "image/gif" });
+      }
+
+      async function rasterizeCurrentSvg(canvas, ctx) {
+        const xml = new XMLSerializer().serializeToString(svgEl);
+        const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        try {
+          const img = new Image();
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = url;
+          });
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+
+      document.getElementById("btnSaveGif").addEventListener("click", async () => {
+        const btn = document.getElementById("btnSaveGif");
+        if (btn.disabled) return;
+        btn.disabled = true;
+        const wasPaused = animPaused;
+        const savedTime = simTime;
+        animPaused = true;
+
+        try {
+          const anim = targetConfig.animation || {};
+          const mode = anim.mode || "none";
+          const spd = anim.speed || 1;
+          let cycleDur = 1.2;
+          if (mode === "walk") cycleDur = (2 * Math.PI) / (4.2 * spd);
+          else if (mode === "run") cycleDur = (2 * Math.PI) / (7.0 * spd);
+          else if (mode === "laugh") cycleDur = (2 * Math.PI) / (5.75 * spd);
+          else if (mode === "breathe") cycleDur = (2 * Math.PI) / (2.2 * spd);
+          else if (mode === "jump") cycleDur = (2 * Math.PI) / (4.5 * spd);
+          else if (mode === "rageShake") cycleDur = 0.8;
+          else if (mode === "customKeyframes" && Array.isArray(anim.keyframes) && anim.keyframes.length >= 2) {
+            const maxT = Math.max(...anim.keyframes.map(k => k.time || 0));
+            cycleDur = (maxT || 1) / spd;
+          }
+
+          const fps = 18;
+          const totalFrames = Math.round(clamp(cycleDur * fps, 12, 50));
+          const delayCs = Math.max(3, Math.round((cycleDur / totalFrames) * 100));
+          const W = 312, H = 400;
+          const canvas = document.createElement("canvas");
+          canvas.width = W; canvas.height = H;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          const frames = [];
+
+          // Warm up spring physics for clean seamless loop
+          const char = resolveCharacter(targetConfig);
+          const dtStep = cycleDur / totalFrames;
+          for (let i = 0; i < totalFrames; i++) {
+            const st = applyProceduralAnimation(targetConfig, char, i * dtStep);
+            solveRig(st, char, dtStep);
+          }
+
+          for (let i = 0; i < totalFrames; i++) {
+            btn.textContent = `GIF ${i + 1}/${totalFrames}`;
+            setStatus(`Capturing frame ${i + 1} of ${totalFrames}...`);
+            const t = i * dtStep;
+            const animatedState = applyProceduralAnimation(targetConfig, char, t);
+            currentEvaluatedState = animatedState;
+            const solvedRig = solveRig(animatedState, char, dtStep);
+            renderFrame(animatedState, solvedRig, char);
+            await new Promise(r => requestAnimationFrame(r));
+            frames.push(new Uint8ClampedArray(await rasterizeCurrentSvg(canvas, ctx)));
+          }
+
+          btn.textContent = "Encoding...";
+          setStatus("Encoding GIF89a...");
+          await new Promise(r => setTimeout(r, 20));
+          const gifBlob = encodeGif89a(frames, W, H, delayCs);
+          const dlUrl = URL.createObjectURL(gifBlob);
+          const a = document.createElement("a");
+          a.href = dlUrl;
+          a.download = `${char.id}-${mode}.gif`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+          setStatus(`Saved ${a.download} (${(gifBlob.size / 1024).toFixed(0)} KB, ${totalFrames} frames)!`);
+        } catch (err) {
+          setStatus("GIF Export Error: " + err.message, true);
+        } finally {
+          simTime = savedTime;
+          animPaused = wasPaused;
+          btn.disabled = false;
+          btn.textContent = "Save GIF";
+        }
+      });
+applyNewConfig(deepClone(BASE_STATE), false);
       requestAnimationFrame(tick);
     })();
   </script>
