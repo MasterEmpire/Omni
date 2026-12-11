@@ -1,0 +1,544 @@
+(() => {
+  "use strict";
+
+  const DEG = Math.PI / 180;
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smoothstep = (t) => t * t * (3 - 2 * t);
+  const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const f = (n) => Number(Number(n).toFixed(2));
+
+  function deepClone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+  function deepMerge(target, source) {
+    const out = deepClone(target);
+    if (!source || typeof source !== "object") return out;
+    for (const key of Object.keys(source)) {
+      const val = source[key];
+      if (val !== null && typeof val === "object" && !Array.isArray(val) && typeof out[key] === "object" && out[key] !== null && !Array.isArray(out[key])) {
+        out[key] = deepMerge(out[key], val);
+      } else {
+        out[key] = deepClone(val);
+      }
+    }
+    return out;
+  }
+
+  function lerpState(a, b, t) {
+    if (typeof a === "number" && typeof b === "number") return lerp(a, b, t);
+    if (typeof a !== typeof b || a === null || b === null) return t < 0.5 ? deepClone(a) : deepClone(b);
+    if (Array.isArray(a) || Array.isArray(b)) return t < 0.5 ? deepClone(a) : deepClone(b);
+    if (typeof a === "object") {
+      const out = {};
+      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+      for (const k of keys) {
+        if (k in a && k in b) out[k] = lerpState(a[k], b[k], t);
+        else out[k] = deepClone(k in b ? b[k] : a[k]);
+      }
+      return out;
+    }
+    return t < 0.5 ? a : b;
+  }
+
+  const vecAdd = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+  const vecSub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+  const vecScale = (a, s) => ({ x: a.x * s, y: a.y * s });
+  const vecNorm = (a) => {
+    const l = Math.hypot(a.x, a.y) || 1;
+    return { x: a.x / l, y: a.y / l };
+  };
+
+  function rotatePt(pt, deg, origin = { x: 0, y: 0 }) {
+    const r = deg * DEG;
+    const c = Math.cos(r), s = Math.sin(r);
+    const dx = pt.x - origin.x, dy = pt.y - origin.y;
+    return { x: origin.x + dx * c - dy * s, y: origin.y + dx * s + dy * c };
+  }
+
+  function solveTwoBoneIK(root, target, L1, L2, flip = false) {
+    const dx = target.x - root.x;
+    const dy = target.y - root.y;
+    const maxReach = (L1 + L2) * 0.996;
+    const minReach = Math.abs(L1 - L2) + 4;
+    const dist = clamp(Math.hypot(dx, dy), minReach, maxReach);
+    const baseAngle = Math.atan2(dy, dx);
+    const cosA = clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
+    const angleA = Math.acos(cosA);
+    const a1 = flip ? baseAngle + angleA : baseAngle - angleA;
+    const joint = { x: root.x + Math.cos(a1) * L1, y: root.y + Math.sin(a1) * L1 };
+    const end = { x: root.x + Math.cos(baseAngle) * dist, y: root.y + Math.sin(baseAngle) * dist };
+    return { joint, end, angle1: a1 / DEG, angle2: Math.atan2(end.y - joint.y, end.x - joint.x) / DEG };
+  }
+
+  function makeCapsulePath(A, B, rA, rB) {
+    const d = vecNorm(vecSub(B, A));
+    const n = { x: -d.y, y: d.x };
+    const a0 = vecAdd(A, vecScale(n, rA));
+    const b0 = vecSub(A, vecScale(n, rA));
+    const a1 = vecAdd(B, vecScale(n, rB));
+    const b1 = vecSub(B, vecScale(n, rB));
+    return [
+      `M ${f(a0.x)} ${f(a0.y)}`,
+      `L ${f(a1.x)} ${f(a1.y)}`,
+      `A ${f(rB)} ${f(rB)} 0 0 0 ${f(b1.x)} ${f(b1.y)}`,
+      `L ${f(b0.x)} ${f(b0.y)}`,
+      `A ${f(rA)} ${f(rA)} 0 0 0 ${f(a0.x)} ${f(a0.y)} Z`
+    ].join(" ");
+  }
+
+  function renderLimbTwoSegment(p0, p1, p2, r0, r1, r2, fillColor, inkColor, inkW, useTexture, extraPattern) {
+    const seg1 = makeCapsulePath(p0, p1, r0, r1);
+    const seg2 = makeCapsulePath(p1, p2, r1, r2);
+    const d01 = vecNorm(vecSub(p1, p0));
+    const d12 = vecNorm(vecSub(p2, p1));
+    const cross = d01.x * d12.y - d01.y * d12.x;
+    const bendMag = Math.abs(cross);
+
+    let creaseSvg = "";
+    if (bendMag > 0.25) {
+      const n0 = { x: -d01.y, y: d01.x };
+      const n2 = { x: -d12.y, y: d12.x };
+      const avgN = vecNorm(vecAdd(n0, n2));
+      const sign = cross > 0 ? 1 : -1;
+      const creasePt = vecAdd(p1, vecScale(avgN, sign * r1 * 0.72));
+      const tangent = vecNorm(vecSub(d12, d01));
+      const cA = vecSub(creasePt, vecScale(tangent, r1 * 0.45));
+      const cB = vecAdd(creasePt, vecScale(tangent, r1 * 0.45));
+      creaseSvg = `<path d="M ${f(cA.x)} ${f(cA.y)} Q ${f(creasePt.x)} ${f(creasePt.y)} ${f(cB.x)} ${f(cB.y)}" fill="none" stroke="${inkColor}" stroke-width="${f(inkW * 0.7)}" stroke-linecap="round" opacity="0.8" />`;
+    }
+
+    const filterAttr = useTexture ? `filter="url(#pencilTooth)"` : "";
+    const patFill = extraPattern ? `<path d="${seg1} ${seg2}" fill="${extraPattern}" />` : "";
+
+    return `
+      <g filter="url(#inkBleed)">
+        <path d="${seg1}" fill="none" stroke="${inkColor}" stroke-width="${f(inkW * 2)}" stroke-linejoin="round" />
+        <path d="${seg2}" fill="none" stroke="${inkColor}" stroke-width="${f(inkW * 2)}" stroke-linejoin="round" />
+        <g ${filterAttr}>
+          <path d="${seg1}" fill="${fillColor}" />
+          <path d="${seg2}" fill="${fillColor}" />
+          ${patFill}
+        </g>
+        ${creaseSvg}
+      </g>
+    `;
+  }
+
+  // =========================================================================
+  // FAMILY & MULTI-OBJECT SCENE REGISTRIES
+  // =========================================================================
+  const families = {};
+  const scenePresets = {};
+
+  function registerFamily(id, def) {
+    families[id] = { id, ...def };
+  }
+
+  function getFamily(id) {
+    return families[id] || null;
+  }
+
+  function listFamilies() {
+    return Object.values(families);
+  }
+
+  function registerScenePreset(id, def) {
+    scenePresets[id] = { id, ...def };
+  }
+
+  function getScenePreset(id) {
+    return scenePresets[id] || null;
+  }
+
+  function listScenePresets() {
+    return Object.values(scenePresets);
+  }
+
+  function renderSceneBackdrop(scene, focusObjectSolved, isSingleMode) {
+    let html = "";
+    const ink = "#24211F";
+    if (scene.showGroundLine) {
+      const gy = scene.groundY ?? 444;
+      const singleFade = isSingleMode && focusObjectSolved?.fadeBottom && focusObjectSolved?.rootPos;
+      if (singleFade) {
+        html += `
+          <path d="M -200 ${f(gy)} L ${f(focusObjectSolved.rootPos.x - 94)} ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M ${f(focusObjectSolved.rootPos.x + 88)} ${f(gy)} L 620 ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
+        `;
+      } else {
+        html += `<path d="M -250 ${f(gy)} L 650 ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />`;
+      }
+      if (scene.prop === "stool" && focusObjectSolved?.pelvisPos) {
+        const s = focusObjectSolved.scale || 1;
+        const sx = focusObjectSolved.pelvisPos.x - 4 * s;
+        const sy = focusObjectSolved.pelvisPos.y + 15 * s;
+        html += `
+          <path d="M ${f(sx - 20 * s)} ${f(sy + 7 * s)} L ${f(sx - 27 * s)} ${f(gy)}" fill="none" stroke="${ink}" stroke-width="4.2" stroke-linecap="round" />
+          <path d="M ${f(sx + 20 * s)} ${f(sy + 7 * s)} L ${f(sx + 27 * s)} ${f(gy)}" fill="none" stroke="${ink}" stroke-width="4.2" stroke-linecap="round" />
+          <line x1="${f(sx - 24 * s)}" y1="${f(lerp(sy + 7 * s, gy, 0.55))}" x2="${f(sx + 24 * s)}" y2="${f(lerp(sy + 7 * s, gy, 0.55))}" stroke="${ink}" stroke-width="3.2" stroke-linecap="round" />
+          <rect x="${f(sx - 28 * s)}" y="${f(sy)}" width="${f(56 * s)}" height="${f(9 * s)}" rx="3.5" fill="#9E7B56" stroke="${ink}" stroke-width="2.6" />
+        `;
+      }
+    }
+
+    const motion = scene.motionLines || "none";
+    if (motion === "rightSwoosh") {
+      html += `
+        <path d="M 258 304 C 299 315, 344 313, 390 293" fill="none" stroke="${ink}" stroke-width="2.3" stroke-linecap="round" />
+        <path d="M 304 340 C 336 344, 365 339, 390 329" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round" />
+      `;
+    } else if (motion === "speedLines" && focusObjectSolved?.chestPos) {
+      const cy = focusObjectSolved.chestPos.y;
+      const cx = focusObjectSolved.chestPos.x;
+      html += `
+        <path d="M ${f(cx - 165)} ${f(cy - 30)} L ${f(cx - 75)} ${f(cy - 30)}" stroke="${ink}" stroke-width="2.2" stroke-linecap="round" />
+        <path d="M ${f(cx - 180)} ${f(cy + 15)} L ${f(cx - 95)} ${f(cy + 15)}" stroke="${ink}" stroke-width="2.6" stroke-linecap="round" />
+        <path d="M ${f(cx - 150)} ${f(cy + 65)} L ${f(cx - 85)} ${f(cy + 65)}" stroke="${ink}" stroke-width="2.0" stroke-linecap="round" />
+      `;
+    } else if (motion === "actionBurst" && focusObjectSolved?.headCenter) {
+      const hx = focusObjectSolved.headCenter.x, hy = focusObjectSolved.headCenter.y;
+      const s = focusObjectSolved.scale || 1;
+      for (let a = 0; a < 360; a += 30) {
+        const rad = a * DEG;
+        html += `<line x1="${f(hx + Math.cos(rad) * 105 * s)}" y1="${f(hy + Math.sin(rad) * 105 * s)}" x2="${f(hx + Math.cos(rad) * 138 * s)}" y2="${f(hy + Math.sin(rad) * 138 * s)}" stroke="${ink}" stroke-width="2.1" stroke-linecap="round" />`;
+      }
+    }
+    return html;
+  }
+
+  // =========================================================================
+  // BUILT-IN OFFLINE GIF89a & ZIP EXPORTERS
+  // =========================================================================
+  function buildMedianCutPalette(samples, maxColors = 256) {
+    let buckets = [samples];
+    while (buckets.length < maxColors) {
+      let bestIdx = -1, bestRange = -1, bestCh = 0;
+      for (let i = 0; i < buckets.length; i++) {
+        const b = buckets[i];
+        if (b.length < 2) continue;
+        for (let ch = 0; ch < 3; ch++) {
+          let mn = 255, mx = 0;
+          for (let j = 0; j < b.length; j++) {
+            const v = b[j][ch];
+            if (v < mn) mn = v;
+            if (v > mx) mx = v;
+          }
+          if (mx - mn > bestRange) { bestRange = mx - mn; bestIdx = i; bestCh = ch; }
+        }
+      }
+      if (bestIdx === -1 || bestRange === 0) break;
+      const target = buckets.splice(bestIdx, 1)[0];
+      target.sort((a, b) => a[bestCh] - b[bestCh]);
+      const mid = target.length >> 1;
+      buckets.push(target.slice(0, mid), target.slice(mid));
+    }
+
+    const palette = new Uint8Array(256 * 3);
+    const count = Math.min(256, buckets.length);
+    for (let i = 0; i < count; i++) {
+      const b = buckets[i];
+      let r = 0, g = 0, bl = 0;
+      for (let j = 0; j < b.length; j++) { r += b[j][0]; g += b[j][1]; bl += b[j][2]; }
+      const n = b.length || 1;
+      palette[i * 3] = Math.round(r / n);
+      palette[i * 3 + 1] = Math.round(g / n);
+      palette[i * 3 + 2] = Math.round(bl / n);
+    }
+    return { palette, count };
+  }
+
+  function encodeGif89a(framesRgba, width, height, delayCs) {
+    const samples = [];
+    const sampleFrames = framesRgba.length > 1 ? [framesRgba[0], framesRgba[framesRgba.length >> 1]] : [framesRgba[0]];
+    for (const fr of sampleFrames) {
+      for (let i = 0; i < fr.length; i += 16) samples.push([fr[i], fr[i + 1], fr[i + 2]]);
+    }
+    const { palette, count } = buildMedianCutPalette(samples, 256);
+    const lut = new Uint8Array(32768);
+    const mapPixel = (r, g, b) => {
+      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+      const cached = lut[key];
+      if (cached) return cached - 1;
+      let best = 0, bestD = 1e9;
+      for (let i = 0; i < count; i++) {
+        const dr = r - palette[i * 3], dg = g - palette[i * 3 + 1], db = b - palette[i * 3 + 2];
+        const d = dr * dr + dg * dg + db * db;
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      lut[key] = best + 1;
+      return best;
+    };
+
+    const out = [];
+    const pushBytes = (...arr) => { for (const x of arr) out.push(x & 0xff); };
+    const pushU16 = (v) => { out.push(v & 0xff, (v >> 8) & 0xff); };
+    const pushStr = (s) => { for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i)); };
+
+    pushStr("GIF89a");
+    pushU16(width); pushU16(height);
+    pushBytes(0xF7, 0x00, 0x00);
+    for (let i = 0; i < 768; i++) out.push(palette[i]);
+
+    pushBytes(0x21, 0xFF, 0x0B);
+    pushStr("NETSCAPE2.0");
+    pushBytes(0x03, 0x01, 0x00, 0x00, 0x00);
+
+    const HASH = 5003;
+    const keys = new Int32Array(HASH);
+    const codes = new Int32Array(HASH);
+
+    for (const rgba of framesRgba) {
+      pushBytes(0x21, 0xF9, 0x04, 0x04);
+      pushU16(delayCs);
+      pushBytes(0x00, 0x00);
+
+      pushBytes(0x2C);
+      pushU16(0); pushU16(0); pushU16(width); pushU16(height);
+      pushBytes(0x00, 0x08);
+
+      const pixels = new Uint8Array(width * height);
+      for (let p = 0, q = 0; p < pixels.length; p++, q += 4) {
+        pixels[p] = mapPixel(rgba[q], rgba[q + 1], rgba[q + 2]);
+      }
+
+      const compressed = [];
+      let bitBuf = 0, bitCount = 0;
+      const writeBits = (code, bits) => {
+        bitBuf |= code << bitCount;
+        bitCount += bits;
+        while (bitCount >= 8) {
+          compressed.push(bitBuf & 0xff);
+          bitBuf >>= 8;
+          bitCount -= 8;
+        }
+      };
+
+      const clearCode = 256, eoiCode = 257;
+      let nextCode = 258, codeSize = 9;
+      keys.fill(-1);
+      writeBits(clearCode, codeSize);
+
+      let ent = pixels[0];
+      for (let i = 1; i < pixels.length; i++) {
+        const c = pixels[i];
+        const fcode = (ent << 8) | c;
+        let h = ((c << 4) ^ ent) % HASH;
+        if (h < 0) h += HASH;
+        let found = false;
+        while (keys[h] !== -1) {
+          if (keys[h] === fcode) { ent = codes[h]; found = true; break; }
+          h = (h + 1) % HASH;
+        }
+        if (!found) {
+          writeBits(ent, codeSize);
+          if (nextCode < 4096) {
+            keys[h] = fcode;
+            codes[h] = nextCode++;
+            if (nextCode > (1 << codeSize) && codeSize < 12) codeSize++;
+          } else {
+            writeBits(clearCode, codeSize);
+            nextCode = 258;
+            codeSize = 9;
+            keys.fill(-1);
+          }
+          ent = c;
+        }
+      }
+      writeBits(ent, codeSize);
+      writeBits(eoiCode, codeSize);
+      if (bitCount > 0) compressed.push(bitBuf & 0xff);
+
+      for (let i = 0; i < compressed.length; i += 255) {
+        const chunk = Math.min(255, compressed.length - i);
+        out.push(chunk);
+        for (let j = 0; j < chunk; j++) out.push(compressed[i + j]);
+      }
+      out.push(0x00);
+    }
+
+    out.push(0x3B);
+    return new Blob([new Uint8Array(out)], { type: "image/gif" });
+  }
+
+  function cleanSvgXmlForRaster(svgEl) {
+    return new XMLSerializer().serializeToString(svgEl)
+      .replace(/<rect\b[^>]*paperGrain[^>]*>(?:<\/rect>)?/gi, "")
+      .replace(/\sfilter="url\(#(?:inkBleed|pencilTooth|paperGrain)\)"/gi, "");
+  }
+
+  async function rasterizeXmlFrames(xmlFrames, W, H, bgHex = "#FCF7EE") {
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const out = [];
+    for (const xml of xmlFrames) {
+      const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      try {
+        const img = new Image();
+        img.width = W; img.height = H;
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = url;
+        });
+        if (img.decode) {
+          try { await img.decode(); } catch {}
+        }
+        ctx.fillStyle = bgHex;
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(img, 0, 0, W, H);
+        out.push(new Uint8ClampedArray(ctx.getImageData(0, 0, W, H).data));
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+    return out;
+  }
+
+  async function encodeFramesToGifBlob(frames, W, H, delayCs) {
+    try {
+      let mod;
+      try { mod = await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js"); }
+      catch { mod = await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"); }
+      const { GIFEncoder, quantize, applyPalette } = mod;
+      const gif = GIFEncoder();
+      const delayMs = delayCs * 10;
+      for (let i = 0; i < frames.length; i++) {
+        const rgba = frames[i];
+        const palette = quantize(rgba, 256);
+        gif.writeFrame(applyPalette(rgba, palette), W, H, { palette, delay: delayMs, repeat: 0 });
+      }
+      gif.finish();
+      return new Blob([gif.bytes()], { type: "image/gif" });
+    } catch {
+      return encodeGif89a(frames, W, H, delayCs);
+    }
+  }
+
+  function createGifWorkerPool(size) {
+    const workerCode = `
+      let gifencMod = null;
+      async function loadGifenc() {
+        if (gifencMod) return gifencMod;
+        try { gifencMod = await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js"); }
+        catch { gifencMod = await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"); }
+        return gifencMod;
+      }
+      ${buildMedianCutPalette.toString()}
+      ${encodeGif89a.toString()}
+      self.onmessage = async (e) => {
+        const { id, buffers, width, height, delayCs } = e.data;
+        const frames = buffers.map(b => new Uint8ClampedArray(b));
+        try {
+          let bytes;
+          try {
+            const { GIFEncoder, quantize, applyPalette } = await loadGifenc();
+            const gif = GIFEncoder();
+            const delayMs = delayCs * 10;
+            for (let i = 0; i < frames.length; i++) {
+              const pal = quantize(frames[i], 256);
+              gif.writeFrame(applyPalette(frames[i], pal), width, height, { palette: pal, delay: delayMs, repeat: 0 });
+            }
+            gif.finish();
+            bytes = gif.bytes();
+          } catch {
+            const blob = encodeGif89a(frames, width, height, delayCs);
+            bytes = new Uint8Array(await blob.arrayBuffer());
+          }
+          self.postMessage({ id, bytes: bytes.buffer }, [bytes.buffer]);
+        } catch (err) {
+          self.postMessage({ id, error: err.message || "Worker encode failed" });
+        }
+      };
+    `;
+    const blob = new Blob([workerCode], { type: "text/javascript" });
+    const url = URL.createObjectURL(blob);
+    const workers = [];
+    for (let i = 0; i < size; i++) workers.push(new Worker(url, { type: "module" }));
+    return {
+      workers,
+      dispose() {
+        workers.forEach(w => w.terminate());
+        URL.revokeObjectURL(url);
+      }
+    };
+  }
+
+  function buildZipBlob(entries) {
+    const crcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[i] = c >>> 0;
+    }
+    const crc32 = (bytes) => {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    };
+
+    const encoder = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const nameBytes = encoder.encode(entry.name);
+      const data = entry.bytes;
+      const crc = crc32(data);
+      const size = data.length;
+
+      const lfh = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(lfh.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, size, true);
+      lv.setUint32(22, size, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lfh.set(nameBytes, 30);
+
+      const cdh = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(cdh.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint32(42, offset, true);
+      cdh.set(nameBytes, 46);
+
+      localParts.push(lfh, data);
+      centralParts.push(cdh);
+      offset += lfh.length + size;
+    }
+
+    const cdSize = centralParts.reduce((s, p) => s + p.length, 0);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+
+    return new Blob([...localParts, ...centralParts, eocd], { type: "application/zip" });
+  }
+
+  window.AnimeCore = {
+    DEG, clamp, lerp, smoothstep, easeInOutCubic, f,
+    deepClone, deepMerge, lerpState,
+    vecAdd, vecSub, vecScale, vecNorm, rotatePt,
+    solveTwoBoneIK, makeCapsulePath, renderLimbTwoSegment,
+    registerFamily, getFamily, listFamilies,
+    registerScenePreset, getScenePreset, listScenePresets,
+    renderSceneBackdrop,
+    cleanSvgXmlForRaster, rasterizeXmlFrames, encodeFramesToGifBlob,
+    createGifWorkerPool, buildZipBlob
+  };
+})();
