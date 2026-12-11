@@ -693,7 +693,7 @@
         character: "artist",
         characterOverrides: {},
         root: { x: 196, y: 345, rotation: 0, scale: 1 },
-        torso: { lean: -2, squash: 1 },
+        torso: { lean: -2, squash: 1, turn: 0 },
         head: { tilt: -3, turn: 0.14 },
         armL: {
           mode: "fk", shoulderAngle: 142, elbowAngle: -98,
@@ -1117,12 +1117,12 @@
         }
 
         const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
-        const tScaleW = 1 - Math.abs(tTurn) * 0.58;
-        const turnShift = (state.head.turn * 4) + (tTurn * 5);
-        const shoulderLLocal = vecAdd(chestLocal, rotatePt({ x: -p.shoulderW * tScaleW + turnShift * 0.4, y: -23 }, torsoAngle));
-        const shoulderRLocal = vecAdd(chestLocal, rotatePt({ x: p.shoulderW * tScaleW + turnShift * 0.4, y: -26 }, torsoAngle));
-        const hipLLocal = rotatePt({ x: -p.hipW * tScaleW + tTurn * 4, y: 18 }, torsoAngle * 0.35);
-        const hipRLocal = rotatePt({ x: p.hipW * tScaleW + tTurn * 4, y: 18 }, torsoAngle * 0.35);
+        const tScaleW = 1 - Math.abs(tTurn) * 0.68;
+        const turnShift = (state.head.turn * 4) + (tTurn * 9);
+        const shoulderLLocal = vecAdd(chestLocal, rotatePt({ x: -p.shoulderW * tScaleW + turnShift * 0.45, y: -23 }, torsoAngle));
+        const shoulderRLocal = vecAdd(chestLocal, rotatePt({ x: p.shoulderW * tScaleW + turnShift * 0.45, y: -26 }, torsoAngle));
+        const hipLLocal = rotatePt({ x: -p.hipW * tScaleW + tTurn * 7, y: 18 }, torsoAngle * 0.35);
+        const hipRLocal = rotatePt({ x: p.hipW * tScaleW + tTurn * 7, y: 18 }, torsoAngle * 0.35);
 
         const shoulderL = toWorld(shoulderLLocal);
         const shoulderR = toWorld(shoulderRLocal);
@@ -1649,8 +1649,8 @@
 
         // 2.5D Torso/Waist Twist
         const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
-        const tNarrow = 1 - Math.abs(tTurn) * 0.52;
-        const tFrontShift = tTurn * 24 * s;
+        const tNarrow = 1 - Math.abs(tTurn) * 0.66;
+        const tFrontShift = tTurn * 32 * s;
 
         // Dynamic thigh-push on apron skirt when running/kicking
         const legPushL = Math.max(0, (rig.pelvisPos.x - rig.legL.knee.x) * 0.25);
@@ -1660,19 +1660,19 @@
         const liftTotal = (state.cloth.apronLift || 0) * 28 * s;
 
         const bibMid = vecAdd(rig.chestPos, vecScale(downDir, 18 * s));
-        const bibL = vecAdd(vecSub(bibMid, vecScale(rightDir, 30 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.72));
-        const bibR = vecAdd(vecAdd(bibMid, vecScale(rightDir, 35 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.72));
-        const waistL = vecAdd(vecSub(rig.pelvisPos, vecScale(rightDir, 52 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.65));
-        const waistR = vecAdd(vecAdd(rig.pelvisPos, vecScale(rightDir, 44 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.65));
+        const bibL = vecAdd(vecSub(bibMid, vecScale(rightDir, 30 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.8));
+        const bibR = vecAdd(vecAdd(bibMid, vecScale(rightDir, 35 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.8));
+        const waistL = vecAdd(vecSub(rig.pelvisPos, vecScale(rightDir, 52 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.78));
+        const waistR = vecAdd(vecAdd(rig.pelvisPos, vecScale(rightDir, 44 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.78));
 
         const hemMid = vecAdd(rig.pelvisPos, vecScale(downDir, (84 - liftTotal * 0.45) * s));
         const hemL = vecAdd(
           vecSub(hemMid, vecScale(rightDir, (68 * tNarrow + legSpread * 0.35 + liftTotal + legPushL) * s)),
-          vecScale(rightDir, swayTotal + tFrontShift * 0.55)
+          vecScale(rightDir, swayTotal + tFrontShift * 0.72)
         );
         const hemR = vecAdd(
           vecAdd(hemMid, vecScale(rightDir, (98 * tNarrow + legSpread * 0.45 + liftTotal + legPushR) * s)),
-          vecScale(rightDir, swayTotal + tFrontShift * 0.55)
+          vecScale(rightDir, swayTotal + tFrontShift * 0.72)
         );
 
         const strapTopL = vecAdd(rig.shoulderL, vecScale(rightDir, 6 * tNarrow * s));
@@ -1821,14 +1821,14 @@
                 const torsoAngleDeg = rig.rootRot + rig.torsoAngle;
         const neckPos = rig.headPivot;
         const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
-        const hipPad = 14 * (1 - Math.abs(tTurn) * 0.55) * s;
+        const hipPad = 14 * (1 - Math.abs(tTurn) * 0.72) * s;
         const shirtPath = `
           M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)}
           L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}
           L ${f(rig.hipR.x + hipPad)} ${f(rig.hipR.y)}
           L ${f(rig.hipL.x - hipPad)} ${f(rig.hipL.y)} Z
         `;
-        const collarScaleX = s * (1 - Math.abs(tTurn) * 0.25);
+        const collarScaleX = s * (1 - Math.abs(tTurn) * 0.36);
         torsoLayer.innerHTML = `
           <g>
             <g ${filterTooth}><path d="${shirtPath}" fill="${pal.shirtTorso}" /></g>
@@ -2380,17 +2380,26 @@
       }
 
       async function rasterizeCurrentSvg(canvas, ctx) {
-        const xml = new XMLSerializer().serializeToString(svgEl);
+        let xml = new XMLSerializer().serializeToString(svgEl);
+        xml = xml
+          .replace(/<rect\b[^>]*paperGrain[^>]*>(?:<\/rect>)?/gi, "")
+          .replace(/\sfilter="url\(#(?:inkBleed|pencilTooth|paperGrain|softWash)\)"/gi, "");
         const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         try {
           const img = new Image();
+          img.width = canvas.width;
+          img.height = canvas.height;
           await new Promise((resolve, reject) => {
             img.onload = resolve;
             img.onerror = reject;
             img.src = url;
           });
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          if (img.decode) {
+            try { await img.decode(); } catch {}
+          }
+          ctx.fillStyle = "#FCF7EE";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
         } finally {
