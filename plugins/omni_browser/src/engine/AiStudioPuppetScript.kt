@@ -370,7 +370,111 @@ fun buildAiStudioPuppetScript(): String {
                 }
             }
 
-            function isRunButtonReady(btn) {
+                        function hasTurnAnswerContent(turnEl) {
+                if (!turnEl) return false;
+                const hasText = Array.from(turnEl.querySelectorAll('ms-text-chunk, ms-code-block, ms-cmark-node, pre code, .rendered-markdown'))
+                    .some(el => !el.closest('ms-thought-chunk'));
+                if (hasText) return true;
+                return Array.from(turnEl.querySelectorAll('ms-image-chunk img.loaded-image, ms-image-chunk img[src^="data:image/"], ms-image-chunk img[src^="blob:"], img.loaded-image'))
+                    .some(el => !el.closest('ms-thought-chunk'));
+            }
+
+            async function imgElementToDataUrl(img) {
+                const src = img.currentSrc || img.getAttribute('src') || img.src || '';
+                if (!src) return null;
+                if (src.startsWith('data:image/')) {
+                    return src;
+                }
+                if (src.startsWith('blob:')) {
+                    try {
+                        const bMap = window.__omniBlobMap || (window.top && window.top.__omniBlobMap);
+                        if (bMap && bMap.has(src)) {
+                            const blob = bMap.get(src);
+                            const dataUrl = await new Promise((res, rej) => {
+                                const r = new FileReader();
+                                r.onloadend = () => res(r.result);
+                                r.onerror = rej;
+                                r.readAsDataURL(blob);
+                            });
+                            if (dataUrl) return dataUrl;
+                        }
+                    } catch(_) {}
+                    try {
+                        const resp = await fetch(src);
+                        const blob = await resp.blob();
+                        const dataUrl = await new Promise((res, rej) => {
+                            const r = new FileReader();
+                            r.onloadend = () => res(r.result);
+                            r.onerror = rej;
+                            r.readAsDataURL(blob);
+                        });
+                        if (dataUrl) return dataUrl;
+                    } catch(_) {}
+                }
+                if (img.complete && img.naturalWidth > 0) {
+                    try {
+                        const c = document.createElement('canvas');
+                        c.width = img.naturalWidth;
+                        c.height = img.naturalHeight;
+                        const ctx = c.getContext('2d');
+                        if (ctx) {
+                            ctx.drawImage(img, 0, 0);
+                            return c.toDataURL('image/png');
+                        }
+                    } catch(_) {}
+                }
+                if (src.startsWith('http://') || src.startsWith('https://')) {
+                    try {
+                        const resp = await fetch(src, { credentials: 'include' });
+                        if (resp.ok) {
+                            const blob = await resp.blob();
+                            const dataUrl = await new Promise((res, rej) => {
+                                const r = new FileReader();
+                                r.onloadend = () => res(r.result);
+                                r.onerror = rej;
+                                r.readAsDataURL(blob);
+                            });
+                            if (dataUrl) return dataUrl;
+                        }
+                    } catch(_) {}
+                }
+                return null;
+            }
+
+            async function collectTurnImages(turnContainers) {
+                if (!turnContainers || turnContainers.length === 0) return [];
+                const found = [];
+                const seenNodes = new Set();
+                for (const turn of turnContainers) {
+                    if (!turn) continue;
+                    const imgs = Array.from(turn.querySelectorAll('ms-image-chunk img.loaded-image, ms-image-chunk img[src^="data:image/"], ms-image-chunk img[src^="blob:"], img.loaded-image'));
+                    for (const img of imgs) {
+                        if (seenNodes.has(img)) continue;
+                        seenNodes.add(img);
+                        if (img.closest('ms-thought-chunk') || img.classList.contains('avatar')) continue;
+                        const dataUrl = await imgElementToDataUrl(img);
+                        if (!dataUrl || !dataUrl.startsWith('data:image/')) continue;
+                        const commaIdx = dataUrl.indexOf(',');
+                        if (commaIdx === -1 || dataUrl.length - commaIdx < 64) continue;
+                        const header = dataUrl.slice(5, commaIdx);
+                        const semiIdx = header.indexOf(';');
+                        const mimeType = (semiIdx >= 0 ? header.slice(0, semiIdx) : header).toLowerCase() || 'image/png';
+                        const ext = mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg'
+                            : (mimeType.includes('webp') ? 'webp'
+                            : (mimeType.includes('gif') ? 'gif' : 'png'));
+                        const altName = (img.getAttribute('alt') || '').trim();
+                        const fileName = altName || ('generated_image_' + (found.length + 1) + '.' + ext);
+                        found.push({
+                            fileName: fileName,
+                            mimeType: mimeType,
+                            dataUrl: dataUrl,
+                            source: 'dom'
+                        });
+                    }
+                }
+                return found;
+            }
+function isRunButtonReady(btn) {
                 if (!btn) return false;
                 if (btn.disabled || btn.hasAttribute('disabled')) return false;
                 if (btn.getAttribute('aria-disabled') === 'true') return false;
@@ -572,15 +676,27 @@ fun buildAiStudioPuppetScript(): String {
                         }
 
                         const TARGET_MODEL = opts.model || '';
-                        const needsSettings = (SYS_PROMPT && SYS_PROMPT.length > 0) || (SYS_TITLE && SYS_TITLE.length > 0) || (THINKING_LEVEL && THINKING_LEVEL !== 'Default') || (TARGET_MODEL && TARGET_MODEL !== 'Default');
+                        const OUTPUT_FORMAT = (opts.outputFormat || '').trim();
+                        const HAS_TEMP = opts.temperature !== undefined && opts.temperature !== null && String(opts.temperature).trim() !== '' && String(opts.temperature).toLowerCase() !== 'default';
+                        const TEMPERATURE = HAS_TEMP ? String(opts.temperature).trim() : '';
+                        const ASPECT_RATIO = (opts.aspectRatio || '').trim();
+                        const RESOLUTION = (opts.resolution || '').trim();
+                        const needsSettings = (SYS_PROMPT && SYS_PROMPT.length > 0) ||
+                            (SYS_TITLE && SYS_TITLE.length > 0) ||
+                            (THINKING_LEVEL && THINKING_LEVEL !== 'Default') ||
+                            (TARGET_MODEL && TARGET_MODEL !== 'Default') ||
+                            (OUTPUT_FORMAT && OUTPUT_FORMAT !== 'Default') ||
+                            HAS_TEMP ||
+                            (ASPECT_RATIO && ASPECT_RATIO !== 'Default') ||
+                            (RESOLUTION && RESOLUTION !== 'Default');
                         if (needsSettings) {
-                            let sysCard = document.querySelector('button.system-instructions-card, button[data-test-system-instructions-card], ms-system-instructions-panel button');
-                            if (!isElementVisible(sysCard)) {
+                            let runSettingsRoot = document.querySelector('ms-prompt-run-settings, button.system-instructions-card, button[data-test-system-instructions-card], ms-system-instructions-panel button');
+                            if (!isElementVisible(runSettingsRoot)) {
                                 updateStatus('Opening Settings Drawer...');
                                 const tuneBtn = document.querySelector('button.runsettings-toggle-button, button[aria-label*="Toggle run settings"], button[aria-label*="run settings"]');
                                 if (tuneBtn && isElementVisible(tuneBtn)) {
                                     await humanClick(tuneBtn);
-                                    await waitForEl('ms-thinking-level-setting mat-select, button.system-instructions-card, ms-model-setting mat-select', 1500, 40);
+                                    await waitForEl('ms-prompt-run-settings, ms-thinking-level-setting mat-select, button.system-instructions-card, mat-select[aria-label="Aspect ratio"]', 1500, 40);
                                     await randomDelay(220, 420);
                                 }
                             }
@@ -636,7 +752,90 @@ fun buildAiStudioPuppetScript(): String {
                                 }
                             }
 
-                            if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)) {
+                                                        if (OUTPUT_FORMAT && OUTPUT_FORMAT !== 'Default') {
+                                try {
+                                    const fmtLower = OUTPUT_FORMAT.toLowerCase().replace(/[_-]/g, ' ');
+                                    const wantImagesOnly = fmtLower.includes('only') || fmtLower === 'image' || fmtLower === 'images';
+                                    const targetPhrase = wantImagesOnly ? 'images only' : 'images & text';
+                                    const toggleBtns = Array.from(document.querySelectorAll('ms-prompt-run-settings ms-button-toggle button[role="radio"], ms-button-toggle button[role="radio"]'));
+                                    const matchBtn = toggleBtns.find(b => (b.textContent || '').trim().toLowerCase().includes(targetPhrase));
+                                    if (matchBtn && matchBtn.getAttribute('aria-checked') !== 'true') {
+                                        hostLog('SETTINGS', 'Switching Output format to: ' + targetPhrase);
+                                        await humanClick(matchBtn);
+                                        await randomDelay(180, 360);
+                                    }
+                                } catch(e) {
+                                    hostLog('SETTINGS_WARN', 'Output format setting failed: ' + e.message);
+                                }
+                            }
+
+                            if (HAS_TEMP) {
+                                try {
+                                    const tempInput = document.querySelector('ms-slider[title="Temperature"] input[role="spinbutton"], input[type="text"][aria-label="Temperature"], input[aria-label="Temperature"][type="range"]');
+                                    if (tempInput && isElementVisible(tempInput)) {
+                                        const curTemp = String(tempInput.value || tempInput.getAttribute('aria-valuenow') || '').trim();
+                                        if (curTemp !== TEMPERATURE) {
+                                            hostLog('SETTINGS', 'Setting Temperature to: ' + TEMPERATURE);
+                                            await safeInjectText(tempInput, TEMPERATURE);
+                                            try {
+                                                tempInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+                                                tempInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+                                                tempInput.blur();
+                                            } catch(_) {}
+                                            await randomDelay(180, 360);
+                                        }
+                                    }
+                                } catch(e) {
+                                    hostLog('SETTINGS_WARN', 'Temperature setting failed: ' + e.message);
+                                }
+                            }
+
+                            if (ASPECT_RATIO && ASPECT_RATIO !== 'Default') {
+                                try {
+                                    const arSelect = document.querySelector('mat-select[aria-label="Aspect ratio"]');
+                                    if (arSelect) {
+                                        const curAr = (arSelect.textContent || '').trim().toLowerCase();
+                                        if (curAr !== ASPECT_RATIO.toLowerCase()) {
+                                            hostLog('SETTINGS', 'Setting Aspect ratio to: ' + ASPECT_RATIO);
+                                            await humanClick(arSelect);
+                                            await waitForEl('.mat-mdc-select-panel mat-option, mat-option', 1500, 40);
+                                            await randomDelay(180, 360);
+                                            const options = Array.from(document.querySelectorAll('.mat-mdc-select-panel mat-option, mat-option'));
+                                            const match = options.find(o => (o.textContent || '').trim().toLowerCase() === ASPECT_RATIO.toLowerCase())
+                                                || options.find(o => (o.textContent || '').trim().toLowerCase().includes(ASPECT_RATIO.toLowerCase()));
+                                            if (match) await humanClick(match);
+                                            else await humanClick(document.body);
+                                            await randomDelay(220, 420);
+                                        }
+                                    }
+                                } catch(e) {
+                                    hostLog('SETTINGS_WARN', 'Aspect ratio setting failed: ' + e.message);
+                                }
+                            }
+
+                            if (RESOLUTION && RESOLUTION !== 'Default') {
+                                try {
+                                    const resSelect = document.querySelector('mat-select[aria-label="Resolution"]');
+                                    if (resSelect) {
+                                        const curRes = (resSelect.textContent || '').trim().toLowerCase();
+                                        if (curRes !== RESOLUTION.toLowerCase()) {
+                                            hostLog('SETTINGS', 'Setting Resolution to: ' + RESOLUTION);
+                                            await humanClick(resSelect);
+                                            await waitForEl('.mat-mdc-select-panel mat-option, mat-option', 1500, 40);
+                                            await randomDelay(180, 360);
+                                            const options = Array.from(document.querySelectorAll('.mat-mdc-select-panel mat-option, mat-option'));
+                                            const match = options.find(o => (o.textContent || '').trim().toLowerCase() === RESOLUTION.toLowerCase())
+                                                || options.find(o => (o.textContent || '').trim().toLowerCase().includes(RESOLUTION.toLowerCase()));
+                                            if (match) await humanClick(match);
+                                            else await humanClick(document.body);
+                                            await randomDelay(220, 420);
+                                        }
+                                    }
+                                } catch(e) {
+                                    hostLog('SETTINGS_WARN', 'Resolution setting failed: ' + e.message);
+                                }
+                            }
+if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)) {
                                 try {
                                     updateStatus('Checking System Instructions...');
                                     // Pre-seed/upsert localStorage preset list so AI Studio finds it immediately in 1 click
@@ -748,13 +947,10 @@ fun buildAiStudioPuppetScript(): String {
                                 await delay(40);
                             }
                             if (!promptReady) {
-                                const openDrawer = document.querySelector('ms-run-settings.expanded, .content-container ms-run-settings:not(.collapsed)');
-                                if (openDrawer && isElementVisible(openDrawer)) {
-                                    const closeSettingsBtn = openDrawer.querySelector('button[aria-label*="Close run settings"], button[aria-label*="Close"]');
-                                    if (closeSettingsBtn && isElementVisible(closeSettingsBtn)) {
-                                        await humanClick(closeSettingsBtn);
-                                        await randomDelay(220, 420);
-                                    }
+                                const closeSettingsBtn = document.querySelector('ms-run-settings button[aria-label="Close run settings panel"], ms-run-settings.expanded button[aria-label*="Close"], .content-container ms-run-settings:not(.collapsed) button[aria-label*="Close"]');
+                                if (closeSettingsBtn && isElementVisible(closeSettingsBtn)) {
+                                    await humanClick(closeSettingsBtn);
+                                    await randomDelay(220, 420);
                                 }
                             }
                         }
@@ -905,6 +1101,36 @@ fun buildAiStudioPuppetScript(): String {
                     let currentTurnOutput = '';
                     let latestTurnThoughts = '';
                     let activeWireToken = wireTurnToken;
+                    let currentTurnImages = [];
+                    const seenImageKeys = new Set();
+                    const mergeCapturedImages = (list) => {
+                        if (!Array.isArray(list) || list.length === 0) return false;
+                        let added = false;
+                        for (const img of list) {
+                            if (!img || !img.dataUrl) continue;
+                            const comma = img.dataUrl.indexOf(',');
+                            const b64 = comma >= 0 ? img.dataUrl.slice(comma + 1) : img.dataUrl;
+                            if (b64.length < 64) continue;
+                            const key = b64.length + ':' + b64.slice(0, 48) + ':' + b64.slice(-24);
+                            if (seenImageKeys.has(key)) {
+                                if (img.source === 'dom' && img.fileName && !img.fileName.startsWith('generated_image_')) {
+                                    const existing = currentTurnImages.find(x => x._key === key);
+                                    if (existing) existing.fileName = img.fileName;
+                                }
+                                continue;
+                            }
+                            seenImageKeys.add(key);
+                            currentTurnImages.push({
+                                _key: key,
+                                fileName: img.fileName || ('generated_image_' + (currentTurnImages.length + 1) + '.png'),
+                                mimeType: img.mimeType || 'image/png',
+                                dataUrl: img.dataUrl,
+                                source: img.source || 'dom'
+                            });
+                            added = true;
+                        }
+                        return added;
+                    };
                     let usedWireStream = false;
                     let loggedWireMiss = false;
                     let fallbackCtrlTriggered = false;
@@ -1005,6 +1231,9 @@ fun buildAiStudioPuppetScript(): String {
                                 const wireText = wire.stitchedOutput || wire.output || '';
                                 if (wireText && wireText.length > currentTurnOutput.length) {
                                     currentTurnOutput = wireText;
+                                    idleTicks = 0;
+                                }
+                                if (wire.images && wire.images.length > 0 && mergeCapturedImages(wire.images)) {
                                     idleTicks = 0;
                                 }
 
@@ -1109,33 +1338,35 @@ fun buildAiStudioPuppetScript(): String {
                                         hostLog('WIRE_CONT_DONE', 'Stream #' + wire.id + ' continuation wait settled after ' + contWaitTicks + ' ticks (uiGen=' + uiGen + ', finishReason=' + wire.finishReason + ', size=' + currentTurnOutput.length + 'c).');
                                     }
 
-                                    if (currentTurnOutput.trim().length > 0) {
+                                    if (currentTurnOutput.trim().length > 0 || currentTurnImages.length > 0) {
                                         const firstTokAt = (wire.firstThoughtAt && wire.firstOutputAt) ? Math.min(wire.firstThoughtAt, wire.firstOutputAt) : (wire.firstThoughtAt || wire.firstOutputAt || 0);
                                         const wireTtft = firstTokAt && wire.startedAt ? (firstTokAt - wire.startedAt) : 0;
                                         const incompleteStream = (wire.finishReason === 0) && (!wire.syntaxComplete || !!wire.aborted || !!wire.streamDropped);
                                         if (incompleteStream) {
-                                            hostLog('WIRE_INCOMPLETE', '⚠️ Stream #' + wire.id + ' closed incomplete (finishReason=0, syntaxComplete=' + wire.syntaxComplete + ', aborted=' + !!wire.aborted + ', dropped=' + !!wire.streamDropped + ', chunks=' + wire.chunkCount + ', size=' + currentTurnOutput.length + 'c). Handing partial payload up for continuation!');
+                                            hostLog('WIRE_INCOMPLETE', '⚠️ Stream #' + wire.id + ' closed incomplete (finishReason=0, syntaxComplete=' + wire.syntaxComplete + ', aborted=' + !!wire.aborted + ', dropped=' + !!wire.streamDropped + ', chunks=' + wire.chunkCount + ', size=' + currentTurnOutput.length + 'c, imgs=' + currentTurnImages.length + '). Handing partial payload up for continuation!');
                                         } else {
-                                            hostLog('WIRE_STOP', '⚡ DECISION: Wire stream finished (' + wire.transport + ', finishReason=' + wire.finishReason + ', chunks=' + wire.chunkCount + ', wireTTFT=' + wireTtft + 'ms, size=' + currentTurnOutput.length + 'c). Zero stillness wait!');
+                                            hostLog('WIRE_STOP', '⚡ DECISION: Wire stream finished (' + wire.transport + ', finishReason=' + wire.finishReason + ', chunks=' + wire.chunkCount + ', wireTTFT=' + wireTtft + 'ms, size=' + currentTurnOutput.length + 'c, imgs=' + currentTurnImages.length + '). Zero stillness wait!');
                                         }
                                         break;
                                     } else {
-                                        hostLog('WIRE_FALLBACK', 'Wire stream closed with 0 parsed chars; falling back to DOM scrape (baseline=' + baselineModelTurnCount + ').');
+                                        hostLog('WIRE_FALLBACK', 'Wire stream closed with 0 parsed chars/images; falling back to DOM scrape (baseline=' + baselineModelTurnCount + ').');
                                         let fbTicks = 0;
-                                        while (fbTicks < 10 && checkUiGenerating()) {
-                                            await delay(150);
+                                        while (fbTicks < 16) {
+                                            const fbAllContainers = getModelTurnNodes();
+                                            const fbNewContainers = fbAllContainers.slice(baselineModelTurnCount);
+                                            if (fbNewContainers.length > 0) {
+                                                const fbTxt = getScreenText(fbNewContainers[fbNewContainers.length - 1]);
+                                                if (fbTxt.length > currentTurnOutput.length) currentTurnOutput = fbTxt;
+                                                const fbImgs = await collectTurnImages(fbNewContainers);
+                                                if (fbImgs.length > 0) mergeCapturedImages(fbImgs);
+                                            }
+                                            if (currentTurnOutput.trim().length > 0 || currentTurnImages.length > 0) break;
+                                            if (!checkUiGenerating() && fbTicks >= 6) break;
+                                            await delay(200);
                                             fbTicks++;
                                         }
-                                        const fbAllContainers = getModelTurnNodes();
-                                        const fbNewContainers = fbAllContainers.slice(baselineModelTurnCount);
-                                        if (fbNewContainers.length > 0) {
-                                            const fbTxt = getScreenText(fbNewContainers[fbNewContainers.length - 1]);
-                                            if (fbTxt.length > currentTurnOutput.length) currentTurnOutput = fbTxt;
-                                        } else {
-                                            hostLog('WIRE_FALLBACK_WAIT', 'No new model DOM turn mounted yet (total=' + fbAllContainers.length + ', baseline=' + baselineModelTurnCount + ').');
-                                        }
                                         emitTurnUpdate();
-                                        if (currentTurnOutput.trim().length > 0) break;
+                                        if (currentTurnOutput.trim().length > 0 || currentTurnImages.length > 0) break;
                                     }
                                 }
 
@@ -1245,9 +1476,7 @@ fun buildAiStudioPuppetScript(): String {
                                 let activeModelTurn = null;
                                 for (let i = newModelContainers.length - 1; i >= 0; i--) {
                                     const t = newModelContainers[i];
-                                    const hasRealAnswer = Array.from(t.querySelectorAll('ms-text-chunk, ms-code-block, ms-cmark-node, pre code, .rendered-markdown'))
-                                        .some(el => !el.closest('ms-thought-chunk'));
-                                    if (hasRealAnswer) {
+                                    if (hasTurnAnswerContent(t)) {
                                         activeModelTurn = t;
                                         break;
                                     }
@@ -1260,7 +1489,7 @@ fun buildAiStudioPuppetScript(): String {
                                     const screenText = getScreenText(activeModelTurn);
                                     if (!screenText && !activeModelTurn.__omniLoggedEmptyDom) {
                                         const rawDomText = (activeModelTurn.innerText || activeModelTurn.textContent || '').trim();
-                                        if (rawDomText.length > 0) {
+                                        if (rawDomText.length > 0 && !activeModelTurn.querySelector('ms-image-chunk img')) {
                                             activeModelTurn.__omniLoggedEmptyDom = true;
                                             hostLog('DOM_SCRAPE_EMPTY_DIAG', 'New turn has rawText=' + rawDomText.length + 'c but getScreenText=0c | htmlHead=' + activeModelTurn.innerHTML.slice(0, 260));
                                         }
@@ -1270,13 +1499,19 @@ fun buildAiStudioPuppetScript(): String {
                                     }
                                 }
 
+                                const domImgs = await collectTurnImages(newModelContainers);
+                                if (domImgs.length > 0 && mergeCapturedImages(domImgs)) {
+                                    idleTicks = 0;
+                                    contentStaticTicks = 0;
+                                }
+
                                 if (totalTurnTicks % 40 === 0) {
-                                    hostLog('DOM_FALLBACK_PULSE', stepLabel + ' ticks=' + totalTurnTicks + ' uiGen=' + checkUiGenerating() + ' totalTurns=' + allModelContainers.length + ' baseline=' + baselineModelTurnCount + ' newTurns=' + newModelContainers.length + ' out=' + currentTurnOutput.length + 'c thoughts=' + latestTurnThoughts.length + 'c');
+                                    hostLog('DOM_FALLBACK_PULSE', stepLabel + ' ticks=' + totalTurnTicks + ' uiGen=' + checkUiGenerating() + ' totalTurns=' + allModelContainers.length + ' baseline=' + baselineModelTurnCount + ' newTurns=' + newModelContainers.length + ' out=' + currentTurnOutput.length + 'c imgs=' + currentTurnImages.length + ' thoughts=' + latestTurnThoughts.length + 'c');
                                 }
                             }
 
                             const isBackendGenerating = (wire && wire.active) ? true : checkUiGenerating();
-                            const hasContent = currentTurnOutput.length > 0;
+                            const hasContent = currentTurnOutput.length > 0 || currentTurnImages.length > 0;
                             const textGrew = currentTurnOutput.length > lastOutputText.length;
                             const thoughtsChanged = latestTurnThoughts !== lastThoughtsText;
 
@@ -1342,10 +1577,10 @@ fun buildAiStudioPuppetScript(): String {
                                 const trimmedOutput = currentTurnOutput.trim();
                                 const looksLikeJson = trimmedOutput.startsWith('{') || trimmedOutput.startsWith('[') || trimmedOutput.includes('"solutions"');
                                 const balanced = looksLikeJson && isBracketsBalanced(trimmedOutput);
-                                const targetTicks = balanced ? 18 : 32;
+                                const targetTicks = (currentTurnImages.length > 0 && trimmedOutput.length === 0) ? 10 : (balanced ? 18 : 32);
 
-                                if (hasContent && !isBackendGenerating && contentStaticTicks >= targetTicks && (balanced || trimmedOutput.length >= 20)) {
-                                    hostLog('DECISION_STOP', '🛑 DECISION: Fallback DOM turn completed (' + currentTurnOutput.length + ' chars).');
+                                if (hasContent && !isBackendGenerating && contentStaticTicks >= targetTicks && (balanced || trimmedOutput.length >= 20 || currentTurnImages.length > 0)) {
+                                    hostLog('DECISION_STOP', '🛑 DECISION: Fallback DOM turn completed (' + currentTurnOutput.length + ' chars, ' + currentTurnImages.length + ' image(s)).');
                                     break;
                                 }
                             }
@@ -1354,13 +1589,29 @@ fun buildAiStudioPuppetScript(): String {
                         window.removeEventListener('__omniWireUpdate', onWireEv);
                     }
 
+                    // Final settle pass to capture any late-mounted <ms-image-chunk> or alt filenames
+                    try {
+                        let settleContainers = getModelTurnNodes().slice(baselineModelTurnCount);
+                        if (currentTurnImages.length === 0 && currentTurnOutput.trim().length === 0) {
+                            for (let s = 0; s < 5; s++) {
+                                const sImgs = await collectTurnImages(settleContainers);
+                                if (sImgs.length > 0) { mergeCapturedImages(sImgs); break; }
+                                await delay(200);
+                                settleContainers = getModelTurnNodes().slice(baselineModelTurnCount);
+                            }
+                        } else {
+                            const sImgs = await collectTurnImages(settleContainers);
+                            if (sImgs.length > 0) mergeCapturedImages(sImgs);
+                        }
+                    } catch(_) {}
+
                     this.isBusy = false;
-                    if (currentTurnOutput.trim().length === 0) {
+                    if (currentTurnOutput.trim().length === 0 && currentTurnImages.length === 0) {
                         const emptyErr = 'AI Studio generation ended with empty output';
                         if (window.OmniAutomator && window.OmniAutomator.onPuppetTurnError) {
                             window.OmniAutomator.onPuppetTurnError(emptyErr);
                         }
-                        return { thoughts: latestTurnThoughts, output: '', error: emptyErr };
+                        return { thoughts: latestTurnThoughts, output: '', images: [], error: emptyErr };
                     }
 
                     // Cloud Sync Grace Period: Only needed for persistent chats
@@ -1400,10 +1651,34 @@ fun buildAiStudioPuppetScript(): String {
                         isContinuationStream: finalWire ? !!finalWire.isContinuation : false,
                         durationMs: finalWire && finalWire.startedAt ? ((finalWire.endedAt || Date.now()) - finalWire.startedAt) : 0,
                         outputChars: currentTurnOutput.length,
-                        thoughtsChars: latestTurnThoughts.length
+                        thoughtsChars: latestTurnThoughts.length,
+                        imageCount: currentTurnImages.length
                     };
                     const telemetryJson = JSON.stringify(telemetry);
                     hostLog('TURN_SETTLE', stepLabel + ' settled | ' + telemetryJson + ' | tail=' + JSON.stringify(currentTurnOutput.slice(-100)));
+
+                    const exportedImages = currentTurnImages.map(img => ({
+                        fileName: img.fileName,
+                        mimeType: img.mimeType,
+                        dataUrl: img.dataUrl,
+                        source: img.source
+                    }));
+
+                    if (exportedImages.length > 0 && window.OmniAutomator && window.OmniAutomator.onPuppetTurnImage) {
+                        for (let idx = 0; idx < exportedImages.length; idx++) {
+                            const im = exportedImages[idx];
+                            try {
+                                window.OmniAutomator.onPuppetTurnImage(
+                                    String(idx),
+                                    String(im.fileName || ('generated_image_' + (idx + 1) + '.png')),
+                                    String(im.mimeType || 'image/png'),
+                                    String(im.dataUrl || '')
+                                );
+                            } catch(imgErr) {
+                                hostLog('IMG_SHIP_ERR', 'Failed shipping image #' + idx + ': ' + imgErr.message);
+                            }
+                        }
+                    }
 
                     try {
                         if (window.OmniAutomator && window.OmniAutomator.onTurnUrl) {
@@ -1417,7 +1692,7 @@ fun buildAiStudioPuppetScript(): String {
                     } else if (window.OmniAutomator && window.OmniAutomator.onPuppetTurnComplete) {
                         window.OmniAutomator.onPuppetTurnComplete(latestTurnThoughts, currentTurnOutput);
                     }
-                    return { thoughts: latestTurnThoughts, output: currentTurnOutput, finishReason: finalFinishReason, truncated: isTruncated, telemetry: telemetry, error: null };
+                    return { thoughts: latestTurnThoughts, output: currentTurnOutput, images: exportedImages, finishReason: finalFinishReason, truncated: isTruncated, telemetry: telemetry, error: null };
                 },
 
                 runBatch: async function(config, steps) {
