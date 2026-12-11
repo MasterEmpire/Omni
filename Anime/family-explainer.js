@@ -31,7 +31,7 @@
   const ICON_TYPES = [
     "lightbulb", "gear", "clock", "atom", "earth", "chart", "check", "question",
     "brain", "dna", "puzzle", "trophy", "target", "lightning", "heart", "pill",
-    "music_note", "lock", "eye", "scale", "flame", "star", "magnifying_glass"
+    "music_note", "lock", "eye", "scale", "flame", "star", "magnifying_glass", "psi"
   ];
 
   const BASE_STATE = {
@@ -170,14 +170,26 @@
     }
     if (iconType === "brain") {
       const spark = 0.5 + 0.5 * Math.sin(wPhase * 2);
+      const bCol = cnt.color || cnt.accentColor || "#F2A4B4";
       return `
-        <circle cx="0" cy="-2" r="42" fill="#F5A3B7" opacity="${f(spark * 0.25)}" filter="url(#softWash)" />
-        <path d="M -2 -26 C -22 -30, -36 -14, -32 4 C -36 18, -22 28, -4 24 L -2 24 Z" fill="#F2A4B4" stroke="${ink}" stroke-width="2.7" stroke-linejoin="round" />
-        <path d="M 2 -26 C 22 -30, 36 -14, 32 4 C 36 18, 22 28, 4 24 L 2 24 Z" fill="#E88D9F" stroke="${ink}" stroke-width="2.7" stroke-linejoin="round" />
+        <circle cx="0" cy="-2" r="42" fill="${bCol}" opacity="${f(spark * 0.32)}" filter="url(#softWash)" />
+        <path d="M -2 -26 C -22 -30, -36 -14, -32 4 C -36 18, -22 28, -4 24 L -2 24 Z" fill="${bCol}" stroke="${ink}" stroke-width="2.7" stroke-linejoin="round" />
+        <path d="M 2 -26 C 22 -30, 36 -14, 32 4 C 36 18, 22 28, 4 24 L 2 24 Z" fill="${bCol}" opacity="0.88" stroke="${ink}" stroke-width="2.7" stroke-linejoin="round" />
         <path d="M -18 -12 Q -10 -4 -20 6 M 18 -12 Q 10 -4 20 6 M -14 14 Q -8 8 -10 18 M 14 14 Q 8 8 10 18" fill="none" stroke="${ink}" stroke-width="2.0" stroke-linecap="round" />
-        <rect x="-5" y="22" width="10" height="12" rx="3" fill="#DE8397" stroke="${ink}" stroke-width="2.2" />
+        <rect x="-5" y="22" width="10" height="12" rx="3" fill="${bCol}" stroke="${ink}" stroke-width="2.2" />
         <circle cx="-14" cy="-6" r="3.2" fill="#FFF1A6" opacity="${f(spark)}" />
         <circle cx="15" cy="2" r="3.2" fill="#FFF1A6" opacity="${f(1 - spark * 0.6)}" />
+      `;
+    }
+    if (iconType === "psi") {
+      const glow = 0.65 + Math.sin(wPhase * 2) * 0.35;
+      const pCol = cnt.color || cnt.accentColor || "#FFFFFF";
+      return `
+        <circle cx="0" cy="-4" r="38" fill="${pCol}" opacity="${f(glow * 0.35)}" filter="url(#softWash)" />
+        <line x1="0" y1="-38" x2="0" y2="34" stroke="${pCol}" stroke-width="7" stroke-linecap="round" />
+        <path d="M -26 -16 C -26 14, 26 14, 26 -16" fill="none" stroke="${pCol}" stroke-width="6.5" stroke-linecap="round" />
+        <line x1="0" y1="-38" x2="0" y2="34" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
+        <path d="M -26 -16 C -26 14, 26 14, 26 -16" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
       `;
     }
     if (iconType === "dna") {
@@ -419,9 +431,18 @@
     } else if (bp.id === "arrow") {
       const dir = cnt.arrowDir || "right";
       const rot = dir === "left" ? 180 : (dir === "up" ? -90 : (dir === "down" ? 90 : 0));
-      const arrowShape = dir === "curved"
-        ? `<path d="M -40 16 Q -10 -24 34 -4 M 18 -14 L 38 -3 L 22 12" fill="none" stroke="${accent}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" /><path d="M -40 16 Q -10 -24 34 -4 M 18 -14 L 38 -3 L 22 12" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />`
-        : `<g transform="rotate(${rot})"><path d="M -38 -6 L 14 -6 L 14 -16 L 40 0 L 14 16 L 14 6 L -38 6 Z" fill="${accent}" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round" /></g>`;
+      let arrowShape = "";
+      if (dir === "curved") {
+        arrowShape = `<path d="M -40 16 Q -10 -24 34 -4 M 18 -14 L 38 -3 L 22 12" fill="none" stroke="${accent}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" /><path d="M -40 16 Q -10 -24 34 -4 M 18 -14 L 38 -3 L 22 12" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />`;
+      } else if (dir === "loop") {
+        const r = 26;
+        arrowShape = `
+          <path d="M 0 ${f(-r)} A ${r} ${r} 0 1 1 ${f(-r)} 0 M ${f(-r - 7)} -8 L ${f(-r)} 2 L ${f(-r + 7)} -8" fill="none" stroke="${accent}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M 0 ${f(-r)} A ${r} ${r} 0 1 1 ${f(-r)} 0 M ${f(-r - 7)} -8 L ${f(-r)} 2 L ${f(-r + 7)} -8" fill="none" stroke="${ink}" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" />
+        `;
+      } else {
+        arrowShape = `<g transform="rotate(${rot})"><path d="M -38 -6 L 14 -6 L 14 -16 L 40 0 L 14 16 L 14 6 L -38 6 Z" fill="${accent}" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round" /></g>`;
+      }
       const labelHtml = cnt.text ? `<text x="0" y="-26" text-anchor="middle" fill="${ink}" stroke="#FCF7EE" stroke-width="3" paint-order="stroke" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="12" font-weight="700">${esc(cnt.text)}</text>` : "";
       inner = arrowShape + labelHtml;
     } else if (bp.id === "formula") {
