@@ -78,15 +78,16 @@
             {
               id: "wundt_2", family: "character", character: "professor", preset: "pointing",
               enter: { type: "slideRight", duration: 0.45 },
-              armR: { prop: "magnifying_glass", handPose: "point" },
-              root: { x: 92, y: 312, scale: 0.86 },
-              z: 2
+              armR: { prop: "magnifying_glass", handPose: "point", shoulderAngle: -28, elbowAngle: -10 },
+              root: { x: 74, y: 318, scale: 0.82 },
+              z: 3
             },
+            { id: "bench_2", family: "prop", blueprint: "bench", preset: "static", root: { x: 278, y: 444, scale: 0.58 }, z: 1 },
             {
               id: "hero_2", family: "character", character: "student", preset: "sitting",
-              root: { x: 268, y: 338, scale: 0.86 },
-              scene: { prop: "stool" },
-              z: 1
+              root: { x: 278, y: 344, scale: 0.82 },
+              scene: { prop: "none" },
+              z: 2
             },
             {
               id: "mind_blocks", family: "explainer", blueprint: "kitbash", preset: "float",
@@ -123,12 +124,12 @@
             {
               id: "james_3", family: "character", character: "detective", preset: "waving",
               characterOverrides: { style: { hatStyle: "fedora", outfitStyle: "labcoat" } },
-              root: { x: 86, y: 316, scale: 0.84 },
+              root: { x: 72, y: 320, scale: 0.80 },
               z: 2
             },
             {
               id: "hero_3", family: "character", character: "student", preset: "walking",
-              root: { x: 222, y: 310, scale: 0.86 },
+              root: { x: 248, y: 310, scale: 0.84 },
               z: 3
             },
             {
@@ -326,7 +327,10 @@
             {
               id: "hero_7", family: "character", character: "student", preset: "sitting",
               scene: { prop: "none" },
-              root: { x: 205, y: 356, scale: 0.88 },
+              torso: { lean: 4 },
+              legL: { mode: "ik", targetX: 256, targetY: 428, fadeBottom: false },
+              legR: { mode: "ik", targetX: 242, targetY: 428, fadeBottom: false },
+              root: { x: 206, y: 344, scale: 0.84 },
               z: 3
             },
             {
