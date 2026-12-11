@@ -23,6 +23,11 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import com.omni.plugin.browser.models.AutomationAttachment
 import com.omni.plugin.browser.models.SequentialPromptStep
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.omni.plugin.browser.models.CapturedAiImage
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -624,6 +629,8 @@ fun AutomationResultDialog(
     automationError: String?,
     automationElapsedSec: Int,
     automationWebView: WebView? = null,
+    automationImages: List<CapturedAiImage> = emptyList(),
+    onOpenImage: (CapturedAiImage) -> Unit = {},
     onBackToStaging: () -> Unit = {},
     onDumpDom: () -> Unit,
     onCopyResult: () -> Unit,
@@ -852,7 +859,85 @@ fun AutomationResultDialog(
                         }
                     }
 
-                    Box(
+                                        if (automationImages.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "🖼️ Generated Images (${automationImages.size}) • Saved to OmniDownloads/Images",
+                                color = Color(0xFF81C995),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                automationImages.forEach { img ->
+                                    val bmp = remember(img.savedPath, img.dataUrl) {
+                                        try {
+                                            when {
+                                                !img.savedPath.isNullOrBlank() && java.io.File(img.savedPath).exists() ->
+                                                    BitmapFactory.decodeFile(img.savedPath)
+                                                !img.dataUrl.isNullOrBlank() -> {
+                                                    val b64 = if (img.dataUrl.contains(",")) img.dataUrl.substringAfter(",") else img.dataUrl
+                                                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                                }
+                                                else -> null
+                                            }
+                                        } catch (_: Exception) { null }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF1F2227),
+                                        border = BorderStroke(1.dp, Color(0xFF3C4043)),
+                                        modifier = Modifier
+                                            .width(120.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onOpenImage(img) }
+                                    ) {
+                                        Column(modifier = Modifier.padding(4.dp)) {
+                                            if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp.asImageBitmap(),
+                                                    contentDescription = img.fileName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(84.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(84.dp)
+                                                        .background(Color(0xFF16181D), RoundedCornerShape(6.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text("🖼️", fontSize = 22.sp)
+                                                }
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = img.fileName,
+                                                color = Color(0xFFE8EAED),
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = formatFileSize(img.sizeBytes),
+                                                color = Color(0xFF8AB4F8),
+                                                fontSize = 9.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(230.dp)
