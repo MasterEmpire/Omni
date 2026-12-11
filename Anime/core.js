@@ -34,8 +34,23 @@
     return out;
   }
 
+  function lerpColor(c1, c2, t) {
+    if (typeof c1 !== "string" || typeof c2 !== "string" || !c1.startsWith("#") || !c2.startsWith("#")) return t < 0.5 ? c1 : c2;
+    const parse = (h) => {
+      if (h.length === 4) h = "#" + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+      const n = parseInt(h.slice(1), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    try {
+      const [r1, g1, b1] = parse(c1), [r2, g2, b2] = parse(c2);
+      const r = Math.round(lerp(r1, r2, t)), g = Math.round(lerp(g1, g2, t)), b = Math.round(lerp(b1, b2, t));
+      return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+    } catch { return t < 0.5 ? c1 : c2; }
+  }
+
   function lerpState(a, b, t) {
     if (typeof a === "number" && typeof b === "number") return lerp(a, b, t);
+    if (typeof a === "string" && typeof b === "string" && a.startsWith("#") && b.startsWith("#")) return lerpColor(a, b, t);
     if (typeof a !== typeof b || a === null || b === null) return t < 0.5 ? deepClone(a) : deepClone(b);
     if (Array.isArray(a) || Array.isArray(b)) return t < 0.5 ? deepClone(a) : deepClone(b);
     if (typeof a === "object") {
@@ -296,13 +311,14 @@
         const u = easeInOutCubic(clamp((localT - cueAt) / tweenDur, 0, 1));
         return {
           fam: nextState.fam,
-          state: lerpState(currentState.state, nextState.state, u)
+          state: lerpState(currentState.state, nextState.state, u),
+          obj: lerpState(curObj, nextObj, u)
         };
       }
       curObj = nextObj;
       currentState = nextState;
     }
-    return currentState;
+    return { ...currentState, obj: curObj };
   }
   // =========================================================================
   // UNIVERSAL "HOLD ME HERE" GRIP BRIDGE TRANSFORM
