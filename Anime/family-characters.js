@@ -892,7 +892,7 @@
     const inkW = char.style.inkWidth;
     const anchorX = wrist.x + cosA * 2 * scale;
     const anchorY = wrist.y + Math.sin(foreAngle * DEG) * 2 * scale;
-    let paths = "";</find>
+    let paths = "";
 
     if (handPose === "fist") {
       paths = `
