@@ -530,6 +530,46 @@
     return new Blob([...localParts, ...centralParts, eocd], { type: "application/zip" });
   }
 
+  function exportManifest() {
+    const outFamilies = {};
+    for (const fam of listFamilies()) {
+      outFamilies[fam.id] = {
+        label: fam.label,
+        blueprintKey: fam.blueprintKey,
+        blueprints: Object.values(fam.blueprints).map(b => ({ id: b.id, name: b.name })),
+        presets: Object.keys(fam.presets || {})
+      };
+    }
+    return {
+      engine: "Anime Multi-Object Parametric Engine",
+      canvas: { width: 390, height: 500, groundY: 444 },
+      howToComposeScene: {
+        scene: { showGroundLine: true, groundY: 444, camera: { x: 195, y: 274, zoom: 0.86 } },
+        objects: [
+          { id: "unique_id", family: "character|animal|vehicle|prop|explainer", blueprint: "id", preset: "preset_name", root: { x: 195, y: 444, scale: 0.9 }, z: 1 }
+        ],
+        optionalAttachment: "Add attachTo: 'vehicle_id', attachSlot: 'seat' on any rider object",
+        abstractFallbackRule: "If a script concept has no exact blueprint, use family 'explainer' with blueprint 'board', 'bubble', 'icon', or 'kitbash' instead of inventing raw SVG."
+      },
+      families: outFamilies,
+      explainerOptions: {
+        bubbleStyles: ["speech", "thought", "shout"],
+        boardStyles: ["chalkboard", "card"],
+        iconTypes: ["lightbulb", "gear", "clock", "atom", "earth", "chart", "question", "check"],
+        arrowDirs: ["right", "left", "up", "down", "curved"],
+        kitbashShapes: ["circle", "box", "pill", "triangle", "ring", "line", "text"]
+      },
+      characterOverrideOptions: {
+        hatStyle: ["beret", "fedora", "cap", "crown", "none"],
+        hairStyle: ["wild", "slick", "antenna", "bald"],
+        outfitStyle: ["apron", "trenchcoat", "armor", "tee"],
+        glasses: ["none", "round", "shades"],
+        mustache: ["none", "bushy", "handlebar"]
+      },
+      scenePresets: listScenePresets().map(s => s.id)
+    };
+  }
+
   window.AnimeCore = {
     DEG, clamp, lerp, smoothstep, easeInOutCubic, f,
     deepClone, deepMerge, lerpState,
@@ -537,6 +577,7 @@
     solveTwoBoneIK, makeCapsulePath, renderLimbTwoSegment,
     registerFamily, getFamily, listFamilies,
     registerScenePreset, getScenePreset, listScenePresets,
+    exportManifest,
     renderSceneBackdrop,
     cleanSvgXmlForRaster, rasterizeXmlFrames, encodeFramesToGifBlob,
     createGifWorkerPool, buildZipBlob
