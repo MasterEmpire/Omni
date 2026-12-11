@@ -78,7 +78,7 @@ val GEMINI_HEADLESS_TURBO_SCRIPT = """
                 style.id = 'omni-gemini-headless-turbo-css';
                 style.textContent = [
                     '*, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0ms !important; transition-duration: 0.001ms !important; transition-delay: 0ms !important; }',
-                    'model-response, model-response-content, .model-response-text, img { display: none !important; }'
+                    'model-response { content-visibility: auto; contain-intrinsic-size: auto 220px; }'
                 ].join('\n');
                 (document.head || document.documentElement).appendChild(style);
             }
@@ -102,6 +102,35 @@ val GEMINI_WIRE_INTERCEPTOR_SCRIPT = """
     var streamsByTurn = {};
     var latestStreamId = 0;
     var hasBootSettled = false;
+    window.__omniGeminiBlobMap = window.__omniGeminiBlobMap || new Map();
+    if (typeof URL !== 'undefined' && URL.createObjectURL && !URL.createObjectURL.__omniGeminiWrapped) {
+        var origCreateObjUrl = URL.createObjectURL;
+        URL.createObjectURL = function(blob) {
+            var url = origCreateObjUrl.apply(this, arguments);
+            try {
+                if (blob instanceof Blob && (!blob.type || blob.type.indexOf('image/') === 0)) {
+                    window.__omniGeminiBlobMap.set(url, blob);
+                    if (window.__omniGeminiBlobMap.size > 60) {
+                        var firstKey = window.__omniGeminiBlobMap.keys().next().value;
+                        window.__omniGeminiBlobMap.delete(firstKey);
+                    }
+                }
+            } catch(_) {}
+            return url;
+        };
+        URL.createObjectURL.__omniGeminiWrapped = true;
+
+        var origRevokeObjUrl = URL.revokeObjectURL;
+        if (origRevokeObjUrl && !origRevokeObjUrl.__omniGeminiWrapped) {
+            URL.revokeObjectURL = function(url) {
+                setTimeout(function() {
+                    try { origRevokeObjUrl.call(URL, url); } catch(_) {}
+                    try { window.__omniGeminiBlobMap.delete(url); } catch(_) {}
+                }, 30000);
+            };
+            URL.revokeObjectURL.__omniGeminiWrapped = true;
+        }
+    }
 
     function wireLog(tag, msg) {
         try {
@@ -532,6 +561,40 @@ val GEMINI_WIRE_INTERCEPTOR_SCRIPT = """
         },
         getLatest: function() {
             return latestStreamId > 0 ? (streamsById[latestStreamId] || null) : null;
+        },
+        purgeTurn: function(token) {
+            try {
+                var rec = token ? streamsByTurn[token] : null;
+                if (rec) {
+                    rec.rawSample = '';
+                    rec.output = '';
+                    rec.thoughts = '';
+                }
+                if (token) delete streamsByTurn[token];
+                var ids = Object.keys(streamsById);
+                for (var i = 0; i < ids.length; i++) {
+                    var sid = Number(ids[i]);
+                    var srec = streamsById[ids[i]];
+                    if (!srec) continue;
+                    if ((token && srec.turnToken === token) || sid < latestStreamId - 1) {
+                        srec.rawSample = '';
+                        srec.output = '';
+                        srec.thoughts = '';
+                        if (sid < latestStreamId - 1) {
+                            delete streamsById[ids[i]];
+                        }
+                    }
+                }
+            } catch(_) {}
+        },
+        resetAll: function() {
+            streamsById = {};
+            streamsByTurn = {};
+            activeTurnToken = 0;
+            latestStreamId = 0;
+            try {
+                if (window.__omniGeminiBlobMap) window.__omniGeminiBlobMap.clear();
+            } catch(_) {}
         }
     };
 })();
