@@ -269,13 +269,13 @@
       scene: { showGroundLine: true, groundY: 440, motionLines: "speedLines", camera: { x: 195, y: 265, zoom: 0.9 } }
     }),
     sitting: deepMerge(BASE_STATE, {
-      root: { x: 186, y: 342, rotation: 0, scale: 0.92 },
-      torso: { lean: -5, squash: 0.99, turn: 0.32 },
-      head: { tilt: 3, turn: 0.24, pitch: -0.08 },
-      armL: { shoulderAngle: 98, elbowAngle: -44, handPose: "relaxed", zOrder: "front" },
-      armR: { shoulderAngle: 64, elbowAngle: -28, handPose: "relaxed", zOrder: "back" },
-      legL: { mode: "ik", targetX: 252, targetY: 426, flipKnee: false, footAngle: 0, fadeBottom: false },
-      legR: { mode: "ik", targetX: 238, targetY: 426, flipKnee: false, footAngle: 0, fadeBottom: false },
+      root: { x: 186, y: 350, rotation: 0, scale: 0.92 },
+      torso: { lean: -5, squash: 0.99, turn: 0.36 },
+      head: { tilt: 3, turn: 0.28, pitch: -0.06 },
+      armL: { shoulderAngle: 102, elbowAngle: -58, handPose: "relaxed", zOrder: "front" },
+      armR: { shoulderAngle: 78, elbowAngle: -48, handPose: "relaxed", zOrder: "back" },
+      legL: { mode: "fk", hipAngle: 6, kneeAngle: 82, flipKnee: false, footAngle: 0, fadeBottom: false },
+      legR: { mode: "fk", hipAngle: 10, kneeAngle: 78, flipKnee: false, footAngle: 0, fadeBottom: false },
       face: {
         browAnger: -0.1, browHeight: 0.15, eyeOpenL: 0.96, eyeOpenR: 0.96, eyeSquint: 0.08,
         gazeX: 0.25, gazeY: 0.05, mouthOpen: 0.03, mouthCurve: 0.45, tongueOut: 0,
@@ -1391,7 +1391,8 @@
       `;
     }
 
-    const sitPush = (state.legL.mode === "ik" && rig.legL.knee.y < rig.pelvisPos.y + 34 * s && rig.legL.knee.x > rig.pelvisPos.x + 15 * s) ? 18 * s : 0;
+    const isSitting = rig.legL.knee.y < rig.pelvisPos.y + 42 * s && Math.abs(rig.legL.knee.x - rig.pelvisPos.x) > 25 * s;
+    const sitPush = isSitting ? 18 * s : 0;
     const legPushL = Math.max(0, (rig.pelvisPos.x - rig.legL.knee.x) * 0.25);
     const legPushR = Math.max(0, (rig.legR.knee.x - rig.pelvisPos.x) * 0.25) + sitPush;
     const legSpread = Math.abs(rig.legR.ankle.x - rig.legL.ankle.x) * 0.22;
@@ -1403,7 +1404,8 @@
     const bibR = vecAdd(vecAdd(bibMid, vecScale(rightDir, 35 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.8));
     const waistL = vecAdd(vecSub(rig.pelvisPos, vecScale(rightDir, 52 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.78));
     const waistR = vecAdd(vecAdd(rig.pelvisPos, vecScale(rightDir, 44 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.78));
-    const hemMid = vecAdd(rig.pelvisPos, vecScale(downDir, (64 - liftTotal * 0.45) * s));
+    const hemDrop = isSitting ? 28 * s : (64 - liftTotal * 0.45) * s;
+    const hemMid = vecAdd(rig.pelvisPos, vecScale(downDir, hemDrop));
     const hemL = vecAdd(vecSub(hemMid, vecScale(rightDir, (68 * tNarrow + legSpread * 0.35 + liftTotal + legPushL) * s)), vecScale(rightDir, swayTotal + tFrontShift * 0.72));
     const hemR = vecAdd(vecAdd(hemMid, vecScale(rightDir, (98 * tNarrow + legSpread * 0.45 + liftTotal + legPushR) * s)), vecScale(rightDir, swayTotal + tFrontShift * 0.72));
 
