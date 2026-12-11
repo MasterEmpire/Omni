@@ -340,6 +340,12 @@
     return s;
   }
 
+  function getDefaultGrip(state) {
+    const sz = state.content?.size ?? 155;
+    const anchor = state.content?.anchor || (state.slot?.startsWith("ground") ? "bottom" : "center");
+    return { x: 0, y: Math.round(anchor === "bottom" ? -sz * 0.18 : sz * 0.25), angle: 90 };
+  }
+
   function solve(state) {
     const slots = {
       left: { x: 86, y: 270 },
@@ -354,10 +360,18 @@
     const sl = state.slot && slots[state.slot] ? slots[state.slot] : null;
     const rx = sl ? sl.x : (state.root?.x ?? 195);
     const ry = sl ? sl.y : (state.root?.y ?? 260);
+    const sc = (state.root?.scale ?? 1) * (state._scPulse || 1);
+    const rot = (state.root?.rotation ?? 0) + (state._spinDeg || 0);
+    const finalY = ry + (state._offY || 0);
+    const g = state.grip || getDefaultGrip(state);
+    const pt = C.rotatePt({ x: (g.x || 0) * sc, y: (g.y || 0) * sc }, rot, { x: 0, y: 0 });
     return {
-      rootPos: { x: rx, y: ry + (state._offY || 0) },
-      scale: (state.root?.scale ?? 1) * (state._scPulse || 1),
-      rotation: (state.root?.rotation ?? 0) + (state._spinDeg || 0)
+      rootPos: { x: rx, y: finalY },
+      scale: sc,
+      rotation: rot,
+      anchors: {
+        grip: { x: rx + pt.x, y: finalY + pt.y, angle: rot, scale: sc }
+      }
     };
   }
 
@@ -484,6 +498,7 @@
     sliderGroups: SLIDER_GROUPS,
     resolveBlueprint,
     applyAnimation,
+    getDefaultGrip,
     solve,
     render,
     renderOverlay,
