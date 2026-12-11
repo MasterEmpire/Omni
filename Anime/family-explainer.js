@@ -5,10 +5,10 @@
   const { DEG, clamp, f, deepClone, deepMerge } = C;
 
   const esc = (str) => String(str ?? "")
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, """);
+    .replace(/&/g, "\x26amp;")
+    .replace(/</g, "\x26lt;")
+    .replace(/>/g, "\x26gt;")
+    .replace(/"/g, "\x26quot;");
 
   function wrapLines(text, maxChars = 20, maxLines = 4) {
     const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
