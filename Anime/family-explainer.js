@@ -341,7 +341,7 @@
     if (bp.id === "bubble") {
       const fontCss = "700 13px 'Noto Sans Ethiopic', Inter, sans-serif";
       const lines = wrapLines(cnt.text || "Idea!", 182, fontCss, 4);
-      const ctxM = document.createElement("canvas").getContext("2d");
+      const ctxM = (window.__animeMeasureCtx || (window.__animeMeasureCtx = document.createElement("canvas").getContext("2d")));
       ctxM.font = fontCss;
       const maxPxW = Math.max(...lines.map(l => ctxM.measureText(l).width), 56);
       const w = clamp(maxPxW + 36, 108, 250);
