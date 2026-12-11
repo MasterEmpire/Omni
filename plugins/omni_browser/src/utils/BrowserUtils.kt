@@ -725,7 +725,7 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
         var prev = latestStreamId > 0 ? (streamsById[latestStreamId] || null) : null;
         var now = Date.now();
         var isContinuation = false;
-        if (prev && prev.output && prev.output.length > 0) {
+        if (prev && ((prev.output && prev.output.length > 0) || (prev.images && prev.images.length > 0))) {
             var gapMs = now - (prev.endedAt || prev.startedAt);
             var promptSincePrev = lastUserPromptAt > prev.startedAt;
             var prevText = prev.stitchedOutput || prev.output;
@@ -742,6 +742,7 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
             activeTurnToken = prev.turnToken;
         }
         var prefix = isContinuation ? (prev.stitchedOutput || prev.output || '') : '';
+        var prevImgs = (isContinuation && Array.isArray(prev.images)) ? prev.images.slice() : [];
         var rec = {
             id: id,
             turnToken: turnTok,
@@ -761,6 +762,8 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
             chunkCount: 0,
             thoughts: '',
             output: '',
+            images: prevImgs,
+            __imgKeys: {},
             prefixOutput: prefix,
             stitchedOutput: prefix,
             rawSample: '',
@@ -785,6 +788,85 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
         try {
             window.dispatchEvent(new CustomEvent('__omniWireUpdate', { detail: rec }));
         } catch(_) {}
+    }
+
+    function addWireImage(rec, mimeType, b64OrDataUrl) {
+        if (!rec || !b64OrDataUrl || typeof b64OrDataUrl !== 'string') return;
+        var parsedMime = (mimeType || '').toLowerCase();
+        var b64 = '';
+        if (b64OrDataUrl.indexOf('data:image/') === 0) {
+            var comma = b64OrDataUrl.indexOf(',');
+            if (comma === -1) return;
+            var header = b64OrDataUrl.slice(5, comma);
+            var semi = header.indexOf(';');
+            parsedMime = (semi >= 0 ? header.slice(0, semi) : header).toLowerCase();
+            b64 = b64OrDataUrl.slice(comma + 1).replace(/\s+/g, '');
+        } else {
+            b64 = b64OrDataUrl.replace(/\s+/g, '');
+        }
+        if (!parsedMime || parsedMime.indexOf('image/') !== 0) parsedMime = 'image/png';
+        if (b64.length < 200) return;
+
+        rec.__imgKeys = rec.__imgKeys || {};
+        var dedupeKey = parsedMime + ':' + b64.length + ':' + b64.slice(0, 48) + ':' + b64.slice(-24);
+        if (rec.__imgKeys[dedupeKey]) return;
+        rec.__imgKeys[dedupeKey] = true;
+
+        var ext = parsedMime.indexOf('jpeg') !== -1 || parsedMime.indexOf('jpg') !== -1 ? 'jpg'
+            : (parsedMime.indexOf('webp') !== -1 ? 'webp'
+            : (parsedMime.indexOf('gif') !== -1 ? 'gif' : 'png'));
+        rec.images = rec.images || [];
+        var idx = rec.images.length + 1;
+        rec.images.push({
+            fileName: 'generated_image_' + idx + '.' + ext,
+            mimeType: parsedMime,
+            dataUrl: 'data:' + parsedMime + ';base64,' + b64,
+            source: 'wire'
+        });
+        if (!rec.firstOutputAt) rec.firstOutputAt = Date.now();
+        wireLog('WIRE_IMAGE', 'Stream #' + rec.id + ' captured wire image #' + idx + ' (' + parsedMime + ', ' + b64.length + ' b64 chars)');
+    }
+
+    function extractImagesFromNode(rec, node, depth) {
+        if (!node || depth > 5) return;
+        if (typeof node === 'string') {
+            if (node.indexOf('data:image/') === 0 && node.length >= 256) {
+                addWireImage(rec, '', node);
+            }
+            return;
+        }
+        if (Array.isArray(node)) {
+            var foundMime = '';
+            var foundB64 = '';
+            for (var i = 0; i < node.length; i++) {
+                var el = node[i];
+                if (typeof el === 'string') {
+                    if (/^image\/(png|jpe?g|webp|gif|bmp)$/i.test(el)) {
+                        foundMime = el.toLowerCase();
+                    } else if (el.indexOf('data:image/') === 0 && el.length >= 256) {
+                        addWireImage(rec, '', el);
+                    } else if (el.length >= 256 && /^[A-Za-z0-9+/=]+$/.test(el.slice(0, 64))) {
+                        foundB64 = el;
+                    }
+                }
+            }
+            if (foundMime && foundB64) {
+                addWireImage(rec, foundMime, foundB64);
+                return;
+            }
+            for (var j = 0; j < node.length; j++) {
+                if (node[j] && typeof node[j] === 'object') {
+                    extractImagesFromNode(rec, node[j], depth + 1);
+                }
+            }
+            return;
+        }
+        if (typeof node === 'object') {
+            var keys = Object.keys(node);
+            for (var k = 0; k < keys.length; k++) {
+                extractImagesFromNode(rec, node[keys[k]], depth + 1);
+            }
+        }
     }
 
     function extractChunkPayload(rec, chunk) {
@@ -825,9 +907,9 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
             for (var p = 0; p < parts.length; p++) {
                 var part = parts[p];
                 if (!Array.isArray(part)) continue;
+                var isThought = !!jspbGet(part, 13);
                 var txt = jspbGet(part, 2);
                 if (typeof txt === 'string' && txt.length > 0) {
-                    var isThought = !!jspbGet(part, 13);
                     if (isThought) {
                         if (!rec.firstThoughtAt) rec.firstThoughtAt = Date.now();
                         rec.thoughts += txt;
@@ -836,6 +918,9 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
                         rec.output += txt;
                         rec.stitchedOutput = (rec.prefixOutput || '') + rec.output;
                     }
+                }
+                if (!isThought) {
+                    extractImagesFromNode(rec, part, 0);
                 }
             }
         }
@@ -1044,7 +1129,7 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
             }
         }
         var tailPreview = rec.output ? rec.output.slice(-100).replace(/\r/g, '\\r').replace(/\n/g, '\\n') : '';
-        wireLog('WIRE_STREAM_END', 'Stream #' + rec.id + ' (' + rec.transport + ') ended | http=' + rec.httpStatus + ' statusCode=' + rec.statusCode + ' finishReason=' + rec.finishReason + ' syntaxComplete=' + rec.syntaxComplete + ' aborted=' + rec.aborted + ' dropped=' + rec.streamDropped + ' chunks=' + rec.chunkCount + ' out=' + rec.output.length + 'c stitched=' + (rec.stitchedOutput ? rec.stitchedOutput.length : rec.output.length) + 'c thoughts=' + rec.thoughts.length + 'c err=' + rec.error + ' details=' + JSON.stringify(rec.statusDetails || '') + ' tail=' + JSON.stringify(tailPreview) + ' | ms=' + (rec.endedAt - rec.startedAt));
+        wireLog('WIRE_STREAM_END', 'Stream #' + rec.id + ' (' + rec.transport + ') ended | http=' + rec.httpStatus + ' statusCode=' + rec.statusCode + ' finishReason=' + rec.finishReason + ' syntaxComplete=' + rec.syntaxComplete + ' aborted=' + rec.aborted + ' dropped=' + rec.streamDropped + ' chunks=' + rec.chunkCount + ' out=' + rec.output.length + 'c stitched=' + (rec.stitchedOutput ? rec.stitchedOutput.length : rec.output.length) + 'c thoughts=' + rec.thoughts.length + 'c imgs=' + (rec.images ? rec.images.length : 0) + ' err=' + rec.error + ' details=' + JSON.stringify(rec.statusDetails || '') + ' tail=' + JSON.stringify(tailPreview) + ' | ms=' + (rec.endedAt - rec.startedAt));
         emitUpdate(rec);
     }
 
