@@ -33,9 +33,17 @@
   let aliveEnabled = true;
   let physicsEnabled = true;
   let showRigOverlay = false;
+  let inkFxEnabled = window.innerWidth > 960;
   let simTime = 0;
   let lastFrameMs = performance.now();
   let fpsCounter = 60;
+
+  const svgHtmlCache = new WeakMap();
+  function setSvgHtml(el, html) {
+    if (svgHtmlCache.get(el) === html) return;
+    svgHtmlCache.set(el, html);
+    el.innerHTML = html;
+  }
   let currentEvaluatedState = deepClone(targetConfig);
   let lastSolvedSingle = null;
 
@@ -681,25 +689,25 @@
     const cam = evaluateCamera(sc.camera || sc.scene?.camera, prog01, localT, metrics);
     applyCameraTransform(cameraWorld, cam, metrics);
 
-    // Backdrop & Mood
+    // Backdrop & Mood (cached to avoid redundant DOM rebuilds)
     if (fx?.renderBackdrop) {
-      backdropLayer.innerHTML = fx.renderBackdrop(sc, localT, range.duration, metrics);
-      atmosphereBackLayer.innerHTML = fx.renderAtmosphereBack ? fx.renderAtmosphereBack(sc, localT, range.duration, metrics) : "";
-      atmosphereFrontLayer.innerHTML = fx.renderAtmosphereFront ? fx.renderAtmosphereFront(sc, localT, range.duration, metrics) : "";
-      particlesLayer.innerHTML = fx.renderParticles ? fx.renderParticles(sc, localT, range.duration, metrics) : "";
-      screenFxLayer.innerHTML = fx.renderScreenFX ? fx.renderScreenFX(sc, localT, range.duration, metrics) : "";
+      setSvgHtml(backdropLayer, fx.renderBackdrop(sc, localT, range.duration, metrics));
+      setSvgHtml(atmosphereBackLayer, fx.renderAtmosphereBack ? fx.renderAtmosphereBack(sc, localT, range.duration, metrics) : "");
+      setSvgHtml(atmosphereFrontLayer, fx.renderAtmosphereFront ? fx.renderAtmosphereFront(sc, localT, range.duration, metrics) : "");
+      setSvgHtml(particlesLayer, fx.renderParticles ? fx.renderParticles(sc, localT, range.duration, metrics) : "");
+      setSvgHtml(screenFxLayer, fx.renderScreenFX ? fx.renderScreenFX(sc, localT, range.duration, metrics) : "");
     } else {
-      backdropLayer.innerHTML = "";
-      atmosphereBackLayer.innerHTML = "";
-      atmosphereFrontLayer.innerHTML = "";
-      particlesLayer.innerHTML = "";
-      screenFxLayer.innerHTML = "";
+      setSvgHtml(backdropLayer, "");
+      setSvgHtml(atmosphereBackLayer, "");
+      setSvgHtml(atmosphereFrontLayer, "");
+      setSvgHtml(particlesLayer, "");
+      setSvgHtml(screenFxLayer, "");
     }
 
     // Active Scene Render
     const activeRes = renderMultiObjectSlice(sc, localT, range.duration, dt, `m_${range.id}`, metrics, true);
-    sceneLayer.innerHTML = activeRes.sceneBackdropHtml;
-    worldObjectsLayer.innerHTML = activeRes.objectsHtml;
+    setSvgHtml(sceneLayer, activeRes.sceneBackdropHtml);
+    setSvgHtml(worldObjectsLayer, activeRes.objectsHtml);
 
     // Cross-Scene Transition Ghost Layer
     const trans = sc.transition;
@@ -740,9 +748,9 @@
     }
 
     // Captions
-    captionLayer.innerHTML = fx?.renderCaptions
+    setSvgHtml(captionLayer, fx?.renderCaptions
       ? fx.renderCaptions(sc.captions, localT, metrics)
-      : renderDefaultCaptions(sc.captions, localT, metrics);
+      : renderDefaultCaptions(sc.captions, localT, metrics));
 
     // Sync Timeline UI
     timelineScrubber.value = tMovie.toFixed(2);
@@ -768,21 +776,21 @@
     sceneLayer.removeAttribute("opacity");
 
     if (fx?.renderBackdrop && baseState.mood) {
-      backdropLayer.innerHTML = fx.renderBackdrop(baseState, t, 10, metrics);
-      atmosphereBackLayer.innerHTML = fx.renderAtmosphereBack ? fx.renderAtmosphereBack(baseState, t, 10, metrics) : "";
-      atmosphereFrontLayer.innerHTML = fx.renderAtmosphereFront ? fx.renderAtmosphereFront(baseState, t, 10, metrics) : "";
-      particlesLayer.innerHTML = fx.renderParticles ? fx.renderParticles(baseState, t, 10, metrics) : "";
-      screenFxLayer.innerHTML = fx.renderScreenFX ? fx.renderScreenFX(baseState, t, 10, metrics) : "";
+      setSvgHtml(backdropLayer, fx.renderBackdrop(baseState, t, 10, metrics));
+      setSvgHtml(atmosphereBackLayer, fx.renderAtmosphereBack ? fx.renderAtmosphereBack(baseState, t, 10, metrics) : "");
+      setSvgHtml(atmosphereFrontLayer, fx.renderAtmosphereFront ? fx.renderAtmosphereFront(baseState, t, 10, metrics) : "");
+      setSvgHtml(particlesLayer, fx.renderParticles ? fx.renderParticles(baseState, t, 10, metrics) : "");
+      setSvgHtml(screenFxLayer, fx.renderScreenFX ? fx.renderScreenFX(baseState, t, 10, metrics) : "");
     } else {
-      backdropLayer.innerHTML = "";
-      atmosphereBackLayer.innerHTML = "";
-      atmosphereFrontLayer.innerHTML = "";
-      particlesLayer.innerHTML = "";
-      screenFxLayer.innerHTML = "";
+      setSvgHtml(backdropLayer, "");
+      setSvgHtml(atmosphereBackLayer, "");
+      setSvgHtml(atmosphereFrontLayer, "");
+      setSvgHtml(particlesLayer, "");
+      setSvgHtml(screenFxLayer, "");
     }
-    captionLayer.innerHTML = fx?.renderCaptions
+    setSvgHtml(captionLayer, fx?.renderCaptions
       ? fx.renderCaptions(baseState.captions, t, metrics)
-      : renderDefaultCaptions(baseState.captions, t, metrics);
+      : renderDefaultCaptions(baseState.captions, t, metrics));
 
     const cam = evaluateCamera(baseState.scene?.camera, 0, t, metrics);
     applyCameraTransform(cameraWorld, cam, metrics);
@@ -845,9 +853,14 @@
       requestAnimationFrame(tick);
       return;
     }
-    const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
+    const minFrameMs = window.innerWidth <= 960 ? 41 : 32;
+    if (!activeDragHandle && (now - lastFrameMs) < minFrameMs) {
+      requestAnimationFrame(tick);
+      return;
+    }
+    const dt = Math.min(0.08, (now - lastFrameMs) / 1000);
     lastFrameMs = now;
-    if (dt > 0) fpsCounter = fpsCounter * 0.9 + (1 / dt) * 0.1;
+    if (dt > 0) fpsCounter = fpsCounter * 0.85 + (1 / dt) * 0.15;
     hudFps.textContent = Math.round(fpsCounter);
 
     if (isMovie(targetConfig)) {
@@ -1087,6 +1100,18 @@
     physicsEnabled = !physicsEnabled;
     e.target.classList.toggle("active", physicsEnabled);
   });
+  const btnInkFx = document.getElementById("btnInkFx");
+  function syncInkFxMode() {
+    document.body.classList.toggle("fast-preview", !inkFxEnabled);
+    if (btnInkFx) btnInkFx.classList.toggle("active", inkFxEnabled);
+  }
+  if (btnInkFx) {
+    btnInkFx.addEventListener("click", () => {
+      inkFxEnabled = !inkFxEnabled;
+      syncInkFxMode();
+    });
+  }
+  syncInkFxMode();
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
