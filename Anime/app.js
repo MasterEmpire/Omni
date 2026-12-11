@@ -646,7 +646,7 @@
       out += `
         <g>
           <rect x="20" y="${f(y - boxH * 0.5)}" width="${f(metrics.width - 40)}" height="${f(boxH)}" rx="10" fill="rgba(20,19,17,0.84)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2" />
-          ${lines.map((ln, i) => `<text x="${f(metrics.width * 0.5)}" y="${f(y - (lines.length - 1) * 11 + i * 22 + 5)}" text-anchor="middle" fill="#FFF8EC" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="15" font-weight="700">${ln.replace(/&/g,"&").replace(/</g,"<")}</text>`).join("")}
+          ${lines.map((ln, i) => `<text x="${f(metrics.width * 0.5)}" y="${f(y - (lines.length - 1) * 11 + i * 22 + 5)}" text-anchor="middle" fill="#FFF8EC" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="15" font-weight="700">${ln.replace(/&/g,"\x26amp;").replace(/</g,"\x26lt;")}</text>`).join("")}
         </g>
       `;
     }
