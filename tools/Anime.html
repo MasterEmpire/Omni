@@ -751,20 +751,20 @@
           scene: { motionLines: "none", camera: { x: 195, y: 250, zoom: 1.0 } }
         }),
         walking: deepMerge(BASE_STATE, {
-          root: { x: 195, y: 318, rotation: 0, scale: 0.92 },
-          torso: { lean: 7, squash: 1, turn: 0.62 },
+          root: { x: 195, y: 304, rotation: 0, scale: 0.92 },
+          torso: { lean: 6, squash: 1, turn: 0.62 },
           head: { tilt: 2, turn: 0.35 },
           armL: { handPose: "relaxed", zOrder: "front" },
           armR: { handPose: "relaxed", zOrder: "back" },
           legL: { fadeBottom: false, flipKnee: false },
           legR: { fadeBottom: false, flipKnee: false },
           face: {
-            browAnger: 0.15, browHeight: 0.1, eyeOpenL: 0.95, eyeOpenR: 0.95, eyeSquint: 0,
-            gazeX: 0.5, gazeY: 0, mouthOpen: 0.15, mouthCurve: 0.35, tongueOut: 0,
-            eyeBags: 0.5, sweatDrops: 0
+            browAnger: 0.0, browHeight: 0.1, eyeOpenL: 0.95, eyeOpenR: 0.95, eyeSquint: 0.05,
+            gazeX: 0.5, gazeY: 0, mouthOpen: 0.04, mouthCurve: 0.4, tongueOut: 0,
+            noseBlush: 0.22, eyeBags: 0.45, sweatDrops: 0
           },
           animation: { mode: "walk", speed: 1.0, intensity: 1.0, transitionMs: 420 },
-          scene: { showGroundLine: true, groundY: 432, motionLines: "none", camera: { x: 195, y: 268, zoom: 0.92 } }
+          scene: { showGroundLine: true, groundY: 438, motionLines: "none", camera: { x: 195, y: 268, zoom: 0.92 } }
         }),
         running: deepMerge(BASE_STATE, {
           root: { x: 195, y: 310, rotation: 0, scale: 0.9 },
@@ -861,6 +861,7 @@
       };
 
       let animPaused = false;
+      let isCapturingGif = false;
       let physicsEnabled = true;
       let showRigOverlay = false;
       let simTime = 0;
@@ -931,18 +932,19 @@
           const rSin = Math.sin(w + Math.PI);
           const rCos = Math.cos(w + Math.PI);
 
-          const groundDist = legReach * 0.87;
+          const hipOffsetY = 18 * sc;
+          const groundDist = hipOffsetY + legReach * 0.90;
           s.legL.mode = "ik";
           s.legL.flipKnee = false;
-          s.legL.targetX = s.root.x - 10 + lSin * strideX;
+          s.legL.targetX = s.root.x - 8 + lSin * strideX;
           s.legL.targetY = s.root.y + groundDist - Math.max(0, lCos) * lift;
-          s.legL.footAngle = lCos * 14 * amp - lSin * 10;
+          s.legL.footAngle = lCos * 12 * amp - lSin * 8;
 
           s.legR.mode = "ik";
           s.legR.flipKnee = false;
-          s.legR.targetX = s.root.x + 10 + rSin * strideX;
+          s.legR.targetX = s.root.x + 8 + rSin * strideX;
           s.legR.targetY = s.root.y + groundDist - Math.max(0, rCos) * lift;
-          s.legR.footAngle = rCos * 14 * amp - rSin * 10;
+          s.legR.footAngle = rCos * 12 * amp - rSin * 8;
 
           // Opposite arm swing + dynamic Z-order so hands never look detached behind torso
           s.armL.mode = "fk";
@@ -973,18 +975,19 @@
           const rSin = Math.sin(w + Math.PI);
           const rCos = Math.cos(w + Math.PI);
 
-          const groundDist = legReach * 0.86;
+          const hipOffsetY = 18 * sc;
+          const groundDist = hipOffsetY + legReach * 0.86;
           s.legL.mode = "ik";
           s.legL.flipKnee = false;
-          s.legL.targetX = s.root.x - 8 + lSin * strideX;
+          s.legL.targetX = s.root.x - 6 + lSin * strideX;
           s.legL.targetY = s.root.y + groundDist - Math.max(0, lCos) * lift;
-          s.legL.footAngle = -lSin * 24 * amp;
+          s.legL.footAngle = -lSin * 22 * amp;
 
           s.legR.mode = "ik";
           s.legR.flipKnee = false;
-          s.legR.targetX = s.root.x + 8 + rSin * strideX;
+          s.legR.targetX = s.root.x + 6 + rSin * strideX;
           s.legR.targetY = s.root.y + groundDist - Math.max(0, rCos) * lift;
-          s.legR.footAngle = -rSin * 24 * amp;
+          s.legR.footAngle = -rSin * 22 * amp;
 
           // Arms swing cleanly in front/back without elbow pinch or hidden cuffs
           s.armL.mode = "fk";
@@ -1694,22 +1697,27 @@
         }
 
         if (st.outfitStyle === "trenchcoat") {
+          const coatWLeft = { x: lerp(rig.shoulderL.x, hemL.x, 0.52), y: lerp(rig.shoulderL.y, hemL.y, 0.52) };
+          const coatWRight = { x: lerp(rig.shoulderR.x, hemR.x, 0.52), y: lerp(rig.shoulderR.y, hemR.y, 0.52) };
           const coatLineTop = vecAdd(bibMid, vecScale(rightDir, tFrontShift * 0.72));
           const coatLineBot = vecAdd(hemMid, vecScale(rightDir, swayTotal + tFrontShift * 0.55));
+          const bucklePos = { x: lerp(coatWLeft.x, coatWRight.x, clamp(0.5 + tTurn * 0.25, 0.2, 0.8)), y: lerp(coatWLeft.y, coatWRight.y, clamp(0.5 + tTurn * 0.25, 0.2, 0.8)) };
           const coatPath = `
             M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)}
             L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}
-            C ${f(hemR.x - downDir.x * 45 * s)} ${f(hemR.y - downDir.y * 45 * s)}, ${f(hemR.x)} ${f(hemR.y)}, ${f(hemR.x)} ${f(hemR.y)}
+            C ${f(coatWRight.x)} ${f(coatWRight.y)}, ${f(hemR.x - downDir.x * 35 * s)} ${f(hemR.y - downDir.y * 35 * s)}, ${f(hemR.x)} ${f(hemR.y)}
             Q ${f((hemL.x + hemR.x) / 2)} ${f((hemL.y + hemR.y) / 2 + 8 * s)} ${f(hemL.x)} ${f(hemL.y)}
-            C ${f(waistL.x)} ${f(waistL.y)}, ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y + 30 * s)}, ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)} Z
+            C ${f(hemL.x - downDir.x * 35 * s)} ${f(hemL.y - downDir.y * 35 * s)}, ${f(coatWLeft.x)} ${f(coatWLeft.y)}, ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)} Z
           `;
           return `
             <g>
               <g ${filterTooth}><path d="${coatPath}" fill="${pal.apron}" /></g>
               <g filter="url(#inkBleed)" fill="none" stroke="${pal.ink}" stroke-linejoin="round" stroke-linecap="round">
                 <path d="${coatPath}" stroke-width="${inkW}" />
-                <line x1="${f(waistL.x + rightDir.x * 6 * s)}" y1="${f(waistL.y + rightDir.y * 6 * s)}" x2="${f(waistR.x - rightDir.x * 3 * s)}" y2="${f(waistR.y - rightDir.y * 3 * s)}" stroke-width="7" />
+                <path d="M ${f(rig.shoulderL.x + rightDir.x * 8 * s)} ${f(rig.shoulderL.y)} L ${f(coatLineTop.x)} ${f(coatLineTop.y)} L ${f(rig.shoulderR.x - rightDir.x * 8 * s)} ${f(rig.shoulderR.y)}" stroke-width="2.2" />
                 <line x1="${f(coatLineTop.x)}" y1="${f(coatLineTop.y)}" x2="${f(coatLineBot.x)}" y2="${f(coatLineBot.y)}" stroke-width="2.1" />
+                <line x1="${f(coatWLeft.x)}" y1="${f(coatWLeft.y)}" x2="${f(coatWRight.x)}" y2="${f(coatWRight.y)}" stroke="#453E38" stroke-width="7.5" stroke-linecap="butt" />
+                <rect x="${f(bucklePos.x - 5 * s)}" y="${f(bucklePos.y - 5 * s)}" width="${f(10 * s)}" height="${f(10 * s)}" rx="1.5" fill="#D5B25C" stroke="${pal.ink}" stroke-width="2" transform="rotate(${f(torsoAngleDeg)}, ${f(bucklePos.x)}, ${f(bucklePos.y)})" />
               </g>
             </g>
           `;
@@ -1893,6 +1901,10 @@
       // 9. MAIN LOOP
       // =========================================================================
       function tick(now) {
+        if (isCapturingGif) {
+          requestAnimationFrame(tick);
+          return;
+        }
         const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
         lastFrameMs = now;
         if (!animPaused) simTime += dt;
@@ -2414,6 +2426,7 @@
         const wasPaused = animPaused;
         const savedTime = simTime;
         animPaused = true;
+        isCapturingGif = true;
 
         try {
           const anim = targetConfig.animation || {};
@@ -2498,6 +2511,7 @@
         } catch (err) {
           setStatus("GIF Export Error: " + err.message, true);
         } finally {
+          isCapturingGif = false;
           simTime = savedTime;
           animPaused = wasPaused;
           btn.disabled = false;
