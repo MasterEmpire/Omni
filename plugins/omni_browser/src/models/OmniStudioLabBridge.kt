@@ -491,6 +491,7 @@ class OmniStudioLabBridge(
                 val saveImages = json.optBoolean("saveImages", true)
                 val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
                 val includeBase64 = json.optBoolean("includeBase64", false)
+                val releaseImageMemory = json.optBoolean("releaseImageMemory", true)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
                 bridge.log("LAB_TURN_START", "callId=$callId session=$sessionId label='$label' promptLen=${prompt.length} attach=${attachments.size} saveImages=$saveImages")
 
@@ -526,6 +527,7 @@ class OmniStudioLabBridge(
                     saveImages = saveImages,
                     saveDir = saveDir,
                     includeBase64 = includeBase64,
+                    releaseImageMemory = releaseImageMemory,
                     onCompleteWithImages = { thoughts, output, finishReason, truncated, telemetryJson, images ->
                         val chatUrl = automator.getSessionUrl(sessionId)
                         val profId = automator.sessions[sessionId]?.profileId ?: ""
@@ -630,6 +632,7 @@ class OmniStudioLabBridge(
                 val saveImages = json.optBoolean("saveImages", true)
                 val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
                 val includeBase64 = json.optBoolean("includeBase64", false)
+                val releaseImageMemory = json.optBoolean("releaseImageMemory", true)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
 
                 automator.executeTurn(
@@ -657,6 +660,7 @@ class OmniStudioLabBridge(
                     saveImages = saveImages,
                     saveDir = saveDir,
                     includeBase64 = includeBase64,
+                    releaseImageMemory = releaseImageMemory,
                     onCompleteWithImages = { thoughts, output, finishReason, truncated, _, images ->
                         val resObj = JSONObject().apply {
                             put("thoughts", thoughts)
