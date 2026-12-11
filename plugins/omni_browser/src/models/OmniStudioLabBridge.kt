@@ -925,11 +925,16 @@ class OmniStudioLabBridge(
             try {
                 val json = JSONObject(configJson)
                 val tempChat: Boolean? = if (json.has("temporaryChat") && !json.isNull("temporaryChat")) json.getBoolean("temporaryChat") else null
+                val toolStr = json.optString("tool", "").lowercase()
+                val createImage = json.optBoolean("createImage", false) || toolStr == "create_image" || toolStr == "create_images"
+                val aspectRatio = json.optString("aspectRatio", "")
                 geminiAutomator.configureSession(
                     sessionId = sessionId,
                     model = json.optString("model", ""),
                     temporaryChat = tempChat,
-                    headlessTurbo = json.optBoolean("headlessTurbo", true)
+                    headlessTurbo = json.optBoolean("headlessTurbo", true),
+                    createImage = createImage,
+                    aspectRatio = aspectRatio
                 ) { success, err ->
                     if (success) resolve(callId, "Configured")
                     else reject(callId, err ?: "Gemini configuration error")
@@ -947,6 +952,11 @@ class OmniStudioLabBridge(
                 val json = JSONObject(turnJson)
                 val prompt = json.optString("prompt", "")
                 val label = json.optString("label", "Turn")
+                val saveImages = json.optBoolean("saveImages", true)
+                val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
+                val includeBase64 = json.optBoolean("includeBase64", false)
+                val releaseImageMemory = json.optBoolean("releaseImageMemory", true)
+                val expectImage = json.optBoolean("expectImage", false)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
 
                 geminiAutomator.executeSessionTurn(
@@ -970,6 +980,7 @@ class OmniStudioLabBridge(
                         val resObj = JSONObject().apply {
                             put("thoughts", thoughts)
                             put("output", output)
+                            put("images", JSONArray())
                             put("url", chatUrl)
                             put("profileId", profId)
                         }
@@ -977,6 +988,23 @@ class OmniStudioLabBridge(
                     },
                     onError = { err ->
                         reject(callId, err)
+                    },
+                    saveImages = saveImages,
+                    saveDir = saveDir,
+                    includeBase64 = includeBase64,
+                    releaseImageMemory = releaseImageMemory,
+                    expectImage = expectImage,
+                    onCompleteWithImages = { thoughts, output, images ->
+                        val chatUrl = geminiAutomator.getSessionUrl(sessionId)
+                        val profId = geminiAutomator.sessions[sessionId]?.profileId ?: ""
+                        val resObj = JSONObject().apply {
+                            put("thoughts", thoughts)
+                            put("output", output)
+                            put("images", serializeCapturedImages(images))
+                            put("url", chatUrl)
+                            put("profileId", profId)
+                        }
+                        resolve(callId, resObj)
                     }
                 )
             } catch (e: Exception) {
@@ -1025,10 +1053,15 @@ class OmniStudioLabBridge(
             try {
                 val json = JSONObject(configJson)
                 val tempChat: Boolean? = if (json.has("temporaryChat") && !json.isNull("temporaryChat")) json.getBoolean("temporaryChat") else null
+                val toolStr = json.optString("tool", "").lowercase()
+                val createImage = json.optBoolean("createImage", false) || toolStr == "create_image" || toolStr == "create_images"
+                val aspectRatio = json.optString("aspectRatio", "")
                 geminiAutomator.configure(
                     model = json.optString("model", ""),
                     temporaryChat = tempChat,
-                    headlessTurbo = json.optBoolean("headlessTurbo", true)
+                    headlessTurbo = json.optBoolean("headlessTurbo", true),
+                    createImage = createImage,
+                    aspectRatio = aspectRatio
                 ) { success, err ->
                     if (success) resolve(callId, "Configured")
                     else reject(callId, err ?: "Gemini configuration error")
@@ -1046,6 +1079,11 @@ class OmniStudioLabBridge(
                 val json = JSONObject(turnJson)
                 val prompt = json.optString("prompt", "")
                 val label = json.optString("label", "Playbook Turn")
+                val saveImages = json.optBoolean("saveImages", true)
+                val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
+                val includeBase64 = json.optBoolean("includeBase64", false)
+                val releaseImageMemory = json.optBoolean("releaseImageMemory", true)
+                val expectImage = json.optBoolean("expectImage", false)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
 
                 geminiAutomator.executeTurn(
@@ -1066,11 +1104,25 @@ class OmniStudioLabBridge(
                         val resObj = JSONObject().apply {
                             put("thoughts", thoughts)
                             put("output", output)
+                            put("images", JSONArray())
                         }
                         resolve(callId, resObj)
                     },
                     onError = { err ->
                         reject(callId, err)
+                    },
+                    saveImages = saveImages,
+                    saveDir = saveDir,
+                    includeBase64 = includeBase64,
+                    releaseImageMemory = releaseImageMemory,
+                    expectImage = expectImage,
+                    onCompleteWithImages = { thoughts, output, images ->
+                        val resObj = JSONObject().apply {
+                            put("thoughts", thoughts)
+                            put("output", output)
+                            put("images", serializeCapturedImages(images))
+                        }
+                        resolve(callId, resObj)
                     }
                 )
             } catch (e: Exception) {
