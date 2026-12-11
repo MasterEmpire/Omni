@@ -637,8 +637,8 @@
       s.head.tilt += Math.sin(w - 0.45) * 2.4 * amp;
       if (s.armR.mode !== "ik" && !s.armR.grab) {
         s.armR.mode = "fk";
-        s.armR.shoulderAngle = (dirSign > 0 ? 46 : 134) - pump * 11 * amp * dirSign;
-        s.armR.elbowAngle = (-58 + pump * 14 * amp) * dirSign;
+        s.armR.shoulderAngle = (dirSign > 0 ? 58 : 122) - pump * 10 * amp * dirSign;
+        s.armR.elbowAngle = (-68 + pump * 13 * amp) * dirSign;
         s.armR.handPose = "shake";
         s.armR.zOrder = "front";
       }
@@ -758,18 +758,23 @@
       const L2 = (armCfg.foreLen ?? L2Base) * scale;
       if (armCfg.mode === "ik") {
         let target = { x: armCfg.targetX, y: armCfg.targetY };
-        const flipBend = armCfg.flipElbow === undefined || armCfg.flipElbow === "auto"
-          ? (target.x < shoulder.x)
-          : Boolean(armCfg.flipElbow);
+        const pickFlip = (tgt) => {
+          if (armCfg.flipElbow !== undefined && armCfg.flipElbow !== "auto") return Boolean(armCfg.flipElbow);
+          const dx = tgt.x - shoulder.x, dy = tgt.y - shoulder.y;
+          const dist = clamp(Math.hypot(dx, dy), Math.abs(L1 - L2) + 4, (L1 + L2) * 0.996);
+          const baseA = Math.atan2(dy, dx);
+          const angA = Math.acos(clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1));
+          return Math.sin(baseA + angA) > Math.sin(baseA - angA);
+        };
         if (armCfg.ikAnchor === "palm") {
-          const ikPre = solveTwoBoneIK(shoulder, target, L1, L2, flipBend);
+          const ikPre = solveTwoBoneIK(shoulder, target, L1, L2, pickFlip(target));
           const dx = target.x - ikPre.joint.x;
           const dy = target.y - ikPre.joint.y;
           const len = Math.hypot(dx, dy) || 1;
           const palmOff = ((armCfg.handPose === "fist" ? 21 : (armCfg.handPose === "shake" ? 19 : 18)) + 2) * scale;
           target = { x: target.x - (dx / len) * palmOff, y: target.y - (dy / len) * palmOff };
         }
-        const ik = solveTwoBoneIK(shoulder, target, L1, L2, flipBend);
+        const ik = solveTwoBoneIK(shoulder, target, L1, L2, pickFlip(target));
         return { shoulder, elbow: ik.joint, wrist: ik.end, foreAngle: ik.angle2 };
       }
       const a1 = (armCfg.shoulderAngle + rootRot + torsoAngle * 0.6) * DEG;
