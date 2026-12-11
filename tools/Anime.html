@@ -573,7 +573,7 @@
       function solveTwoBoneIK(root, target, L1, L2, flip = false) {
         const dx = target.x - root.x;
         const dy = target.y - root.y;
-        const maxReach = (L1 + L2) * 0.985;
+        const maxReach = (L1 + L2) * 0.996;
         const minReach = Math.abs(L1 - L2) + 4;
         const dist = clamp(Math.hypot(dx, dy), minReach, maxReach);
         const baseAngle = Math.atan2(dy, dx);
@@ -656,7 +656,7 @@
           name: "Scrap Bot",
           proportions: {
             spineLen: 78, neckLen: 20, shoulderW: 38, hipW: 32,
-            upperArmL: 80, foreArmL: 58, upperArmR: 76, foreArmR: 58,
+            upperArmL: 62, foreArmL: 48, upperArmR: 62, foreArmR: 48,
             thighLen: 60, shinLen: 56, armRadius: 16.5, legRadius: 18, headScale: 1.02
           },
           palette: {
@@ -752,15 +752,15 @@
         }),
         walking: deepMerge(BASE_STATE, {
           root: { x: 195, y: 304, rotation: 0, scale: 0.92 },
-          torso: { lean: 2, squash: 1, turn: 0.76 },
-          head: { tilt: -1, turn: 0.80 },
+          torso: { lean: 1, squash: 1, turn: 0.76 },
+          head: { tilt: 0, turn: 0.84 },
           armL: { handPose: "relaxed", zOrder: "front" },
           armR: { handPose: "relaxed", zOrder: "back" },
           legL: { fadeBottom: false, flipKnee: false },
           legR: { fadeBottom: false, flipKnee: false },
           face: {
             browAnger: 0.0, browHeight: 0.1, eyeOpenL: 0.95, eyeOpenR: 0.95, eyeSquint: 0.05,
-            gazeX: 0.38, gazeY: 0, mouthOpen: 0.04, mouthCurve: 0.4, tongueOut: 0,
+            gazeX: 0.65, gazeY: 0, mouthOpen: 0.04, mouthCurve: 0.4, tongueOut: 0,
             noseBlush: 0.22, eyeBags: 0.45, sweatDrops: 0
           },
           animation: { mode: "walk", speed: 1.0, intensity: 1.0, transitionMs: 420 },
@@ -786,14 +786,14 @@
         lying: deepMerge(BASE_STATE, {
           root: { x: 245, y: 382, rotation: -88, scale: 0.92 },
           torso: { lean: 4, squash: 0.98 },
-          head: { tilt: 14, turn: 0.08 },
-          armL: { shoulderAngle: 112, elbowAngle: -42, handPose: "relaxed", zOrder: "front" },
-          armR: { shoulderAngle: -165, elbowAngle: 45, handPose: "open", zOrder: "back" },
-          legL: { hipAngle: 98, kneeAngle: -14, footAngle: 20, fadeBottom: false },
-          legR: { hipAngle: 82, kneeAngle: 12, footAngle: -12, fadeBottom: false },
+          head: { tilt: 12, turn: 0.12 },
+          armL: { shoulderAngle: 102, elbowAngle: -48, handPose: "relaxed", zOrder: "front" },
+          armR: { shoulderAngle: -128, elbowAngle: 108, handPose: "relaxed", zOrder: "back" },
+          legL: { hipAngle: 96, kneeAngle: -10, footAngle: 16, fadeBottom: false },
+          legR: { hipAngle: 84, kneeAngle: 8, footAngle: -10, fadeBottom: false },
           face: {
             browAnger: -0.2, browHeight: -0.1, eyeOpenL: 0.08, eyeOpenR: 0.08, eyeSquint: 0,
-            mouthOpen: 0.22, mouthCurve: 0.15, tongueOut: 0, noseBlush: 0.85, eyeBags: 0.7, sweatDrops: 0
+            mouthOpen: 0.02, mouthCurve: 0.1, tongueOut: 0, noseBlush: 0.75, eyeBags: 0.7, sweatDrops: 0
           },
           cloth: { apronBillow: 0.25, apronLift: 0.1, hairWildness: 0.9, beretTilt: 6 },
           animation: { mode: "breathe", speed: 0.8, intensity: 0.7, transitionMs: 550 },
@@ -817,10 +817,10 @@
           scene: { motionLines: "actionBurst", camera: { x: 195, y: 245, zoom: 0.98 } }
         }),
         thinking: deepMerge(BASE_STATE, {
-          torso: { lean: 4, squash: 1 },
-          head: { tilt: 9, turn: -0.22 },
+          torso: { lean: 3, squash: 1, turn: 0.08 },
+          head: { tilt: 11, turn: 0.24 },
           armL: { shoulderAngle: 138, elbowAngle: -96, handPose: "hip", zOrder: "front" },
-          armR: { mode: "ik", targetX: 205, targetY: 214, flipElbow: true, handPose: "fist", zOrder: "front" },
+          armR: { mode: "fk", shoulderAngle: 30, elbowAngle: -146, handPose: "point", zOrder: "front" },
           legL: { hipAngle: 102, kneeAngle: 4, fadeBottom: true },
           legR: { hipAngle: 78, kneeAngle: -4, fadeBottom: true },
           face: {
@@ -917,11 +917,11 @@
         const legReach = (char.proportions.thighLen + char.proportions.shinLen) * sc;
         if (mode === "walk") {
           const w = phase * 4.5;
-          const baseExt = 0.945;
-          const strideX = Math.min(46 * amp, legReach * 0.37);
+          const baseExt = 0.986;
+          const strideX = Math.min(48 * amp, legReach * 0.40);
           const lift = Math.min(26 * amp, legReach * 0.22);
-          // Inverted-pendulum bounce: tall relaxed leg at passing, gentle drop at wide stride
-          const drop = (1 - Math.cos(w * 2)) * 4.5 * amp;
+          // Inverted-pendulum bounce: tall relaxed straight leg at passing, smooth drop at wide contact
+          const drop = (1 - Math.cos(w * 2)) * 7.5 * amp;
 
           const hipOffsetY = 18 * sc;
           const floorAnkleY = s.scene?.showGroundLine
@@ -1502,7 +1502,7 @@
         const pal = char.palette;
         const st = char.style;
         const fc = state.face;
-        const turn = clamp(fc.turn ?? 0, -1, 1);
+        const turn = clamp(state.head?.turn ?? fc.turn ?? 0, -1, 1);
         const turnPx = turn * 24;
         const faceSquashX = 1 - Math.abs(turn) * 0.16;
 
@@ -1719,7 +1719,7 @@
         const waistL = vecAdd(vecSub(rig.pelvisPos, vecScale(rightDir, 52 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.78));
         const waistR = vecAdd(vecAdd(rig.pelvisPos, vecScale(rightDir, 44 * tNarrow * s)), vecScale(rightDir, tFrontShift * 0.78));
 
-        const hemMid = vecAdd(rig.pelvisPos, vecScale(downDir, (84 - liftTotal * 0.45) * s));
+        const hemMid = vecAdd(rig.pelvisPos, vecScale(downDir, (64 - liftTotal * 0.45) * s));
         const hemL = vecAdd(
           vecSub(hemMid, vecScale(rightDir, (68 * tNarrow + legSpread * 0.35 + liftTotal + legPushL) * s)),
           vecScale(rightDir, swayTotal + tFrontShift * 0.72)
@@ -1738,10 +1738,11 @@
 
         if (st.outfitStyle === "armor") {
           const chestCore = char.slots?.chestFront ? char.slots.chestFront() : "";
+          const armorScaleX = s * Math.max(0.76, 1 - Math.abs(tTurn) * 0.28);
           return `
-            <g transform="translate(${f(rig.chestPos.x + rightDir.x * tTurn * 10 * s)}, ${f(rig.chestPos.y + rightDir.y * tTurn * 10 * s)}) rotate(${f(torsoAngleDeg)}) scale(${f(s * (1 - Math.abs(tTurn) * 0.36))}, ${f(s)})" filter="url(#inkBleed)">
-              <path d="M -38 -20 L 38 -20 L 32 58 L -32 58 Z" fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-              <path d="M -34 45 L 34 45 L 28 66 L -28 66 Z" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+            <g transform="translate(${f(rig.chestPos.x + rightDir.x * tTurn * 8 * s)}, ${f(rig.chestPos.y + rightDir.y * tTurn * 8 * s)}) rotate(${f(torsoAngleDeg)}) scale(${f(armorScaleX)}, ${f(s)})" filter="url(#inkBleed)">
+              <path d="M -38 -20 L 38 -20 L 34 62 L -34 62 Z" fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+              <path d="M -36 45 L 36 45 L 32 68 L -32 68 Z" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
               <g transform="translate(${f(tTurn * 16)}, 0)">${chestCore}</g>
             </g>
           `;
