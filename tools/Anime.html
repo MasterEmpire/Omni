@@ -350,6 +350,7 @@
           <button id="btnAlive" class="active">Alive Motion</button>
           <button id="btnPhysics" class="active">Spring Physics</button>
           <button id="btnSaveGif" class="primary">Save GIF</button>
+          <button id="btnBulkGif" class="secondary" title="Export all poses as GIFs inside a ZIP">Bulk GIF (.zip)</button>
         </div>
       </div>
 
@@ -2773,44 +2774,238 @@
           URL.revokeObjectURL(url);
         }
       }
+      function getGifCycleSpec(cfg) {
+        const anim = cfg.animation || {};
+        const mode = anim.mode || "none";
+        const spd = anim.speed || 1;
+        let cycleDur = 1.2;
+        if (mode === "walk") cycleDur = (2 * Math.PI) / (4.5 * spd);
+        else if (mode === "run") cycleDur = (2 * Math.PI) / (8.4 * spd);
+        else if (mode === "laugh") cycleDur = (2 * Math.PI) / (5.75 * spd);
+        else if (mode === "breathe") cycleDur = (2 * Math.PI) / (2.2 * spd);
+        else if (mode === "wave") cycleDur = (2 * Math.PI) / (3.4 * spd);
+        else if (mode === "lookAround") cycleDur = (2 * Math.PI) / (1.25 * spd);
+        else if (mode === "jump") cycleDur = (2 * Math.PI) / (4.5 * spd);
+        else if (mode === "rageShake") cycleDur = 0.8;
+        else if (mode === "customKeyframes" && Array.isArray(anim.keyframes) && anim.keyframes.length >= 2) {
+          const maxT = Math.max(...anim.keyframes.map(k => k.time || 0));
+          cycleDur = (maxT || 1) / spd;
+        }
+        const fps = 18;
+        const totalFrames = Math.round(clamp(cycleDur * fps, 12, 50));
+        const delayCs = Math.max(3, Math.round((cycleDur / totalFrames) * 100));
+        return { mode, cycleDur, totalFrames, delayCs };
+      }
+
+      function serializePoseSvgFrames(cfg, char) {
+        const { mode, cycleDur, totalFrames, delayCs } = getGifCycleSpec(cfg);
+        const dtStep = cycleDur / totalFrames;
+        // Warm up spring physics for seamless loop
+        for (let i = 0; i < totalFrames; i++) {
+          const st = applyProceduralAnimation(cfg, char, i * dtStep);
+          solveRig(st, char, dtStep);
+        }
+        const xmlFrames = [];
+        for (let i = 0; i < totalFrames; i++) {
+          const animatedState = applyProceduralAnimation(cfg, char, i * dtStep);
+          const solvedRig = solveRig(animatedState, char, dtStep);
+          renderFrame(animatedState, solvedRig, char);
+          let xml = new XMLSerializer().serializeToString(svgEl);
+          xml = xml
+            .replace(/<rect\b[^>]*paperGrain[^>]*>(?:<\/rect>)?/gi, "")
+            .replace(/\sfilter="url\(#(?:inkBleed|pencilTooth|paperGrain|softWash)\)"/gi, "");
+          xmlFrames.push(xml);
+        }
+        return { mode, totalFrames, delayCs, xmlFrames };
+      }
+
+      async function rasterizeXmlFrames(xmlFrames, W, H) {
+        const canvas = document.createElement("canvas");
+        canvas.width = W; canvas.height = H;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const out = [];
+        for (const xml of xmlFrames) {
+          const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          try {
+            const img = new Image();
+            img.width = W; img.height = H;
+            await new Promise((resolve, reject) => {
+              img.onload = resolve;
+              img.onerror = reject;
+              img.src = url;
+            });
+            if (img.decode) {
+              try { await img.decode(); } catch {}
+            }
+            ctx.fillStyle = "#FCF7EE";
+            ctx.fillRect(0, 0, W, H);
+            ctx.drawImage(img, 0, 0, W, H);
+            out.push(new Uint8ClampedArray(ctx.getImageData(0, 0, W, H).data));
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        }
+        return out;
+      }
+
+      async function encodeFramesToGifBlob(frames, W, H, delayCs) {
+        try {
+          let mod;
+          try { mod = await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js"); }
+          catch { mod = await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"); }
+          const { GIFEncoder, quantize, applyPalette } = mod;
+          const gif = GIFEncoder();
+          const delayMs = delayCs * 10;
+          for (let i = 0; i < frames.length; i++) {
+            const rgba = frames[i];
+            const palette = quantize(rgba, 256);
+            gif.writeFrame(applyPalette(rgba, palette), W, H, { palette, delay: delayMs, repeat: 0 });
+          }
+          gif.finish();
+          return new Blob([gif.bytes()], { type: "image/gif" });
+        } catch {
+          return encodeGif89a(frames, W, H, delayCs);
+        }
+      }
+
+      function createGifWorkerPool(size) {
+        const workerCode = `
+          let gifencMod = null;
+          async function loadGifenc() {
+            if (gifencMod) return gifencMod;
+            try { gifencMod = await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js"); }
+            catch { gifencMod = await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"); }
+            return gifencMod;
+          }
+          ${buildMedianCutPalette.toString()}
+          ${encodeGif89a.toString()}
+          self.onmessage = async (e) => {
+            const { id, buffers, width, height, delayCs } = e.data;
+            const frames = buffers.map(b => new Uint8ClampedArray(b));
+            try {
+              let bytes;
+              try {
+                const { GIFEncoder, quantize, applyPalette } = await loadGifenc();
+                const gif = GIFEncoder();
+                const delayMs = delayCs * 10;
+                for (let i = 0; i < frames.length; i++) {
+                  const pal = quantize(frames[i], 256);
+                  gif.writeFrame(applyPalette(frames[i], pal), width, height, { palette: pal, delay: delayMs, repeat: 0 });
+                }
+                gif.finish();
+                bytes = gif.bytes();
+              } catch {
+                const blob = encodeGif89a(frames, width, height, delayCs);
+                bytes = new Uint8Array(await blob.arrayBuffer());
+              }
+              self.postMessage({ id, bytes: bytes.buffer }, [bytes.buffer]);
+            } catch (err) {
+              self.postMessage({ id, error: err.message || "Worker encode failed" });
+            }
+          };
+        `;
+        const blob = new Blob([workerCode], { type: "text/javascript" });
+        const url = URL.createObjectURL(blob);
+        const workers = [];
+        for (let i = 0; i < size; i++) {
+          workers.push(new Worker(url, { type: "module" }));
+        }
+        return {
+          workers,
+          dispose() {
+            workers.forEach(w => w.terminate());
+            URL.revokeObjectURL(url);
+          }
+        };
+      }
+
+      function buildZipBlob(entries) {
+        const crcTable = new Uint32Array(256);
+        for (let i = 0; i < 256; i++) {
+          let c = i;
+          for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+          crcTable[i] = c >>> 0;
+        }
+        const crc32 = (bytes) => {
+          let c = 0xFFFFFFFF;
+          for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+          return (c ^ 0xFFFFFFFF) >>> 0;
+        };
+
+        const encoder = new TextEncoder();
+        const localParts = [];
+        const centralParts = [];
+        let offset = 0;
+
+        for (const entry of entries) {
+          const nameBytes = encoder.encode(entry.name);
+          const data = entry.bytes;
+          const crc = crc32(data);
+          const size = data.length;
+
+          const lfh = new Uint8Array(30 + nameBytes.length);
+          const lv = new DataView(lfh.buffer);
+          lv.setUint32(0, 0x04034b50, true);
+          lv.setUint16(4, 20, true);
+          lv.setUint16(6, 0x0800, true);
+          lv.setUint16(8, 0, true);
+          lv.setUint32(14, crc, true);
+          lv.setUint32(18, size, true);
+          lv.setUint32(22, size, true);
+          lv.setUint16(26, nameBytes.length, true);
+          lfh.set(nameBytes, 30);
+
+          const cdh = new Uint8Array(46 + nameBytes.length);
+          const cv = new DataView(cdh.buffer);
+          cv.setUint32(0, 0x02014b50, true);
+          cv.setUint16(4, 20, true);
+          cv.setUint16(6, 20, true);
+          cv.setUint16(8, 0x0800, true);
+          cv.setUint16(10, 0, true);
+          cv.setUint32(16, crc, true);
+          cv.setUint32(20, size, true);
+          cv.setUint32(24, size, true);
+          cv.setUint16(28, nameBytes.length, true);
+          cv.setUint32(42, offset, true);
+          cdh.set(nameBytes, 46);
+
+          localParts.push(lfh, data);
+          centralParts.push(cdh);
+          offset += lfh.length + size;
+        }
+
+        const cdSize = centralParts.reduce((s, p) => s + p.length, 0);
+        const eocd = new Uint8Array(22);
+        const ev = new DataView(eocd.buffer);
+        ev.setUint32(0, 0x06054b50, true);
+        ev.setUint16(8, entries.length, true);
+        ev.setUint16(10, entries.length, true);
+        ev.setUint32(12, cdSize, true);
+        ev.setUint32(16, offset, true);
+
+        return new Blob([...localParts, ...centralParts, eocd], { type: "application/zip" });
+      }
 
       document.getElementById("btnSaveGif").addEventListener("click", async () => {
         const btn = document.getElementById("btnSaveGif");
+        const bulkBtn = document.getElementById("btnBulkGif");
         if (btn.disabled) return;
         btn.disabled = true;
+        bulkBtn.disabled = true;
         const wasPaused = animPaused;
         const savedTime = simTime;
         animPaused = true;
         isCapturingGif = true;
 
         try {
-          const anim = targetConfig.animation || {};
-          const mode = anim.mode || "none";
-          const spd = anim.speed || 1;
-          let cycleDur = 1.2;
-          if (mode === "walk") cycleDur = (2 * Math.PI) / (4.5 * spd);
-          else if (mode === "run") cycleDur = (2 * Math.PI) / (8.4 * spd);
-          else if (mode === "laugh") cycleDur = (2 * Math.PI) / (5.75 * spd);
-          else if (mode === "breathe") cycleDur = (2 * Math.PI) / (2.2 * spd);
-          else if (mode === "wave") cycleDur = (2 * Math.PI) / (3.4 * spd);
-          else if (mode === "lookAround") cycleDur = (2 * Math.PI) / (1.25 * spd);
-          else if (mode === "jump") cycleDur = (2 * Math.PI) / (4.5 * spd);
-          else if (mode === "rageShake") cycleDur = 0.8;
-          else if (mode === "customKeyframes" && Array.isArray(anim.keyframes) && anim.keyframes.length >= 2) {
-            const maxT = Math.max(...anim.keyframes.map(k => k.time || 0));
-            cycleDur = (maxT || 1) / spd;
-          }
-
-          const fps = 18;
-          const totalFrames = Math.round(clamp(cycleDur * fps, 12, 50));
-          const delayCs = Math.max(3, Math.round((cycleDur / totalFrames) * 100));
+          const { mode, cycleDur, totalFrames, delayCs } = getGifCycleSpec(targetConfig);
           const W = 312, H = 400;
           const canvas = document.createElement("canvas");
           canvas.width = W; canvas.height = H;
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
           const frames = [];
 
-          // Warm up spring physics for clean seamless loop
           const char = resolveCharacter(targetConfig);
           const dtStep = cycleDur / totalFrames;
           for (let i = 0; i < totalFrames; i++) {
@@ -2821,8 +3016,7 @@
           for (let i = 0; i < totalFrames; i++) {
             btn.textContent = `GIF ${i + 1}/${totalFrames}`;
             setStatus(`Capturing frame ${i + 1} of ${totalFrames}...`);
-            const t = i * dtStep;
-            const animatedState = applyProceduralAnimation(targetConfig, char, t);
+            const animatedState = applyProceduralAnimation(targetConfig, char, i * dtStep);
             currentEvaluatedState = animatedState;
             const solvedRig = solveRig(animatedState, char, dtStep);
             renderFrame(animatedState, solvedRig, char);
@@ -2831,31 +3025,9 @@
           }
 
           btn.textContent = "Encoding...";
-          setStatus("Encoding GIF with gifenc...");
+          setStatus("Encoding GIF...");
           await new Promise(r => setTimeout(r, 20));
-          let gifBlob;
-          try {
-            let mod;
-            try {
-              mod = await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js");
-            } catch {
-              mod = await import("https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js");
-            }
-            const { GIFEncoder, quantize, applyPalette } = mod;
-            const gif = GIFEncoder();
-            const delayMs = delayCs * 10;
-            for (let i = 0; i < frames.length; i++) {
-              const rgba = frames[i];
-              const palette = quantize(rgba, 256);
-              const index = applyPalette(rgba, palette);
-              gif.writeFrame(index, W, H, { palette, delay: delayMs, repeat: 0 });
-            }
-            gif.finish();
-            gifBlob = new Blob([gif.bytes()], { type: "image/gif" });
-          } catch {
-            setStatus("Offline fallback encoder...");
-            gifBlob = encodeGif89a(frames, W, H, delayCs);
-          }
+          const gifBlob = await encodeFramesToGifBlob(frames, W, H, delayCs);
           const dlUrl = URL.createObjectURL(gifBlob);
           const a = document.createElement("a");
           a.href = dlUrl;
@@ -2872,7 +3044,121 @@
           simTime = savedTime;
           animPaused = wasPaused;
           btn.disabled = false;
+          bulkBtn.disabled = false;
           btn.textContent = "Save GIF";
+        }
+      });
+
+      document.getElementById("btnBulkGif").addEventListener("click", async () => {
+        const bulkBtn = document.getElementById("btnBulkGif");
+        const saveBtn = document.getElementById("btnSaveGif");
+        if (bulkBtn.disabled) return;
+        bulkBtn.disabled = true;
+        saveBtn.disabled = true;
+        const wasPaused = animPaused;
+        const savedTime = simTime;
+        const savedSpring = deepClone(springState);
+        animPaused = true;
+        isCapturingGif = true;
+
+        let pool = null;
+        try {
+          const presetNames = Object.keys(PRESETS);
+          const W = 312, H = 400;
+          const char = resolveCharacter(targetConfig);
+
+          // 1. Capture SVG XML frames for all presets quickly on main thread
+          const captured = [];
+          for (let idx = 0; idx < presetNames.length; idx++) {
+            const name = presetNames[idx];
+            bulkBtn.textContent = `Snap ${idx + 1}/${presetNames.length}`;
+            setStatus(`Capturing pose "${name}" (${idx + 1}/${presetNames.length})...`);
+            const poseCfg = deepClone(PRESETS[name]);
+            poseCfg.character = char.id;
+            if (targetConfig.characterOverrides && Object.keys(targetConfig.characterOverrides).length > 0) {
+              poseCfg.characterOverrides = deepClone(targetConfig.characterOverrides);
+            }
+            springState.hairLagX = springState.hairLagY = springState.hairVelX = springState.hairVelY = 0;
+            springState.beretLagY = springState.beretVelY = springState.apronSway = springState.apronVel = 0;
+            const spec = serializePoseSvgFrames(poseCfg, char);
+            captured.push({ name, ...spec });
+            await new Promise(r => setTimeout(r, 0));
+          }
+
+          // 2. Rasterize all poses in parallel
+          bulkBtn.textContent = "Rasterizing...";
+          setStatus(`Rasterizing ${captured.length} poses in parallel...`);
+          const rasterized = await Promise.all(
+            captured.map(async (item) => ({
+              name: item.name,
+              delayCs: item.delayCs,
+              frames: await rasterizeXmlFrames(item.xmlFrames, W, H)
+            }))
+          );
+
+          // 3. Encode all GIFs in parallel across Web Worker pool
+          let encodedCount = 0;
+          const zipEntries = [];
+          try {
+            const poolSize = Math.min(presetNames.length, Math.max(2, navigator.hardwareConcurrency || 4));
+            pool = createGifWorkerPool(poolSize);
+            let nextIdx = 0;
+
+            const runWorker = (worker) => new Promise((resolve, reject) => {
+              const dispatchNext = () => {
+                if (nextIdx >= rasterized.length) { resolve(); return; }
+                const jobIdx = nextIdx++;
+                const job = rasterized[jobIdx];
+                const buffers = job.frames.map(fArr => fArr.buffer);
+                worker.onmessage = (ev) => {
+                  if (ev.data.error) { reject(new Error(ev.data.error)); return; }
+                  encodedCount++;
+                  bulkBtn.textContent = `GIFs ${encodedCount}/${rasterized.length}`;
+                  setStatus(`Encoded ${job.name}.gif (${encodedCount}/${rasterized.length}) in parallel...`);
+                  zipEntries[jobIdx] = { name: `${char.id}-${job.name}.gif`, bytes: new Uint8Array(ev.data.bytes) };
+                  dispatchNext();
+                };
+                worker.onerror = (err) => reject(new Error(err.message || "Worker error"));
+                worker.postMessage({ id: jobIdx, buffers, width: W, height: H, delayCs: job.delayCs }, buffers);
+              };
+              dispatchNext();
+            });
+
+            await Promise.all(pool.workers.map(w => runWorker(w)));
+          } catch {
+            // Fallback: main-thread Promise.all encoding if workers are blocked
+            setStatus("Parallel worker fallback encoding...");
+            await Promise.all(rasterized.map(async (job, idx) => {
+              const blob = await encodeFramesToGifBlob(job.frames, W, H, job.delayCs);
+              zipEntries[idx] = { name: `${char.id}-${job.name}.gif`, bytes: new Uint8Array(await blob.arrayBuffer()) };
+              encodedCount++;
+              bulkBtn.textContent = `GIFs ${encodedCount}/${rasterized.length}`;
+            }));
+          }
+
+          // 4. Bundle all GIFs into a ZIP archive and download
+          bulkBtn.textContent = "Zipping...";
+          const zipBlob = buildZipBlob(zipEntries);
+          const zipUrl = URL.createObjectURL(zipBlob);
+          const a = document.createElement("a");
+          a.href = zipUrl;
+          a.download = `${char.id}-all-poses.zip`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(zipUrl), 5000);
+          setStatus(`Saved ${a.download} (${zipEntries.length} GIFs, ${(zipBlob.size / 1024).toFixed(0)} KB)!`);
+        } catch (err) {
+          setStatus("Bulk GIF Error: " + err.message, true);
+        } finally {
+          if (pool) pool.dispose();
+          Object.assign(springState, savedSpring);
+          isCapturingGif = false;
+          simTime = savedTime;
+          animPaused = wasPaused;
+          bulkBtn.disabled = false;
+          saveBtn.disabled = false;
+          bulkBtn.textContent = "Bulk GIF (.zip)";
         }
       });
 applyNewConfig(deepClone(BASE_STATE), false);
