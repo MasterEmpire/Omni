@@ -32,7 +32,7 @@
         } catch {}
       }));
 
-      cachedFontCss = `<style type="text/css">${css.replace(/</g, "<")}</style>`;
+      cachedFontCss = `<style type="text/css">${css.replace(/</g, "\x26lt;")}</style>`;
     } catch {
       cachedFontCss = "";
     }
