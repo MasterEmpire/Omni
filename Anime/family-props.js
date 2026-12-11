@@ -311,7 +311,7 @@
         <rect x="-100" y="-56" width="202" height="26" rx="7" fill="${pal.shade}" stroke="${pal.ink}" stroke-width="2.6" />
         <ellipse cx="-64" cy="-76" rx="24" ry="13" transform="rotate(-18 -64 -76)" fill="${pal.pillow}" stroke="${pal.ink}" stroke-width="2.4" />
       `;
-    }</find> else if (bp.id === "bookshelf") {
+    } else if (bp.id === "bookshelf") {
       const bookCols = ["#C95E52", "#5C8FA8", "#E0A84B", "#6F9E6B", "#8E6B9E"];
       let books = "";
       for (let row = 0; row < 3; row++) {
