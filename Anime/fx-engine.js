@@ -7,10 +7,10 @@
   const { DEG, clamp, lerp, easeInOutCubic, easeOutCubic, easeInCubic, f } = C;
 
   const esc = (str) => String(str ?? "")
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, """);
+    .replace(/&/g, "\x26amp;")
+    .replace(/</g, "\x26lt;")
+    .replace(/>/g, "\x26gt;")
+    .replace(/"/g, "\x26quot;");
 
   // Deterministic pseudo-random helper [0..1]
   function hash01(seed) {
