@@ -607,7 +607,6 @@
       if (!resolved) return;
       const { fam, state: itemState } = resolved;
       const cuedObj = resolved.obj || obj;
-      const uid = obj.id || `obj_${idx}`;
       // 1) CARRY MODE: Snap object's "Hold Me Here" grip point onto parent's hand/seat anchor
       if (obj.attachTo && solvedById[obj.attachTo]) {
         const parent = solvedById[obj.attachTo];
