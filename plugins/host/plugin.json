@@ -1,0 +1,14 @@
+{
+  "id": "host",
+  "name": "Host",
+  "version": "1.0.0",
+  "entryClass": "com.omni.plugin.host.HostPlugin",
+  "description": "High-speed local Hotspot, Wi-Fi & USB file/text sharing server with password protection",
+  "icon": "📡",
+  "permissions": [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.POST_NOTIFICATIONS"
+  ]
+}
