@@ -29,7 +29,7 @@
             {
               id: "student_sleep", family: "character", character: "student", preset: "lying",
               attachTo: "bed_1", attachSlot: "lying",
-              root: { scale: 0.82 },
+              root: { scale: 0.56 },
               z: 2
             }
           ]
@@ -82,13 +82,15 @@
           ],
           scene: { showGroundLine: true, groundY: 444 },
           objects: [
+            { id: "bench_despair", family: "prop", blueprint: "bench", preset: "calm", root: { x: 195, y: 444, scale: 0.90 }, z: 1 },
             {
               id: "student_despair", family: "character", character: "student", preset: "sitting",
+              attachTo: "bench_despair", attachSlot: "seat",
               torso: { lean: 8 }, head: { tilt: 8, pitch: -0.2 },
               face: { browAnger: -0.5, mouthCurve: -0.85, eyeSquint: 0.8, sweatDrops: 1.0 },
               armL: { shoulderAngle: 118, elbowAngle: -124, handPose: "fist" },
               armR: { shoulderAngle: 62, elbowAngle: 124, handPose: "fist" },
-              root: { x: 195, y: 350, scale: 0.84 }, z: 2
+              root: { scale: 0.82 }, z: 2
             },
             {
               id: "exam_paper", family: "explainer", blueprint: "board", preset: "static",
@@ -175,13 +177,13 @@
             {
               id: "three_parts", family: "explainer", blueprint: "kitbash", preset: "pop",
               enter: { type: "pop", delay: 2.6, duration: 0.45 },
-              behaviors: [{ type: "highlightBox", width: 145, height: 60, color: "#5CE1E6" }],
-              root: { x: 235, y: 220, scale: 0.95 },
+              behaviors: [{ type: "highlightBox", width: 204, height: 54, color: "#5CE1E6" }],
+              root: { x: 245, y: 220, scale: 0.85 },
               content: {
                 parts: [
-                  { shape: "box", x: -44, y: 0, w: 36, h: 32, color: "#F2C864", label: "Sensations" },
-                  { shape: "box", x: 0, y: 0, w: 32, h: 32, color: "#6BB5CA", label: "Feelings" },
-                  { shape: "box", x: 42, y: 0, w: 32, h: 32, color: "#E38B96", label: "Images" }
+                  { shape: "box", x: -66, y: 0, w: 62, h: 32, color: "#F2C864", label: "Sensations", fontSize: 10 },
+                  { shape: "box", x: 0, y: 0, w: 56, h: 32, color: "#6BB5CA", label: "Feelings", fontSize: 10 },
+                  { shape: "box", x: 66, y: 0, w: 56, h: 32, color: "#E38B96", label: "Images", fontSize: 10 }
                 ]
               }, z: 4
             }
@@ -207,7 +209,7 @@
             {
               id: "student_examinee", family: "character", character: "student", preset: "sitting",
               attachTo: "bench_introspect", attachSlot: "seat",
-              cues: [{ at: 2.6, patch: { preset: "lookAround" }, tween: 0.3 }],
+              cues: [{ at: 2.6, patch: { animation: { mode: "lookAround", speed: 1.0, intensity: 1.0 } }, tween: 0.3 }],
               root: { scale: 0.82 }, z: 2
             },
             {
@@ -278,7 +280,7 @@
           objects: [
             {
               id: "scattered_notes", family: "explainer", blueprint: "icon", preset: "float",
-              exit: { type: "fade", duration: 0.3 },
+              cues: [{ at: 2.65, patch: { opacity: 0 }, tween: 0.25 }],
               behaviors: [{ type: "orbit", cx: 195, cy: 195, rx: 78, ry: 45, speed: 1.5, convergeAt: 2.2, convergeDuration: 0.6 }],
               root: { x: 195, y: 195, scale: 0.85 },
               content: { iconType: "music_note" }, z: 2
@@ -434,25 +436,25 @@
           objects: [
             {
               id: "student_box_body", family: "character", character: "student", preset: "idle",
-              clipBottomY: 310,
-              root: { x: 195, y: 344, scale: 0.84 }, z: 1
+              clipBottomY: 262,
+              root: { x: 195, y: 266, scale: 0.80 }, z: 1
             },
             {
               id: "black_box_prop", family: "prop", blueprint: "black_box", preset: "calm",
               enter: { type: "drop", duration: 0.55 },
               props: { label: "BLACK BOX" },
-              root: { x: 195, y: 346, scale: 1.08 }, z: 3
+              root: { x: 195, y: 400, scale: 1.05 }, z: 3
             },
             {
               id: "input_arrow", family: "explainer", blueprint: "arrow", preset: "pulse",
               enter: { type: "slideRight", delay: 0.5, duration: 0.4 },
-              root: { x: 66, y: 268, scale: 0.76 },
+              root: { x: 66, y: 326, scale: 0.76 },
               content: { arrowDir: "right", text: "INPUT (አካባቢ)" }, z: 4
             },
             {
               id: "output_arrow", family: "explainer", blueprint: "arrow", preset: "pulse",
               enter: { type: "slideRight", delay: 1.1, duration: 0.4 },
-              root: { x: 324, y: 268, scale: 0.76 },
+              root: { x: 324, y: 326, scale: 0.76 },
               content: { arrowDir: "right", text: "OUTPUT (መተኛት)" }, z: 4
             }
           ]
@@ -520,14 +522,14 @@
             },
             {
               id: "neg_bubble", family: "explainer", blueprint: "bubble", preset: "float",
-              cues: [{ at: 2.6, patch: { opacity: 0 } }, { at: 2.7, patch: { content: { text: " " } } }],
+              cues: [{ at: 3.15, patch: { opacity: 0 }, tween: 0.2 }],
               behaviors: [{ type: "slashX", at: 2.4, size: 28, color: "#E8544A" }],
               root: { x: 275, y: 135, scale: 0.84 },
               content: { text: "እኔ አልችልም!", bubbleStyle: "thought", tailDir: "left", bgColor: "#FFD9DC" }, z: 4
             },
             {
               id: "pos_bubble", family: "explainer", blueprint: "bubble", preset: "pop",
-              enter: { type: "pop", delay: 3.1, duration: 0.4 },
+              enter: { type: "pop", delay: 3.3, duration: 0.4 },
               root: { x: 275, y: 135, scale: 0.90 },
               content: { text: "እንደገና እሞክራለሁ!", bubbleStyle: "shout", bgColor: "#D8F5DC" }, z: 5
             }
@@ -645,43 +647,49 @@
             {
               id: "hero_unified", family: "character", character: "student", preset: "triumph",
               behaviors: [{ type: "pulseGlow", color: "#F5C85C", r: 76, intensity: 0.75 }],
-              root: { x: 195, y: 316, scale: 0.95 }, z: 3
+              root: { x: 195, y: 342, scale: 0.86 }, z: 3
             },
             {
               id: "orb_pd", family: "explainer", blueprint: "icon", preset: "static",
-              behaviors: [{ type: "orbit", cx: 195, cy: 260, rx: 125, ry: 90, speed: 1.1, startAngle: 0, convergeAt: 4.8, convergeDuration: 0.9 }],
-              root: { x: 195, y: 260, scale: 0.62 }, content: { iconType: "lock" }, z: 4
+              cues: [{ at: 5.55, patch: { opacity: 0 }, tween: 0.3 }],
+              behaviors: [{ type: "orbit", cx: 195, cy: 265, rx: 125, ry: 90, speed: 1.1, startAngle: 0, convergeAt: 4.8, convergeDuration: 0.85 }],
+              root: { x: 195, y: 265, scale: 0.62 }, content: { iconType: "lock" }, z: 4
             },
             {
               id: "orb_beh", family: "explainer", blueprint: "icon", preset: "static",
-              behaviors: [{ type: "orbit", cx: 195, cy: 260, rx: 125, ry: 90, speed: 1.1, startAngle: 60, convergeAt: 4.8, convergeDuration: 0.9 }],
-              root: { x: 195, y: 260, scale: 0.62 }, content: { iconType: "target" }, z: 4
+              cues: [{ at: 5.55, patch: { opacity: 0 }, tween: 0.3 }],
+              behaviors: [{ type: "orbit", cx: 195, cy: 265, rx: 125, ry: 90, speed: 1.1, startAngle: 60, convergeAt: 4.8, convergeDuration: 0.85 }],
+              root: { x: 195, y: 265, scale: 0.62 }, content: { iconType: "target" }, z: 4
             },
             {
               id: "orb_hum", family: "explainer", blueprint: "icon", preset: "static",
-              behaviors: [{ type: "orbit", cx: 195, cy: 260, rx: 125, ry: 90, speed: 1.1, startAngle: 120, convergeAt: 4.8, convergeDuration: 0.9 }],
-              root: { x: 195, y: 260, scale: 0.62 }, content: { iconType: "trophy" }, z: 4
+              cues: [{ at: 5.55, patch: { opacity: 0 }, tween: 0.3 }],
+              behaviors: [{ type: "orbit", cx: 195, cy: 265, rx: 125, ry: 90, speed: 1.1, startAngle: 120, convergeAt: 4.8, convergeDuration: 0.85 }],
+              root: { x: 195, y: 265, scale: 0.62 }, content: { iconType: "trophy" }, z: 4
             },
             {
               id: "orb_cog", family: "explainer", blueprint: "icon", preset: "static",
-              behaviors: [{ type: "orbit", cx: 195, cy: 260, rx: 125, ry: 90, speed: 1.1, startAngle: 180, convergeAt: 4.8, convergeDuration: 0.9 }],
-              root: { x: 195, y: 260, scale: 0.62 }, content: { iconType: "gear" }, z: 4
+              cues: [{ at: 5.55, patch: { opacity: 0 }, tween: 0.3 }],
+              behaviors: [{ type: "orbit", cx: 195, cy: 265, rx: 125, ry: 90, speed: 1.1, startAngle: 180, convergeAt: 4.8, convergeDuration: 0.85 }],
+              root: { x: 195, y: 265, scale: 0.62 }, content: { iconType: "gear" }, z: 4
             },
             {
               id: "orb_bio", family: "explainer", blueprint: "icon", preset: "static",
-              behaviors: [{ type: "orbit", cx: 195, cy: 260, rx: 125, ry: 90, speed: 1.1, startAngle: 240, convergeAt: 4.8, convergeDuration: 0.9 }],
-              root: { x: 195, y: 260, scale: 0.62 }, content: { iconType: "dna" }, z: 4
+              cues: [{ at: 5.55, patch: { opacity: 0 }, tween: 0.3 }],
+              behaviors: [{ type: "orbit", cx: 195, cy: 265, rx: 125, ry: 90, speed: 1.1, startAngle: 240, convergeAt: 4.8, convergeDuration: 0.85 }],
+              root: { x: 195, y: 265, scale: 0.62 }, content: { iconType: "dna" }, z: 4
             },
             {
               id: "orb_soc", family: "explainer", blueprint: "icon", preset: "static",
-              behaviors: [{ type: "orbit", cx: 195, cy: 260, rx: 125, ry: 90, speed: 1.1, startAngle: 300, convergeAt: 4.8, convergeDuration: 0.9 }],
-              root: { x: 195, y: 260, scale: 0.62 }, content: { iconType: "earth" }, z: 4
+              cues: [{ at: 5.55, patch: { opacity: 0 }, tween: 0.3 }],
+              behaviors: [{ type: "orbit", cx: 195, cy: 265, rx: 125, ry: 90, speed: 1.1, startAngle: 300, convergeAt: 4.8, convergeDuration: 0.85 }],
+              root: { x: 195, y: 265, scale: 0.62 }, content: { iconType: "earth" }, z: 4
             },
             {
               id: "psi_climax", family: "explainer", blueprint: "icon", preset: "pop",
               enter: { type: "pop", delay: 5.6, duration: 0.45 },
               behaviors: [{ type: "pulseGlow", color: "#FFFFFF", r: 72, intensity: 0.95 }],
-              root: { x: 195, y: 130, scale: 1.35 },
+              root: { x: 195, y: 112, scale: 1.12 },
               content: { iconType: "psi", color: "#FFFFFF" }, z: 5
             }
           ]
