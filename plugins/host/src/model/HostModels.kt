@@ -54,5 +54,15 @@ data class HostUiState(
     val texts: List<SharedTextItem> = emptyList(),
     val sharedFiles: List<SharedFileItem> = emptyList(),
     val receivedFiles: List<ReceivedFileItem> = emptyList(),
-    val statusError: String? = null
+    val statusError: String? = null,
+    val screenMirrorActive: Boolean = false,
+    val screenPasswordEnabled: Boolean = true,
+    val screenPassword: String = "839214",
+    val screenControlEnabled: Boolean = true,
+    val screenFps: Int = 15,
+    val screenQuality: Int = 65,
+    val screenMaxWidth: Int = 720,
+    val screenViewersCount: Int = 0,
+    val screenActualFps: Int = 0,
+    val accessibilityActive: Boolean = false
 )
