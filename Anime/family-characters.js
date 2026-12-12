@@ -561,13 +561,14 @@
       const strideScale = absBT > 1 ? lerp(1, 0.12, clamp(absBT - 1, 0, 1)) : 1;
       const strideX = Math.min(44 * amp, legReach * 0.36) * strideScale;
       const lift = Math.min(25 * amp, legReach * 0.21) * lerp(1, 0.45, backWalkBlend);
-      const drop = (1 - Math.cos(w * 2)) * 2.8 * amp;
+      const drop = (1 - Math.cos(w * 2)) * (backWalkBlend > 0.45 ? 1.1 : 2.8) * amp;
 
       const hipOffsetY = 18 * sc;
-      const floorAnkleY = ctx.scene?.showGroundLine || s.scene?.showGroundLine
+      const lockGround = !anim.useRootY && (ctx.scene?.showGroundLine || s.scene?.showGroundLine);
+      const floorAnkleY = lockGround
         ? ((ctx.scene?.groundY ?? s.scene?.groundY ?? 444) - 19.5 * sc)
-        : (s.root.y + hipOffsetY + legReach * baseExt);
-      s.root.y = (floorAnkleY - hipOffsetY - legReach * baseExt) + drop;
+        : (base.root.y + hipOffsetY + legReach * baseExt);
+      s.root.y = (anim.useRootY ? base.root.y : (floorAnkleY - hipOffsetY - legReach * baseExt)) + drop;
 
       s.torso.lean += Math.sin(w * 2) * 1.2 * amp;
       s.torso.turn = normalizeTurn(baseTurn + Math.sin(w) * (0.06 * (1 - backWalkBlend * 0.65)) * amp);
@@ -579,25 +580,45 @@
       const frontEquiv = absBT > 1 ? (baseTurn >= 0 ? 2 - baseTurn : -2 - baseTurn) : baseTurn;
       const strideCenter = s.root.x + frontEquiv * 10 * sc;
 
-      const calcWalkLeg = (sinV, cosV, xBias) => {
-        const heelStrike = Math.max(0, (sinV - 0.50) / 0.50);
-        const toeOff = Math.max(0, (-sinV - 0.50) / 0.50);
-        const pitchClearance = (heelStrike * 3.2 * sc + toeOff * 6.5 * sc) * lerp(1, 0.4, backWalkBlend);
-        const swingLift = cosV > 0 ? Math.pow(cosV, 1.35) * lift : 0;
-        const footAngle = cosV > 0
-          ? (-sinV * 12 + cosV * 4) * dirSign * (1 - backWalkBlend * 0.85)
-          : (-heelStrike * 13 + toeOff * 16) * dirSign * (1 - backWalkBlend * 0.85);
-        return { x: strideCenter + xBias + sinV * strideX * dirSign, y: floorAnkleY - (swingLift + pitchClearance), footAngle };
-      };
+      if (backWalkBlend > 0.45) {
+        const lLift = Math.pow(Math.max(0, lSin), 1.15);
+        const rLift = Math.pow(Math.max(0, rSin), 1.15);
+        s.root.rotation += Math.cos(w) * 1.4 * amp;
 
-      const footSideBias = Math.cos(baseTurn * 90 * DEG) * lerp(5, 13, backWalkBlend) * sc;
-      const legLKin = calcWalkLeg(lSin, lCos, -footSideBias);
-      s.legL.mode = "ik"; s.legL.flipKnee = backWalkBlend > 0.5 ? false : dirSign < 0;
-      s.legL.targetX = legLKin.x; s.legL.targetY = legLKin.y; s.legL.footAngle = legLKin.footAngle;
+        s.legL.mode = "fk";
+        s.legL.hipAngle = 92;
+        s.legL.kneeAngle = 0;
+        s.legL.thighLen = char.proportions.thighLen * (1 - lLift * 0.22 * amp);
+        s.legL.shinLen = char.proportions.shinLen * (1 - lLift * 0.16 * amp);
+        s.legL.footAngle = lLift * 6;
 
-      const legRKin = calcWalkLeg(rSin, rCos, footSideBias);
-      s.legR.mode = "ik"; s.legR.flipKnee = backWalkBlend > 0.5 ? true : dirSign < 0;
-      s.legR.targetX = legRKin.x; s.legR.targetY = legRKin.y; s.legR.footAngle = legRKin.footAngle;
+        s.legR.mode = "fk";
+        s.legR.hipAngle = 88;
+        s.legR.kneeAngle = 0;
+        s.legR.thighLen = char.proportions.thighLen * (1 - rLift * 0.22 * amp);
+        s.legR.shinLen = char.proportions.shinLen * (1 - rLift * 0.16 * amp);
+        s.legR.footAngle = -rLift * 6;
+      } else {
+        const calcWalkLeg = (sinV, cosV, xBias) => {
+          const heelStrike = Math.max(0, (sinV - 0.50) / 0.50);
+          const toeOff = Math.max(0, (-sinV - 0.50) / 0.50);
+          const pitchClearance = (heelStrike * 3.2 * sc + toeOff * 6.5 * sc) * lerp(1, 0.4, backWalkBlend);
+          const swingLift = cosV > 0 ? Math.pow(cosV, 1.35) * lift : 0;
+          const footAngle = cosV > 0
+            ? (-sinV * 12 + cosV * 4) * dirSign * (1 - backWalkBlend * 0.85)
+            : (-heelStrike * 13 + toeOff * 16) * dirSign * (1 - backWalkBlend * 0.85);
+          return { x: strideCenter + xBias + sinV * strideX * dirSign, y: floorAnkleY - (swingLift + pitchClearance), footAngle };
+        };
+
+        const footSideBias = Math.cos(baseTurn * 90 * DEG) * lerp(5, 13, backWalkBlend) * sc;
+        const legLKin = calcWalkLeg(lSin, lCos, -footSideBias);
+        s.legL.mode = "ik"; s.legL.flipKnee = dirSign < 0;
+        s.legL.targetX = legLKin.x; s.legL.targetY = legLKin.y; s.legL.footAngle = legLKin.footAngle;
+
+        const legRKin = calcWalkLeg(rSin, rCos, footSideBias);
+        s.legR.mode = "ik"; s.legR.flipKnee = dirSign < 0;
+        s.legR.targetX = legRKin.x; s.legR.targetY = legRKin.y; s.legR.footAngle = legRKin.footAngle;
+      }
 
       const armSwingScale = lerp(1, 0.22, backWalkBlend);
       s.armL.mode = "fk";
