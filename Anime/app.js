@@ -450,8 +450,13 @@
             if (item.path.startsWith("armR.")) targetConfig.armR.mode = "fk";
             if (item.path.startsWith("legL.")) targetConfig.legL.mode = "fk";
             if (item.path.startsWith("legR.")) targetConfig.legR.mode = "fk";
+            if (item.path === "torso.turn" && targetConfig.head) {
+              const prevT = getByPath(targetConfig, "torso.turn") ?? 0;
+              targetConfig.head.turn = Number(clamp((targetConfig.head.turn ?? 0) + (num - prevT), -2, 2).toFixed(2));
+            }
           }
           setByPath(targetConfig, item.path, num);
+          syncSlidersFromConfig(targetConfig);
           tweenDurationMs = 0;
           syncTextareaFromConfig(targetConfig);
         });
@@ -1281,7 +1286,12 @@
         targetConfig.head.pitch = Number(clamp(dragStart.headPitch - dyScreen * 0.015, -1, 1).toFixed(2));
       }
     } else if (activeDragHandle === "torso" && targetConfig.torso) {
-      targetConfig.torso.turn = Number(clamp(dragStart.torsoTurn + dxScreen * 0.014, -2, 2).toFixed(2));
+      const prevT = targetConfig.torso.turn ?? 0;
+      const nextT = Number(clamp(dragStart.torsoTurn + dxScreen * 0.014, -2, 2).toFixed(2));
+      targetConfig.torso.turn = nextT;
+      if (targetConfig.head) {
+        targetConfig.head.turn = Number(clamp((targetConfig.head.turn ?? 0) + (nextT - prevT), -2, 2).toFixed(2));
+      }
       targetConfig.torso.lean = Math.round(clamp(dragStart.torsoLean + dxScreen * 0.25 - dyScreen * 0.2, -45, 45));
     } else if (activeDragHandle === "root") {
       const pt = clientToWorld(e.clientX, e.clientY);
