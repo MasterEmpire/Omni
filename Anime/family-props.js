@@ -129,19 +129,25 @@
     const sc = state.root.scale ?? 1;
     const rot = state.root.rotation ?? 0;
     const flip = state.root.flipX ? -1 : 1;
+    const pr = state.props || {};
+    const bedW = clamp(pr.bedLength || 220, 180, 380);
+    const halfW = bedW * 0.5;
     const g = state.grip || { x: 0, y: -48 };
     const pt = C.rotatePt({ x: (g.x || 0) * sc * flip, y: (g.y || 0) * sc }, rot, { x: 0, y: 0 });
     const seatLocal = bp?.id === "couch"
       ? { x: -4, y: -80 }
       : (bp?.id === "dorm_bed" ? { x: 0, y: -74 } : { x: -6, y: -88 });
     const sPt = C.rotatePt({ x: seatLocal.x * sc * flip, y: seatLocal.y * sc }, rot, { x: 0, y: 0 });
+    const sleeperUpper = pr._sleeperUpper ?? (115 * sc);
+    const lyingLocalX = (-halfW + 34) + (sleeperUpper / Math.max(0.2, sc));
     const lyingPt = bp?.id === "dorm_bed"
-      ? C.rotatePt({ x: 42 * sc * flip, y: -58 * sc }, rot, { x: 0, y: 0 })
+      ? C.rotatePt({ x: lyingLocalX * sc * flip, y: -58 * sc }, rot, { x: 0, y: 0 })
       : sPt;
     return {
       rootPos: { x: state.root.x, y: state.root.y },
       scale: sc,
       rotation: rot,
+      bedW,
       anchors: {
         grip: { x: state.root.x + pt.x, y: state.root.y + pt.y, angle: rot, scale: sc },
         seat: { x: state.root.x + sPt.x, y: state.root.y + sPt.y, angle: rot },
@@ -235,18 +241,23 @@
       `;
     } else if (bp.id === "dorm_bed") {
       const bCol = pr.blanketColor || pal.blanket;
+      const bedW = solved.bedW || 220;
+      const halfW = bedW * 0.5;
+      const hasSleeper = Boolean(pr._hasSleeper);
       inner = `
-        <!-- Bed legs & frame -->
-        <rect x="-106" y="-82" width="14" height="82" rx="3" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
-        <rect x="92" y="-52" width="12" height="52" rx="3" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
+        <!-- Bed legs & frame (dynamically sized to sleeper) -->
+        <rect x="${f(-halfW - 12)}" y="-86" width="14" height="86" rx="3" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
+        <rect x="${f(halfW - 2)}" y="-56" width="12" height="56" rx="3" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
         <!-- Mattress & Pillow -->
-        <rect x="-94" y="-46" width="188" height="22" rx="4" fill="${pal.mattress}" stroke="${pal.ink}" stroke-width="2.6" />
-        <ellipse cx="-68" cy="-53" rx="22" ry="9" fill="${pal.pillow}" stroke="${pal.ink}" stroke-width="2.4" />
-        <!-- Blankets -->
-        <path d="M -40 -50 C -10 -56, 55 -56, 94 -48 L 94 -20 L -44 -20 Z" fill="${bCol}" stroke="${pal.ink}" stroke-width="2.7" stroke-linejoin="round" />
-        <path d="M -42 -48 C -26 -44, -22 -30, -28 -20 L -44 -20 Z" fill="${pal.blanketShade}" opacity="0.65" />
-        <!-- Side plank -->
-        <rect x="-98" y="-26" width="196" height="13" rx="2" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
+        <rect x="${f(-halfW)}" y="-46" width="${f(bedW)}" height="22" rx="4" fill="${pal.mattress}" stroke="${pal.ink}" stroke-width="2.6" />
+        <ellipse cx="${f(-halfW + 34)}" cy="-53" rx="26" ry="10" fill="${pal.pillow}" stroke="${pal.ink}" stroke-width="2.4" />
+        ${!hasSleeper ? `
+          <path d="M ${f(-halfW + 72)} -50 C ${f(-halfW + 105)} -56, ${f(halfW - 35)} -56, ${f(halfW)} -48 L ${f(halfW)} -20 L ${f(-halfW + 68)} -20 Z" fill="${bCol}" stroke="${pal.ink}" stroke-width="2.7" stroke-linejoin="round" />
+          <path d="M ${f(-halfW + 70)} -48 C ${f(-halfW + 84)} -44, ${f(-halfW + 88)} -30, ${f(-halfW + 82)} -20 L ${f(-halfW + 68)} -20 Z" fill="${pal.blanketShade}" opacity="0.65" />
+          <rect x="${f(-halfW - 4)}" y="-26" width="${f(bedW + 8)}" height="13" rx="2" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
+        ` : `
+          <rect x="${f(-halfW - 4)}" y="-26" width="${f(bedW + 8)}" height="13" rx="2" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
+        `}
       `;
     } else if (bp.id === "desk") {
       const cone = light > 0.2 ? `<polygon points="-50,-116 -24,-116 14,-74 -84,-74" fill="${pal.glow}" opacity="${f(light * 0.36)}" filter="url(#softWash)" />` : "";
@@ -349,6 +360,32 @@
     `;
   }
 
+  function renderCoverCap(solved, state, bp, slot) {
+    if (bp?.id !== "dorm_bed" || slot !== "lying") return "";
+    const s = solved.scale;
+    const flip = state.root.flipX ? -1 : 1;
+    const pal = bp.palette;
+    const pr = state.props || {};
+    const bCol = pr.blanketColor || pal.blanket;
+    const bedW = solved.bedW || 220;
+    const halfW = bedW * 0.5;
+    const coverStart = -halfW + 78;
+    const midX = (coverStart + halfW) * 0.5;
+    return `
+      <g transform="translate(${f(solved.rootPos.x)}, ${f(solved.rootPos.y)}) rotate(${f(solved.rotation)}) scale(${f(s * flip)}, ${f(s)})" filter="url(#inkBleed)">
+        <!-- Cozy tucked blanket draped over sleeper's torso & legs -->
+        <path d="M ${f(coverStart)} -68 C ${f(coverStart + 36)} -74, ${f(midX + 24)} -72, ${f(halfW)} -52 L ${f(halfW)} -20 L ${f(coverStart - 4)} -20 C ${f(coverStart - 8)} -38, ${f(coverStart - 6)} -56, ${f(coverStart)} -68 Z"
+              fill="${bCol}" stroke="${pal.ink}" stroke-width="2.7" stroke-linejoin="round" />
+        <!-- Folded top edge & soft fabric creases -->
+        <path d="M ${f(coverStart)} -68 C ${f(coverStart + 10)} -54, ${f(coverStart + 12)} -36, ${f(coverStart + 6)} -20 L ${f(coverStart - 4)} -20 C ${f(coverStart - 8)} -38, ${f(coverStart - 6)} -56, ${f(coverStart)} -68 Z"
+              fill="${pal.blanketShade}" opacity="0.7" />
+        <path d="M ${f(coverStart + 28)} -44 Q ${f(midX)} -52 ${f(halfW - 22)} -38" fill="none" stroke="${pal.ink}" stroke-width="1.8" opacity="0.32" stroke-linecap="round" />
+        <!-- Front bed side rail over blanket bottom -->
+        <rect x="${f(-halfW - 4)}" y="-26" width="${f(bedW + 8)}" height="13" rx="2" fill="${pal.frame}" stroke="${pal.ink}" stroke-width="2.8" />
+      </g>
+    `;
+  }
+
   function renderOverlay(solved) {
     return `<circle class="ik-handle" data-handle="root" cx="${f(solved.rootPos.x)}" cy="${f(solved.rootPos.y)}" r="8" fill="#6ec486" stroke="#181715" stroke-width="2" />`;
   }
@@ -395,6 +432,7 @@
     getDefaultGrip,
     solve,
     render,
+    renderCoverCap,
     renderOverlay,
     getCycleSpec
   });
