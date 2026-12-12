@@ -18,7 +18,20 @@
     return easeInOutCubic(u);
   }
 
-  function deepClone(obj) { return JSON.parse(JSON.stringify(obj)); }
+  function deepClone(obj) {
+    if (obj === null || typeof obj !== "object") return obj;
+    if (Array.isArray(obj)) {
+      const len = obj.length;
+      const arr = new Array(len);
+      for (let i = 0; i < len; i++) arr[i] = deepClone(obj[i]);
+      return arr;
+    }
+    const out = {};
+    for (const k in obj) {
+      if (Object.prototype.hasOwnProperty.call(obj, k)) out[k] = deepClone(obj[k]);
+    }
+    return out;
+  }
 
   function deepMerge(target, source) {
     const out = deepClone(target);
@@ -180,6 +193,7 @@
   // MULTILINGUAL PIXEL-ACCURATE TEXT WRAPPER (ETHIOPIC / LATIN / MIXED)
   // =========================================================================
   let measureCtx = null;
+  const textWrapCache = new Map();
   function getMeasureCtx() {
     if (!measureCtx) {
       const c = document.createElement("canvas");
@@ -191,6 +205,14 @@
   function wrapTextCanvas(text, maxPx = 175, fontCss = "700 13px 'Noto Sans Ethiopic', Inter, sans-serif", maxLines = 4) {
     const raw = String(text ?? "").trim();
     if (!raw) return [""];
+    const cacheKey = `${raw}|${maxPx}|${fontCss}|${maxLines}`;
+    const cached = textWrapCache.get(cacheKey);
+    if (cached) return cached;
+    const finish = (res) => {
+      if (textWrapCache.size > 350) textWrapCache.clear();
+      textWrapCache.set(cacheKey, res);
+      return res;
+    };
     const ctx = getMeasureCtx();
     ctx.font = fontCss;
     const words = raw.split(/\s+/);
@@ -214,7 +236,7 @@
               trimmed = trimmed.slice(0, -1);
             }
             lines.push(trimmed + "…");
-            return lines;
+            return finish(lines);
           }
           pushOrEllipsize(cur);
           cur = w;
@@ -225,7 +247,7 @@
             if (ctx.measureText(slice + ch).width > maxPx && slice.length > 0) {
               pushOrEllipsize(slice);
               slice = ch;
-              if (lines.length >= maxLines) return lines;
+              if (lines.length >= maxLines) return finish(lines);
             } else {
               slice += ch;
             }
@@ -235,7 +257,7 @@
       }
     }
     if (cur && lines.length < maxLines) lines.push(cur);
-    return lines.length > 0 ? lines : [""];
+    return finish(lines.length > 0 ? lines : [""]);
   }
 
   // =========================================================================
