@@ -6,18 +6,35 @@
 
   let cachedFontCss = null;
 
+  async function fetchWithTimeout(url, ms = 2500) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      return await fetch(url, { signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function importWithTimeout(url, ms = 2500) {
+    return Promise.race([
+      import(url),
+      new Promise((_, rej) => setTimeout(() => rej(new Error(`CDN import timeout (${ms}ms): ${url}`)), ms))
+    ]);
+  }
+
   async function getEmbeddedFontStyleTag() {
     if (cachedFontCss !== null) return cachedFontCss;
     try {
       const cssUrl = "https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=Noto+Sans+Ethiopic:wght@400;600;700;800&family=Noto+Serif+Ethiopic:wght@600;700&display=swap";
-      const res = await fetch(cssUrl);
-      if (!res.ok) throw new Error("Font CSS fetch failed");
+      const res = await fetchWithTimeout(cssUrl, 2500);
+      if (!res.ok) throw new Error(`Font CSS HTTP ${res.status}`);
       let css = await res.text();
       const urls = [...new Set([...css.matchAll(/url\((https:\/\/[^)]+)\)/g)].map(m => m[1]))].slice(0, 10);
 
       await Promise.all(urls.map(async (u) => {
         try {
-          const fRes = await fetch(u);
+          const fRes = await fetchWithTimeout(u, 2500);
           if (!fRes.ok) return;
           const buf = await fRes.arrayBuffer();
           const bytes = new Uint8Array(buf);
@@ -45,7 +62,10 @@
       .replace(/<rect\b[^>]*paperGrain[^>]*>(?:<\/rect>)?/gi, "");
 
     if (fastMode) {
-      xml = xml.replace(/\sfilter="url\(#(?:inkBleed|pencilTooth|paperGrain)\)"/gi, "");
+      xml = xml.replace(/\sfilter="url\(#(?:inkBleed|pencilTooth|paperGrain|softWash|neonGlow)\)"/gi, "");
+    }
+    if (!/xmlns=/.test(xml.slice(0, 180))) {
+      xml = xml.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
     }
     if (fontStyleTag) {
       xml = xml.replace(/<defs>/i, `<defs>${fontStyleTag}`);
@@ -65,41 +85,47 @@
     ctx.restore();
   }
 
-  function rasterizeSvgOntoCanvas(svgXml, canvas, ctx, W, H, frameIdx, withGrain) {
+  function loadImgSrc(src, W, H, timeoutMs = 8000, label = "SVG") {
     return new Promise((resolve, reject) => {
-      const blob = new Blob([svgXml], { type: "image/svg+xml;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
       const img = new Image();
       img.width = W;
       img.height = H;
-      img.onload = async () => {
-        try {
-          if (img.decode) { try { await img.decode(); } catch {} }
-          ctx.fillStyle = "#FCF7EE";
-          ctx.fillRect(0, 0, W, H);
-          ctx.drawImage(img, 0, 0, W, H);
-          if (withGrain) applySubtlePaperGrain(ctx, W, H, frameIdx);
-          URL.revokeObjectURL(url);
-          resolve();
-        } catch (err) {
-          URL.revokeObjectURL(url);
-          reject(err);
-        }
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error("SVG rasterization failed"));
-      };
-      img.src = url;
+      const timer = setTimeout(() => reject(new Error(`${label} timeout (${timeoutMs}ms)`)), timeoutMs);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); reject(new Error(`${label} decode failed`)); };
+      img.src = src;
     });
   }
 
-  function canvasToFastBlob(canvas) {
+  async function rasterizeSvgOntoCanvas(svgXml, canvas, ctx, W, H, frameIdx, withGrain) {
+    let img;
+    const dataUrl = C.svgXmlToBase64Url ? C.svgXmlToBase64Url(svgXml) : ("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgXml));
+    try {
+      img = await loadImgSrc(dataUrl, W, H, 8000, `Frame ${frameIdx + 1} (data-url)`);
+    } catch (dataErr) {
+      const blob = new Blob([svgXml], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      try {
+        img = await loadImgSrc(url, W, H, 6000, `Frame ${frameIdx + 1} (blob-url)`);
+      } catch (blobErr) {
+        throw new Error(`Frame ${frameIdx + 1} raster failed: ${dataErr.message} | ${blobErr.message}`);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+    if (img.decode) { try { await img.decode(); } catch {} }
+    ctx.fillStyle = "#FCF7EE";
+    ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(img, 0, 0, W, H);
+    if (withGrain) applySubtlePaperGrain(ctx, W, H, frameIdx);
+  }
+
+  function canvasToFastBlob(canvas, quality = 0.84) {
     return new Promise((resolve) => {
       canvas.toBlob((blob) => {
         if (blob) resolve(blob);
         else canvas.toBlob((pngBlob) => resolve(pngBlob), "image/png");
-      }, "image/jpeg", 0.86);
+      }, "image/jpeg", quality);
     });
   }
 
@@ -128,8 +154,8 @@
           <p style="font-size:12px;color:#a69f93;line-height:1.45;margin-bottom:14px;">Pick <strong>Fast Test</strong> to preview timing, scenes, and captions quickly, or <strong>Final HD</strong> for crisp full-texture publishing.</p>
           <div style="display:flex;flex-direction:column;gap:8px;">
             <button id="expFastBtn" style="background:#e09248;color:#191613;border:none;border-radius:8px;padding:10px 12px;font-weight:700;font-size:13px;cursor:pointer;text-align:left;">
-              ⚡ Fast Test (540p · 15fps · Turbo)
-              <div style="font-size:11px;font-weight:500;opacity:0.85;margin-top:2px;">Skips heavy ink wobble · 6x faster</div>
+              ⚡ Fast Test (270p · 10-12fps · Ultra-Fast)
+              <div style="font-size:11px;font-weight:500;opacity:0.85;margin-top:2px;">Skips filters & font fetch · Best for mobile previews</div>
             </button>
             <button id="expHdBtn" style="background:#27373c;color:#cde8f0;border:1px solid #3b5861;border-radius:8px;padding:10px 12px;font-weight:600;font-size:13px;cursor:pointer;text-align:left;">
               🎬 Final HD (1080p · 24fps · Full Ink)
@@ -174,10 +200,10 @@
 
     let WebMMuxer;
     try {
-      WebMMuxer = await import("https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs");
+      WebMMuxer = await importWithTimeout("https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs", 2500);
     } catch {
       try {
-        WebMMuxer = await import("https://cdn.jsdelivr.net/npm/webm-muxer@5.0.2/build/webm-muxer.mjs");
+        WebMMuxer = await importWithTimeout("https://cdn.jsdelivr.net/npm/webm-muxer@5.0.2/build/webm-muxer.mjs", 2500);
       } catch {
         return null;
       }
@@ -237,7 +263,7 @@
     const workCanvas = document.createElement("canvas");
     workCanvas.width = W;
     workCanvas.height = H;
-    const workCtx = workCanvas.getContext("2d");
+    const workCtx = workCanvas.getContext("2d", { alpha: false });
 
     const dt = 1 / fps;
     const frameDurUs = Math.round(1000000 / fps);
@@ -248,8 +274,12 @@
       const xml = buildCleanExportSvg(svgEl, fontStyleTag, fastMode);
       await rasterizeSvgOntoCanvas(xml, workCanvas, workCtx, W, H, i, !fastMode);
 
+      let qWait = 0;
       while (videoEncoder.encodeQueueSize > 8) {
-        await new Promise(r => setTimeout(r, 8));
+        if (encError) throw encError;
+        if (qWait > 4500) throw new Error("VideoEncoder queue stalled (hardware/WebView backpressure)");
+        await new Promise(r => setTimeout(r, 12));
+        qWait += 12;
       }
       const frame = new VideoFrame(workCanvas, { timestamp: i * frameDurUs, duration: frameDurUs });
       videoEncoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
@@ -300,19 +330,20 @@
     const workCanvas = document.createElement("canvas");
     workCanvas.width = W;
     workCanvas.height = H;
-    const workCtx = workCanvas.getContext("2d");
+    const workCtx = workCanvas.getContext("2d", { alpha: false });
 
     const dt = 1 / fps;
     const frameBlobs = [];
+    const jpegQ = fastMode ? 0.72 : 0.88;
     for (let i = 0; i < totalFrames; i++) {
       studio.renderAtTime(i * dt, dt);
       const xml = buildCleanExportSvg(svgEl, fontStyleTag, fastMode);
       await rasterizeSvgOntoCanvas(xml, workCanvas, workCtx, W, H, i, !fastMode);
-      frameBlobs.push(await canvasToFastBlob(workCanvas));
+      frameBlobs.push(await canvasToFastBlob(workCanvas, jpegQ));
       if (i % 4 === 0 || i === totalFrames - 1) {
         const pct = Math.round(((i + 1) / totalFrames) * 100);
         if (btn) btn.textContent = `Snap ${pct}%`;
-        studio.setStatus(`Capturing frames: ${i + 1}/${totalFrames} (${pct}%)...`);
+        studio.setStatus(`Capturing frames (${W}×${H}): ${i + 1}/${totalFrames} (${pct}%)...`);
         await new Promise(r => setTimeout(r, 0));
       }
     }
@@ -320,7 +351,7 @@
     const outCanvas = document.createElement("canvas");
     outCanvas.width = W;
     outCanvas.height = H;
-    const outCtx = outCanvas.getContext("2d");
+    const outCtx = outCanvas.getContext("2d", { alpha: false });
     const tracks = [...outCanvas.captureStream(fps).getVideoTracks()];
 
     let audioCtx = null;
@@ -329,7 +360,7 @@
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         audioCtx = new AC();
-        const resp = await fetch(audioEl.src);
+        const resp = await fetchWithTimeout(audioEl.src, 3500);
         const decoded = await audioCtx.decodeAudioData(await resp.arrayBuffer());
         const dest = audioCtx.createMediaStreamDestination();
         audioSource = audioCtx.createBufferSource();
@@ -347,7 +378,7 @@
     recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
     const donePromise = new Promise((res, rej) => {
       recorder.onstop = res;
-      recorder.onerror = (e) => rej(e.error || new Error("Recorder failed"));
+      recorder.onerror = (e) => rej(e.error || new Error("MediaRecorder error"));
     });
 
     const firstBmp = await createImageBitmap(frameBlobs[0]);
@@ -371,7 +402,11 @@
           const bmp = await createImageBitmap(frameBlobs[idx]);
           outCtx.drawImage(bmp, 0, 0, W, H);
           bmp.close();
-          if (idx % 5 === 0 && btn) btn.textContent = `Mux ${Math.round(((idx + 1) / totalFrames) * 100)}%`;
+          if (idx % 5 === 0) {
+            const pct = Math.round(((idx + 1) / totalFrames) * 100);
+            if (btn) btn.textContent = `Mux ${pct}%`;
+            studio.setStatus(`Recording real-time stream: ${elapsed.toFixed(1)}s / ${totalDur.toFixed(1)}s (${pct}%)...`);
+          }
         }
         if (elapsed >= totalDur) { resolveLoop(); return; }
         requestAnimationFrame(step);
@@ -412,37 +447,52 @@
       const audioEl = studio.getAudioElement();
       const cfg = studio.getCurrentConfig();
 
-      const W = fastMode ? (metrics.aspect === "9:16" ? 540 : 468) : (metrics.exportW || 1080);
-      const H = fastMode ? (metrics.aspect === "9:16" ? 960 : 600) : (metrics.exportH || 1920);
-      const fps = fastMode ? 15 : 24;
-      const bitrate = fastMode ? 2200000 : 6500000;
-
       let totalDur = timeline.isMovie ? timeline.totalDuration : 4.0;
       if (!timeline.isMovie && audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0.5) {
         totalDur = audioEl.duration;
       }
+
+      const W = fastMode ? (metrics.aspect === "9:16" ? 270 : 280) : (metrics.exportW || 1080);
+      const H = fastMode ? (metrics.aspect === "9:16" ? 480 : 360) : (metrics.exportH || 1920);
+      const fps = fastMode ? (totalDur > 18 ? 10 : 12) : 24;
+      const bitrate = fastMode ? 900000 : 6500000;
       const totalFrames = Math.max(10, Math.round(totalDur * fps));
 
-            if (btn) btn.textContent = "Assets...";
+      if (btn) btn.textContent = "Assets...";
       if (window.AnimeUniversal?.preloadConfig) {
-        studio.setStatus("Preloading external SVGs, Open Peeps, and Lottie assets...");
-        await window.AnimeUniversal.preloadConfig(cfg);
+        studio.setStatus("Preloading external SVG & image assets...");
+        await Promise.race([
+          window.AnimeUniversal.preloadConfig(cfg),
+          new Promise(r => setTimeout(r, 3000))
+        ]);
       }
-if (btn) btn.textContent = "Fonts...";
-      studio.setStatus(`Preparing ${fastMode ? "Fast Test" : "Final HD"} (${W}×${H} @ ${fps}fps, ${totalFrames} frames)...`);
-      const fontStyleTag = await getEmbeddedFontStyleTag();
+
+      let fontStyleTag = "";
+      if (!fastMode) {
+        if (btn) btn.textContent = "Fonts...";
+        studio.setStatus(`Preparing Final HD (${W}×${H} @ ${fps}fps, ${totalFrames} frames)...`);
+        fontStyleTag = await getEmbeddedFontStyleTag();
+      } else {
+        studio.setStatus(`Starting Fast Test (${W}×${H} @ ${fps}fps, ${totalFrames} frames)...`);
+      }
 
       const opts = { svgEl, studio, W, H, fps, totalDur, totalFrames, fastMode, fontStyleTag, audioEl, btn, bitrate };
       let finalBlob = null;
+      let wcFailNote = "";
       try {
         finalBlob = await tryWebCodecsExport(opts);
       } catch (wcErr) {
-        studio.setStatus("WebCodecs fallback -> MediaRecorder: " + wcErr.message);
+        wcFailNote = ` | WebCodecs skipped: ${wcErr?.name || "Error"}: ${wcErr?.message || wcErr}`;
+        studio.setStatus("WebCodecs fallback -> MediaRecorder" + wcFailNote);
         finalBlob = null;
       }
 
       if (!finalBlob) {
-        finalBlob = await mediaRecorderFallback(opts);
+        try {
+          finalBlob = await mediaRecorderFallback(opts);
+        } catch (mrErr) {
+          throw new Error(`${mrErr?.name || "MediaRecorderError"}: ${mrErr?.message || mrErr}${wcFailNote}`);
+        }
       }
 
       const ext = finalBlob.type.includes("mp4") ? "mp4" : "webm";
@@ -458,7 +508,9 @@ if (btn) btn.textContent = "Fonts...";
 
       studio.setStatus(`Exported ${a.download} (${(finalBlob.size / (1024 * 1024)).toFixed(2)} MB)!`);
     } catch (err) {
-      studio.setStatus("Export Error: " + err.message, true);
+      console.error("Video Export Error:", err);
+      const stackTop = err?.stack ? "\n" + String(err.stack).split("\n").slice(0, 4).join("\n") : "";
+      studio.setStatus(`Video Export Failed — ${err?.name || "Error"}: ${err?.message || String(err)}${stackTop}`, true);
     } finally {
       studio.setExporting(false);
       studio.renderAtTime(0, 0.016);
