@@ -574,7 +574,7 @@
     return { fam, state: deepMerge(base, obj) };
   }
 
-  function renderMultiObjectSlice(sceneObj, localT, sceneDur, dt, springKeyPrefix, metrics, allowOverlay = true) {
+  function renderMultiObjectSlice(sceneObj, localT, sceneDur, dt, springKeyPrefix, metrics, allowOverlay = true, prog01 = 0) {
     const objectsArr = Array.isArray(sceneObj.objects) ? sceneObj.objects : [];
     const sorted = objectsArr.map((obj, idx) => ({ obj, idx })).sort((a, b) => (a.obj.z ?? 0) - (b.obj.z ?? 0));
     const fx = C.getFXPlugin();
@@ -590,6 +590,32 @@
     objectsArr.forEach((o, i) => idxById.set(o.id || `obj_${i}`, i));
 
     const cuedList = objectsArr.map((obj) => evaluateObjectCues(obj, localT, resolveSceneItemState));
+
+    // Lifespan culling: skip solving objects strictly outside [from, to] unless referenced by another object
+    const referencedIds = new Set();
+    for (let i = 0; i < objectsArr.length; i++) {
+      const o = cuedList[i]?.obj || objectsArr[i];
+      if (o.attachTo) referencedIds.add(o.attachTo);
+      if (o.interaction?.partner) referencedIds.add(o.interaction.partner);
+      if (o.armL?.grab?.target) referencedIds.add(o.armL.grab.target);
+      if (o.armR?.grab?.target) referencedIds.add(o.armR.grab.target);
+      if (o.legL?.grab?.target) referencedIds.add(o.legL.grab.target);
+      if (o.legR?.grab?.target) referencedIds.add(o.legR.grab.target);
+    }
+    const camCfg = sceneObj.camera || sceneObj.scene?.camera;
+    if (camCfg?.follow) referencedIds.add(typeof camCfg.follow === "string" ? camCfg.follow : camCfg.follow.target);
+    if (Array.isArray(camCfg?.keyframes)) {
+      camCfg.keyframes.forEach(k => { if (k.follow) referencedIds.add(typeof k.follow === "string" ? k.follow : k.follow.target); });
+    }
+    const isCulled = (idx) => {
+      const o = cuedList[idx]?.obj || objectsArr[idx];
+      const uid = o?.id || `obj_${idx}`;
+      if (referencedIds.has(uid)) return false;
+      const startAt = o?.from ?? o?.enter?.delay ?? 0;
+      if (localT < startAt - 0.02) return true;
+      if (o?.to !== undefined && localT > o.to + 0.02) return true;
+      return false;
+    };
     const deferredArmOverlays = [];
     let interactionFxHtml = "";
 
@@ -778,7 +804,7 @@
     }
 
     const evalItem = (idx, visiting = new Set()) => {
-      if (prepared[idx] || visiting.has(idx)) return;
+      if (prepared[idx] || visiting.has(idx) || isCulled(idx)) return;
       visiting.add(idx);
 
       const obj = objectsArr[idx];
@@ -878,6 +904,9 @@
 
     for (const { idx } of sorted) evalItem(idx);
 
+    // Evaluate camera AFTER solving items so camera.follow tracks exact live character positions
+    const cam = evaluateCamera(camCfg, prog01, localT, metrics, solvedById);
+
     for (const { idx } of sorted) {
       const item = prepared[idx];
       if (!item) continue;
@@ -936,6 +965,13 @@
         }
       }
 
+      const pFactor = item.obj.parallax;
+      if (typeof pFactor === "number" && pFactor !== 1) {
+        const px = (cam.x - metrics.defaultCamX) * (1 - pFactor);
+        const py = (cam.y - metrics.defaultCamY) * (1 - pFactor);
+        rawHtml = `<g transform="translate(${f(px)}, ${f(py)})">${rawHtml}</g>`;
+      }
+
       objectsHtml += rawHtml;
       if (allowOverlay && showRigOverlay && !isExporting && item.fam.renderOverlay) {
         overlayHtml += `<g data-obj-idx="${idx}">${item.fam.renderOverlay(item.solved, item.animState, item.bp)}</g>`;
@@ -949,9 +985,9 @@
     }
     objectsHtml += interactionFxHtml;
 
-    const moodInk = fx?.getMoodInk ? fx.getMoodInk(sceneObj.mood) : "#24211F";
-    const sceneBackdropHtml = renderSceneBackdrop(sceneObj.scene || {}, null, false, moodInk);
-    return { objectsHtml, overlayHtml, sceneBackdropHtml, count: sorted.length };
+    const moodInk = fx?.getMoodInk ? fx.getMoodInk(sceneObj, localT) : "#24211F";
+    const sceneBackdropHtml = renderSceneBackdrop(sceneObj.scene || {}, null, false, moodInk, cam, metrics);
+    return { objectsHtml, overlayHtml, sceneBackdropHtml, count: sorted.length, cam };
   }
 
   function renderDefaultCaptions(captions, localT, metrics) {
@@ -998,15 +1034,17 @@
     if (sc.freezeAt && localT > sc.freezeAt) localT = sc.freezeAt;
     const prog01 = clamp(localT / range.duration, 0, 1);
 
-    const cam = evaluateCamera(sc.camera || sc.scene?.camera, prog01, localT, metrics);
+    // Active Scene Render first so camera.follow resolves against live solved targets
+    const activeRes = renderMultiObjectSlice(sc, localT, range.duration, dt, `m_${range.id}`, metrics, true, prog01);
+    const cam = activeRes.cam;
     applyCameraTransform(cameraWorld, cam, metrics);
 
     // Backdrop & Mood (cached to avoid redundant DOM rebuilds)
     if (fx?.renderBackdrop) {
       setSvgHtml(backdropLayer, fx.renderBackdrop(sc, localT, range.duration, metrics));
-      setSvgHtml(atmosphereBackLayer, fx.renderAtmosphereBack ? fx.renderAtmosphereBack(sc, localT, range.duration, metrics) : "");
-      setSvgHtml(atmosphereFrontLayer, fx.renderAtmosphereFront ? fx.renderAtmosphereFront(sc, localT, range.duration, metrics) : "");
-      setSvgHtml(particlesLayer, fx.renderParticles ? fx.renderParticles(sc, localT, range.duration, metrics) : "");
+      setSvgHtml(atmosphereBackLayer, fx.renderAtmosphereBack ? fx.renderAtmosphereBack(sc, localT, range.duration, metrics, cam) : "");
+      setSvgHtml(atmosphereFrontLayer, fx.renderAtmosphereFront ? fx.renderAtmosphereFront(sc, localT, range.duration, metrics, cam) : "");
+      setSvgHtml(particlesLayer, fx.renderParticles ? fx.renderParticles(sc, localT, range.duration, metrics, cam) : "");
       setSvgHtml(screenFxLayer, fx.renderScreenFX ? fx.renderScreenFX(sc, localT, range.duration, metrics) : "");
     } else {
       setSvgHtml(backdropLayer, "");
@@ -1016,8 +1054,6 @@
       setSvgHtml(screenFxLayer, "");
     }
 
-    // Active Scene Render
-    const activeRes = renderMultiObjectSlice(sc, localT, range.duration, dt, `m_${range.id}`, metrics, true);
     setSvgHtml(sceneLayer, activeRes.sceneBackdropHtml);
     setSvgHtml(worldObjectsLayer, activeRes.objectsHtml);
 
@@ -1087,28 +1123,27 @@
     worldObjectsLayer.removeAttribute("opacity");
     sceneLayer.removeAttribute("opacity");
 
-    if (fx?.renderBackdrop && baseState.mood) {
-      setSvgHtml(backdropLayer, fx.renderBackdrop(baseState, t, 10, metrics));
-      setSvgHtml(atmosphereBackLayer, fx.renderAtmosphereBack ? fx.renderAtmosphereBack(baseState, t, 10, metrics) : "");
-      setSvgHtml(atmosphereFrontLayer, fx.renderAtmosphereFront ? fx.renderAtmosphereFront(baseState, t, 10, metrics) : "");
-      setSvgHtml(particlesLayer, fx.renderParticles ? fx.renderParticles(baseState, t, 10, metrics) : "");
-      setSvgHtml(screenFxLayer, fx.renderScreenFX ? fx.renderScreenFX(baseState, t, 10, metrics) : "");
-    } else {
-      setSvgHtml(backdropLayer, "");
-      setSvgHtml(atmosphereBackLayer, "");
-      setSvgHtml(atmosphereFrontLayer, "");
-      setSvgHtml(particlesLayer, "");
-      setSvgHtml(screenFxLayer, "");
-    }
     setSvgHtml(captionLayer, fx?.renderCaptions
       ? fx.renderCaptions(baseState.captions, t, metrics)
       : renderDefaultCaptions(baseState.captions, t, metrics));
 
-    const cam = evaluateCamera(baseState.scene?.camera, 0, t, metrics);
-    applyCameraTransform(cameraWorld, cam, metrics);
-
     if (isMultiScene(baseState)) {
-      const res = renderMultiObjectSlice(baseState, t, 0, dt, "single_scene", metrics, true);
+      const res = renderMultiObjectSlice(baseState, t, 0, dt, "single_scene", metrics, true, 0);
+      const cam = res.cam;
+      applyCameraTransform(cameraWorld, cam, metrics);
+      if (fx?.renderBackdrop && baseState.mood) {
+        setSvgHtml(backdropLayer, fx.renderBackdrop(baseState, t, 10, metrics));
+        setSvgHtml(atmosphereBackLayer, fx.renderAtmosphereBack ? fx.renderAtmosphereBack(baseState, t, 10, metrics, cam) : "");
+        setSvgHtml(atmosphereFrontLayer, fx.renderAtmosphereFront ? fx.renderAtmosphereFront(baseState, t, 10, metrics, cam) : "");
+        setSvgHtml(particlesLayer, fx.renderParticles ? fx.renderParticles(baseState, t, 10, metrics, cam) : "");
+        setSvgHtml(screenFxLayer, fx.renderScreenFX ? fx.renderScreenFX(baseState, t, 10, metrics) : "");
+      } else {
+        setSvgHtml(backdropLayer, "");
+        setSvgHtml(atmosphereBackLayer, "");
+        setSvgHtml(atmosphereFrontLayer, "");
+        setSvgHtml(particlesLayer, "");
+        setSvgHtml(screenFxLayer, "");
+      }
       sceneLayer.innerHTML = res.sceneBackdropHtml;
       worldObjectsLayer.innerHTML = res.objectsHtml;
       if (showRigOverlay && !isExporting && res.overlayHtml) {
@@ -1124,6 +1159,22 @@
       return baseState;
     }
 
+    const cam = evaluateCamera(baseState.scene?.camera, 0, t, metrics);
+    applyCameraTransform(cameraWorld, cam, metrics);
+    if (fx?.renderBackdrop && baseState.mood) {
+      setSvgHtml(backdropLayer, fx.renderBackdrop(baseState, t, 10, metrics));
+      setSvgHtml(atmosphereBackLayer, fx.renderAtmosphereBack ? fx.renderAtmosphereBack(baseState, t, 10, metrics, cam) : "");
+      setSvgHtml(atmosphereFrontLayer, fx.renderAtmosphereFront ? fx.renderAtmosphereFront(baseState, t, 10, metrics, cam) : "");
+      setSvgHtml(particlesLayer, fx.renderParticles ? fx.renderParticles(baseState, t, 10, metrics, cam) : "");
+      setSvgHtml(screenFxLayer, fx.renderScreenFX ? fx.renderScreenFX(baseState, t, 10, metrics) : "");
+    } else {
+      setSvgHtml(backdropLayer, "");
+      setSvgHtml(atmosphereBackLayer, "");
+      setSvgHtml(atmosphereFrontLayer, "");
+      setSvgHtml(particlesLayer, "");
+      setSvgHtml(screenFxLayer, "");
+    }
+
     const famId = baseState.family || "character";
     const fam = C.getFamily(famId);
     if (!fam) return baseState;
@@ -1135,7 +1186,7 @@
     const solved = fam.solve(animState, bp, dt, { springState, physicsEnabled });
     lastSolvedSingle = solved;
 
-    sceneLayer.innerHTML = renderSceneBackdrop(animState.scene || baseState.scene || {}, solved, true);
+    sceneLayer.innerHTML = renderSceneBackdrop(animState.scene || baseState.scene || {}, solved, true, "#24211F", cam, metrics);
     worldObjectsLayer.innerHTML = fam.render(animState, solved, bp, { uid: "single" });
 
     if (showRigOverlay && !isExporting && fam.renderOverlay) {
