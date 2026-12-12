@@ -358,7 +358,8 @@
   // =========================================================================
   // 3. RENDERER
   // =========================================================================
-  function render(state, solved, bp) {
+  function render(state, solved, bp, ctx = {}) {
+    const uid = String(ctx.uid || "ex0").replace(/[^a-zA-Z0-9_-]/g, "");
     const s = solved.scale;
     const cnt = state.content || {};
     const ink = "#24211F";
@@ -431,46 +432,61 @@
       `;
     } else if (bp.id === "portal") {
       const open = clamp(cnt.portalOpen ?? 0.18, 0, 1);
-      const fillOp = clamp(0.75 - open * 0.65, 0.04, 0.85);
+      const doorSlide = open * 74;
+      const doorOp = clamp(1 - open * 0.88, 0, 1);
+      const glassOp = clamp(0.46 - open * 0.42, 0.02, 0.5);
       const pBg = cnt.bgColor && cnt.bgColor !== "#FFFDF8" ? cnt.bgColor : "#0C2238";
       const pAcc = cnt.accentColor || "#5CE1E6";
       const textCol = cnt.textColor || "#EDF7FF";
-      const titleLines = wrapLines(cnt.title || "SCHOOL", 145, "800 14px 'Noto Serif Ethiopic', Georgia, serif", 2);
+      const titleLines = wrapLines(cnt.title || "SCHOOL", 142, "800 13px Inter, 'Noto Sans Ethiopic', sans-serif", 2);
       const subText = cnt.subtitle ? esc(cnt.subtitle) : "";
       const pLines = Array.isArray(cnt.lines) ? cnt.lines.slice(0, 3) : [];
       const iconHtml = cnt.iconType && cnt.iconType !== "none"
-        ? `<g transform="translate(0, -78) scale(0.72)">${renderIconShape(cnt.iconType, normCycle, wPhase, pAcc, textCol, cnt.color || "")}</g>`
+        ? `<g transform="translate(0, 2) scale(0.76)">${renderIconShape(cnt.iconType, normCycle, wPhase, pAcc, textCol, cnt.color || "")}</g>`
         : "";
       const titleSvg = titleLines.map((ln, i) =>
-        `<text x="0" y="${f(-122 + i * 17)}" text-anchor="middle" fill="${pAcc}" font-family="'Noto Serif Ethiopic', Georgia, serif" font-size="13.5" font-weight="800" letter-spacing="0.8">${esc(ln)}</text>`
+        `<text x="0" y="${f(-122 + i * 16)}" text-anchor="middle" fill="${pAcc}" font-family="Inter, 'Noto Sans Ethiopic', sans-serif" font-size="13" font-weight="800" letter-spacing="0.9">${esc(ln)}</text>`
       ).join("");
       const linesSvg = pLines.map((ln, i) =>
-        `<text x="0" y="${f(106 + i * 14)}" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10" font-weight="600" opacity="0.85">${esc(ln)}</text>`
+        `<text x="0" y="${f(58 + i * 16)}" text-anchor="middle" fill="${textCol}" font-family="Inter, 'Noto Sans Ethiopic', sans-serif" font-size="10.5" font-weight="600" opacity="0.9">${esc(ln)}</text>`
       ).join("");
 
-      const archOuter = "M -88 150 L -88 -118 Q -88 -165 0 -165 Q 88 -165 88 -118 L 88 150 Z";
-      const archFrame = "M -74 144 L -74 -112 Q -74 -152 0 -152 Q 74 -152 74 -112 L 74 144 Z";
-      const doorHole = "M -58 144 L -58 -28 Q -58 -54 0 -54 Q 58 -54 58 -28 L 58 144 Z";
-
+      const portalClipId = `portalClip_${uid}`;
       inner = `
-        <!-- Outer Glowing Arch Pillars -->
-        <path d="${archOuter}" fill="${pBg}" fill-opacity="${f(fillOp * 0.35)}" stroke="${ink}" stroke-width="3.2" stroke-linejoin="round" />
-        <path d="${archFrame}" fill="${pBg}" fill-opacity="${f(fillOp)}" stroke="${pAcc}" stroke-width="3.2" stroke-linejoin="round" />
-        <!-- Hollow Walk-Through Doorway Aperture (Transparent Center) -->
-        <path d="${doorHole}" fill="${pAcc}" fill-opacity="${f(open * 0.12)}" stroke="${pAcc}" stroke-width="2.2" stroke-dasharray="${open > 0.4 ? "none" : "6 4"}" />
-        <!-- Header Arch Lintel & Title -->
-        <rect x="-70" y="-146" width="140" height="42" rx="4" fill="${pBg}" stroke="${pAcc}" stroke-width="1.6" />
+        <clipPath id="${portalClipId}">
+          <rect x="-68" y="-82" width="136" height="194" rx="10" />
+        </clipPath>
+        <!-- Outer Holographic Frame Aura (No Gravestone Base) -->
+        <rect x="-82" y="-140" width="164" height="270" rx="18" fill="${pBg}" fill-opacity="${f(glassOp * 0.35)}" stroke="${pAcc}" stroke-opacity="0.28" stroke-width="6" />
+        <rect x="-76" y="-134" width="152" height="258" rx="14" fill="${pBg}" fill-opacity="${f(glassOp)}" stroke="${pAcc}" stroke-width="2.6" />
+        <!-- Sleek Side Frame Rails & Corner Brackets -->
+        <path d="M -76 -92 L -76 -120 Q -76 -134 -62 -134 L -40 -134 M 40 -134 L 62 -134 Q 76 -134 76 -120 L 76 -92 M -76 88 L -76 110 Q -76 124 -62 124 L -32 124 M 32 124 L 62 124 Q 76 124 76 110 L 76 88" fill="none" stroke="${textCol}" stroke-width="2.2" stroke-linecap="round" opacity="0.7" />
+        <!-- Floating Top Header Pill -->
+        <rect x="-68" y="-146" width="136" height="52" rx="11" fill="${pBg}" fill-opacity="0.92" stroke="${pAcc}" stroke-width="2" />
         ${titleSvg}
-        ${subText ? `<text x="0" y="-48" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10" font-weight="700" opacity="0.85">${subText}</text>` : ""}
-        <!-- Upper Arch Lunette Icon (Never Blocks Door Opening) -->
-        ${iconHtml}
-        <!-- Foot Threshold Steps -->
-        <rect x="-94" y="142" width="188" height="10" rx="3" fill="${pAcc}" stroke="${ink}" stroke-width="2.4" />
-        <rect x="-82" y="152" width="164" height="6" rx="2" fill="${pBg}" stroke="${ink}" stroke-width="1.8" />
-        <!-- Lower Door Plaque Points -->
-        <g opacity="${f(clamp(1 - open * 0.7, 0.15, 1))}">
-          ${linesSvg}
+        ${subText ? `<text x="0" y="-102" text-anchor="middle" fill="${textCol}" font-family="Inter, 'Noto Sans Ethiopic', sans-serif" font-size="10" font-weight="600" opacity="0.82">${subText}</text>` : ""}
+        <!-- Openable Center Portal Aperture (Center at y = +15) -->
+        <rect x="-68" y="-82" width="136" height="194" rx="10" fill="${pAcc}" fill-opacity="${f(0.06 + open * 0.1)}" stroke="${pAcc}" stroke-width="1.6" stroke-opacity="0.55" />
+        <!-- Sliding Double Glass Doors Driven by portalOpen -->
+        <g clip-path="url(#${portalClipId})" opacity="${f(doorOp)}">
+          <g transform="translate(${f(-doorSlide)}, 0)">
+            <rect x="-68" y="-82" width="68" height="194" fill="${pBg}" fill-opacity="0.84" stroke="${pAcc}" stroke-width="1.8" />
+            <line x1="-10" y1="-72" x2="-10" y2="102" stroke="${pAcc}" stroke-width="2.4" stroke-linecap="round" opacity="0.8" />
+            <path d="M -56 -40 L -18 -70 M -56 12 L -18 -18" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" opacity="0.16" />
+          </g>
+          <g transform="translate(${f(doorSlide)}, 0)">
+            <rect x="0" y="-82" width="68" height="194" fill="${pBg}" fill-opacity="0.84" stroke="${pAcc}" stroke-width="1.8" />
+            <line x1="10" y1="-72" x2="10" y2="102" stroke="${pAcc}" stroke-width="2.4" stroke-linecap="round" opacity="0.8" />
+            <path d="M 18 -10 L 56 -40 M 18 42 L 56 12" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" opacity="0.16" />
+          </g>
+          <!-- Center Emblem & Info Lines (Fade & Clear Out as Doors Open) -->
+          <g opacity="${f(clamp(1 - open * 1.4, 0, 1))}">
+            ${iconHtml}
+            ${linesSvg}
+          </g>
         </g>
+        <!-- Bottom Luminous Threshold Strip -->
+        <rect x="-54" y="119" width="108" height="4.5" rx="2.2" fill="${pAcc}" opacity="0.85" />
       `;
     } else if (bp.id === "icon") {
       inner = renderIconShape(cnt.iconType || "lightbulb", normCycle, wPhase, accent, ink, cnt.color || "");
