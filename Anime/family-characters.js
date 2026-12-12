@@ -880,7 +880,7 @@
       const flipY = (pose === "shake" || armCfg.uprightHand) ? (cos < 0 ? -1 : 1) : (side === "L" ? -1 : 1);
       const ax = armSolved.wrist.x + cos * 2 * scale;
       const ay = armSolved.wrist.y + sin * 2 * scale;
-      const lx = pose === "fist" ? 21 : (pose === "shake" ? 19 : 18);
+      const lx = pose === "fist" ? 21 : (pose === "shake" ? 14 : 18);
       const ly = 1 * flipY;
       return {
         x: ax + (lx * cos - ly * sin) * scale,
@@ -984,11 +984,11 @@
       `;
     } else if (handPose === "fist") {
       paths = `
-        <path d="M -5 -8 L 11 -10 L 13 9 L -5 10 Z" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-        <path d="M 8 -14 C 13 -22, 24 -25, 31 -20 C 37 -24, 46 -19, 45 -11 C 50 -7, 51 1, 45 8 C 44 15, 37 21, 28 21 C 18 22, 9 16, 7 8 Z"
+        <path d="M -5 -8 L 10 -9 C 18 -13, 28 -11, 31 -3 C 34 3, 33 11, 27 15 C 21 19, 12 17, 6 11 L -5 10 Z"
               fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-        <path d="M 10 -4 C 18 -9, 27 -8, 32 -2 C 36 3, 35 10, 29 12 C 23 11, 19 6, 19 2"
-              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.88)}" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 7 -5 C 14 -8, 22 -6, 23 -1 C 21 3, 14 3, 9 1"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 16 5 L 25 4 M 15 10 L 23 9" fill="none" stroke="${pal.ink}" stroke-width="${f(inkW * 0.68)}" stroke-linecap="round" opacity="0.65" />
       `;
     } else if (handPose === "hip") {
       paths = `
@@ -1011,11 +1011,10 @@
       `;
     } else if (handPose === "shake") {
       paths = `
-        <path d="M -5 -8 L 10 -9 C 16 -10, 24 -9, 32 -4 C 37 0, 38 9, 31 14 C 24 18, 13 17, 5 12 L -5 10 Z"
+        <path d="M -5 -7 L 10 -8 C 18 -9, 27 -5, 30 2 C 31 8, 25 14, 15 14 C 8 14, 3 11, -5 9 Z"
               fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-        <path d="M 4 -8 C 10 -18, 20 -20, 24 -14 C 26 -10, 21 -6, 15 -6"
-              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.92)}" stroke-linecap="round" stroke-linejoin="round" />
-        <path d="M 14 2 C 20 1, 26 3, 28 7" fill="none" stroke="${pal.ink}" stroke-width="${f(inkW * 0.72)}" stroke-linecap="round" opacity="0.65" />
+        <path d="M 6 -7 C 11 -13, 18 -13, 20 -8 C 18 -5, 13 -5, 9 -6"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linecap="round" stroke-linejoin="round" />
       `;
     } else {
       paths = `
@@ -1260,8 +1259,8 @@
     } else if (st.hairStyle === "slick") {
       const hScaleX = 1 - absVT * 0.16;
       backHairInner = `
-        <g transform="translate(${f(-visTurn * 14)}, 0) scale(${f(hScaleX)}, 1)">
-          <path d="M -47 -16 C -54 -2, -53 18, -43 24 L 34 15 C 39 0, 36 -31, 16 -50 L -34 -43 Z"
+        <g transform="translate(${f(-visTurn * 8)}, 0) scale(${f(hScaleX)}, 1)">
+          <path d="M -47 -16 C -52 -2, -50 18, -40 24 L 40 24 C 50 16, 52 -6, 44 -24 C 34 -48, 12 -58, -12 -58 C -34 -56, -44 -38, -47 -16 Z"
                 fill="${pal.hair}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" filter="url(#inkBleed)" />
         </g>
       `;
@@ -1273,12 +1272,20 @@
           </g>
         `;
       } else {
-        backCrownHairSvg = buildSweepHair(false);
+        const sideWrapDir = visTurn >= 0 ? -1 : 1;
+        const sideWrapW = absVT * 26;
+        const sideWrapSvg = absVT > 0.12 ? `
+          <g${clipAttr} filter="url(#inkBleed)">
+            <path d="M ${f(sideWrapDir * 52)} -65 L ${f(sideWrapDir * (44 - sideWrapW))} -65 C ${f(sideWrapDir * (38 - sideWrapW))} -24, ${f(sideWrapDir * (40 - sideWrapW * 0.75))} 10, ${f(sideWrapDir * (42 - sideWrapW * 0.5))} 34 L ${f(sideWrapDir * 52)} 34 Z"
+                  fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.3" stroke-linejoin="round" />
+          </g>
+        ` : "";
+        backCrownHairSvg = sideWrapSvg + buildSweepHair(false);
         if (faceFade > 0.03) {
           bangsSvg = `
             <g${clipAttr} opacity="${f(faceFade)}" filter="url(#inkBleed)">
               <g transform="translate(${f(hairShiftX * 0.7)}, ${f(hairShiftY)}) scale(${f(hairSquishX)}, 1)">
-                <path d="M -48 -36 C -24 -44, 18 -46, 48 -34 L 48 -65 L -48 -65 Z" fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.4" />
+                <path d="M -60 -34 C -26 -44, 22 -46, 60 -34 L 60 -68 L -60 -68 Z" fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.4" />
               </g>
             </g>
           `;
@@ -1476,10 +1483,10 @@
       }
     }
 
-    let earOpacityL = clamp(1 - Math.max(0, -turn - 0.2) * 1.5, 0, 1);
-    let earOpacityR = clamp(1 - Math.max(0, turn - 0.2) * 1.5, 0, 1);
-    let earX = -46 + turn * 11;
-    let earXR = 46 + turn * 11;
+    let earOpacityL = clamp(1 - Math.max(0, -turn - 0.04) * 5.5, 0, 1);
+    let earOpacityR = clamp(1 - Math.max(0, turn - 0.04) * 5.5, 0, 1);
+    let earX = turn >= 0 ? (-46 + turn * 11) : (-46 - turn * 20);
+    let earXR = turn <= 0 ? (46 + turn * 11) : (46 - turn * 20);
     if (headBackBlend > 0) {
       if (rawTurn >= 0) {
         earX = lerp(-35, 46, headBackBlend);
@@ -1527,13 +1534,14 @@
       <circle cx="-24" cy="30" r="2.5" fill="${pal.ink}" /><circle cx="24" cy="30" r="2.5" fill="${pal.ink}" />
     ` : "";
 
-    const leftEarShape = `<path d="M ${f(earX + 7)} ${f(earY - 12)} C ${f(earX - 8)} ${f(earY - 13)}, ${f(earX - 10)} ${f(earY + 12)}, ${f(earX + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />`;
-    const rightEarShape = `<path d="M ${f(earXR - 6)} ${f(earY - 12)} C ${f(earXR + 9)} ${f(earY - 13)}, ${f(earXR + 11)} ${f(earY + 12)}, ${f(earXR - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" />`;
-    const earsBackHtml = headBackBlend > 0
-      ? (rawTurn >= 0
-        ? `<path d="M ${f(earXR + 7)} ${f(earY - 12)} C ${f(earXR - 8)} ${f(earY - 13)}, ${f(earXR - 10)} ${f(earY + 12)}, ${f(earXR + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" /><path d="M ${f(earX - 6)} ${f(earY - 12)} C ${f(earX + 9)} ${f(earY - 13)}, ${f(earX + 11)} ${f(earY + 12)}, ${f(earX - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />`
-        : `<path d="M ${f(earXR + 7)} ${f(earY - 12)} C ${f(earXR - 8)} ${f(earY - 13)}, ${f(earXR - 10)} ${f(earY + 12)}, ${f(earXR + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" /><path d="M ${f(earX - 6)} ${f(earY - 12)} C ${f(earX + 9)} ${f(earY - 13)}, ${f(earX + 11)} ${f(earY + 12)}, ${f(earX - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />`)
-      : `${leftEarShape}${rightEarShape}`;
+    const leftEarShape = earOpacityL > 0.05 ? `<path d="M ${f(earX + 7)} ${f(earY - 12)} C ${f(earX - 8)} ${f(earY - 13)}, ${f(earX - 10)} ${f(earY + 12)}, ${f(earX + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />` : "";
+    const rightEarShape = earOpacityR > 0.05 ? `<path d="M ${f(earXR - 6)} ${f(earY - 12)} C ${f(earXR + 9)} ${f(earY - 13)}, ${f(earXR + 11)} ${f(earY + 12)}, ${f(earXR - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" />` : "";
+    const earsBehindHtml = headBackBlend > 0
+      ? `<path d="M ${f(earXR + 7)} ${f(earY - 12)} C ${f(earXR - 8)} ${f(earY - 13)}, ${f(earXR - 10)} ${f(earY + 12)}, ${f(earXR + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" /><path d="M ${f(earX - 6)} ${f(earY - 12)} C ${f(earX + 9)} ${f(earY - 13)}, ${f(earX + 11)} ${f(earY + 12)}, ${f(earX - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />`
+      : `${turn < 0 ? leftEarShape : ""}${turn > 0 ? rightEarShape : ""}${Math.abs(turn) < 0.45 ? (turn >= 0 ? leftEarShape : rightEarShape) : ""}`;
+    const earsFrontHtml = (headBackBlend <= 0 && Math.abs(turn) >= 0.45)
+      ? (turn > 0 ? leftEarShape : rightEarShape)
+      : "";
 
     const headClipPathSvg = isVisor
       ? `<clipPath id="${headClipId}"><rect x="-45" y="-56" width="90" height="114" rx="22" /></clipPath>`
@@ -1557,6 +1565,7 @@
       <g transform="translate(${f(headCenter.x)}, ${f(headCenter.y)}) rotate(${f(headWorldAngle)}) scale(${f(hs)})">
         ${headClipPathSvg}
         ${sweatSvg}
+        ${!isVisor ? `<g filter="url(#inkBleed)">${earsBehindHtml}</g>` : ""}
         ${headShape}
         ${faceFade > 0.05 && !isSil && !isVisor ? `
           <g ${filterTooth} opacity="${f(faceFade)}" clip-path="url(#${headClipId})">
@@ -1564,10 +1573,10 @@
           </g>
         ` : ""}
         <g filter="url(#inkBleed)">
-          ${!isVisor ? earsBackHtml : ""}
           ${faceContentSvg}
           ${isFullBackHead ? `${backCrownHairSvg}${botBackPlateSvg}` : `${backCrownHairSvg}${isVisor && headBackBlend > 0.12 ? botBackPlateSvg : ""}`}
           ${headOutline}
+          ${!isVisor ? earsFrontHtml : ""}
           ${!isSil && char.slots?.headFront ? char.slots.headFront() : ""}
         </g>
         ${bangsSvg}
@@ -1912,14 +1921,11 @@
     let capPaths = "";
     if (pose === "shake") {
       capPaths = `
-        <path d="M 6 -7 C 13 -16, 22 -16, 26 -10 C 27 -6, 21 -4, 14 -5"
-              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linecap="round" stroke-linejoin="round" />
-        <path d="M 15 -4 C 23 -6, 31 -3, 31 3 C 31 7, 25 9, 17 7 Z"
-              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linejoin="round" />
-        <path d="M 15 4 C 23 3, 30 6, 30 11 C 29 15, 23 16, 15 13 Z"
-              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.85)}" stroke-linejoin="round" />
-        <path d="M 13 11 C 20 11, 26 13, 25 17 C 24 20, 18 20, 12 16 Z"
-              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.82)}" stroke-linejoin="round" />
+        <path d="M 7 -6 C 13 -12, 20 -11, 21 -6 C 19 -3, 13 -3, 8 -4"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.84)}" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 14 -1 C 21 -3, 27 0, 27 5 C 26 10, 20 12, 13 9 Z"
+              fill="${pal.skin}" stroke="${pal.ink}" stroke-width="${f(inkW * 0.84)}" stroke-linejoin="round" />
+        <path d="M 16 4 L 24 4 M 15 8 L 22 8" fill="none" stroke="${pal.ink}" stroke-width="${f(inkW * 0.62)}" stroke-linecap="round" opacity="0.6" />
       `;
     } else if (pose === "open" || pose === "relaxed") {
       capPaths = `
