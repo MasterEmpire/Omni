@@ -652,7 +652,7 @@
           root: { x: 92, y: 314, scale: 0.86 },
           torso: { lean: 4, turn: 0.56 },
           head: { tilt: -2, turn: 0.58 },
-          armL: { shoulderAngle: 96, elbowAngle: -14, handPose: "relaxed", zOrder: "front" },
+          armL: { shoulderAngle: 106, elbowAngle: -4, handPose: "relaxed", zOrder: "back" },
           armR: { handPose: "shake", zOrder: "front" },
           legL: { fadeBottom: false }, legR: { fadeBottom: false },
           face: { gazeX: 0.52, mouthOpen: 0.12, mouthCurve: 0.75, browAnger: -0.15 },
