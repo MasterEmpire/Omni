@@ -428,6 +428,34 @@
       cloth: { beretTilt: 5, hairWildness: 0.92 },
       animation: { mode: "breathe", speed: 0.7, intensity: 0.6, transitionMs: 450 },
       scene: { motionLines: "none", camera: { x: 195, y: 250, zoom: 1.0 } }
+    }),
+    backView: deepMerge(BASE_STATE, {
+      root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+      torso: { lean: 0, squash: 1, turn: 2.0 },
+      head: { tilt: 0, turn: 2.0, pitch: 0 },
+      armL: { shoulderAngle: 106, elbowAngle: -14, handPose: "relaxed", zOrder: "front" },
+      armR: { shoulderAngle: 74, elbowAngle: 14, handPose: "relaxed", zOrder: "front" },
+      legL: { hipAngle: 96, kneeAngle: 2, footAngle: 0, fadeBottom: false },
+      legR: { hipAngle: 84, kneeAngle: -2, footAngle: 0, fadeBottom: false },
+      face: { sweatDrops: 0 },
+      animation: { mode: "breathe", speed: 0.85, intensity: 0.7, transitionMs: 460 },
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
+    }),
+    overShoulder: deepMerge(BASE_STATE, {
+      root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+      torso: { lean: 2, squash: 1, turn: 1.56 },
+      head: { tilt: -4, turn: 0.92, pitch: 0.04 },
+      armL: { shoulderAngle: 112, elbowAngle: -20, handPose: "relaxed", zOrder: "front" },
+      armR: { shoulderAngle: 72, elbowAngle: 16, handPose: "relaxed", zOrder: "back" },
+      legL: { hipAngle: 97, kneeAngle: 3, footAngle: 0, fadeBottom: false },
+      legR: { hipAngle: 83, kneeAngle: -3, footAngle: 0, fadeBottom: false },
+      face: {
+        browAnger: 0.12, browHeight: 0.1, eyeOpenL: 0.95, eyeOpenR: 0.95, eyeSquint: 0.12,
+        gazeX: -0.35, gazeY: 0, mouthOpen: 0.02, mouthCurve: 0.15, tongueOut: 0,
+        noseBlush: 0.35, eyeBags: 0.45, sweatDrops: 0
+      },
+      animation: { mode: "breathe", speed: 0.85, intensity: 0.7, transitionMs: 460 },
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
     })
   };
 
@@ -452,6 +480,12 @@
       merged.style.pencilTexture = false;
     }
     return merged;
+  }
+
+  function normalizeTurn(val, yawDeg) {
+    let t = typeof yawDeg === "number" ? yawDeg / 90 : (val ?? 0);
+    if (t > 2 || t < -2) t = ((((t + 2) % 4) + 4) % 4) - 2;
+    return clamp(t, -2, 2);
   }
 
   function createSpringState() {
@@ -481,7 +515,10 @@
     if (mode === "walk") {
       const w = phase * 4.5;
       const baseExt = 0.992;
-      const strideX = Math.min(44 * amp, legReach * 0.36);
+      const baseTurn = normalizeTurn(s.torso.turn ?? 0, s.torso.yaw);
+      const absBT = Math.abs(baseTurn);
+      const strideScale = absBT > 1 ? (1 - clamp(absBT - 1, 0, 1) * 0.68) : 1;
+      const strideX = Math.min(44 * amp, legReach * 0.36) * strideScale;
       const lift = Math.min(25 * amp, legReach * 0.21);
       const drop = (1 - Math.cos(w * 2)) * 2.8 * amp;
 
@@ -492,14 +529,14 @@
       s.root.y = (floorAnkleY - hipOffsetY - legReach * baseExt) + drop;
 
       s.torso.lean += Math.sin(w * 2) * 1.2 * amp;
-      const baseTurn = s.torso.turn ?? 0;
-      s.torso.turn = clamp(baseTurn + Math.sin(w) * 0.06 * amp, -1, 1);
+      s.torso.turn = normalizeTurn(baseTurn + Math.sin(w) * 0.06 * amp);
       s.head.tilt += Math.sin(w * 2 - 0.6) * 1.5 * amp;
 
       const lSin = Math.sin(w), lCos = Math.cos(w);
       const rSin = Math.sin(w + Math.PI), rCos = Math.cos(w + Math.PI);
       const dirSign = baseTurn >= 0 ? 1 : -1;
-      const strideCenter = s.root.x + baseTurn * 10 * sc;
+      const frontEquiv = absBT > 1 ? (baseTurn >= 0 ? 2 - baseTurn : -2 - baseTurn) : baseTurn;
+      const strideCenter = s.root.x + frontEquiv * 10 * sc;
 
       const calcWalkLeg = (sinV, cosV, xBias) => {
         const heelStrike = Math.max(0, (sinV - 0.50) / 0.50);
@@ -534,7 +571,10 @@
     } else if (mode === "run") {
       const w = phase * 8.4;
       const baseExt = 0.96;
-      const strideX = Math.min(58 * amp, legReach * 0.50);
+      const baseTurn = normalizeTurn(s.torso.turn ?? 0, s.torso.yaw);
+      const absBT = Math.abs(baseTurn);
+      const strideScale = absBT > 1 ? (1 - clamp(absBT - 1, 0, 1) * 0.68) : 1;
+      const strideX = Math.min(58 * amp, legReach * 0.50) * strideScale;
       const lift = Math.min(38 * amp, legReach * 0.34);
       const flight = Math.max(0, -Math.cos(w * 2)) * 16 * amp;
       const drop = Math.max(0, Math.cos(w * 2)) * 4 * amp;
@@ -546,14 +586,14 @@
       s.root.y = (floorAnkleY - hipOffsetY - legReach * baseExt) + drop - flight;
 
       s.torso.lean += 2 + Math.sin(w * 2) * 2.5 * amp;
-      const baseTurn = s.torso.turn ?? 0;
-      s.torso.turn = clamp(baseTurn + Math.sin(w) * 0.07 * amp, -1, 1);
+      s.torso.turn = normalizeTurn(baseTurn + Math.sin(w) * 0.07 * amp);
       s.head.tilt += Math.cos(w * 2) * 2.2 * amp;
 
       const lSin = Math.sin(w), lCos = Math.cos(w);
       const rSin = Math.sin(w + Math.PI), rCos = Math.cos(w + Math.PI);
       const dirSign = baseTurn >= 0 ? 1 : -1;
-      const strideCenter = s.root.x + baseTurn * 10 * sc;
+      const frontEquiv = absBT > 1 ? (baseTurn >= 0 ? 2 - baseTurn : -2 - baseTurn) : baseTurn;
+      const strideCenter = s.root.x + frontEquiv * 10 * sc;
 
       s.legL.mode = "ik"; s.legL.flipKnee = dirSign < 0;
       s.legL.targetX = strideCenter - 2 * sc + lSin * strideX * dirSign;
@@ -619,8 +659,8 @@
       const w = phase * 1.25;
       const lookTurn = Math.sin(w) * 0.72 * amp;
       const lookPitch = Math.sin(w * 2 + 0.7) * 0.50 * amp;
-      s.torso.turn = clamp((s.torso.turn || 0) + lookTurn * 0.35, -1, 1);
-      s.head.turn = clamp((s.head.turn || 0) + lookTurn, -1, 1);
+      s.torso.turn = normalizeTurn((s.torso.turn || 0) + lookTurn * 0.35, s.torso.yaw);
+      s.head.turn = normalizeTurn((s.head.turn || 0) + lookTurn, s.head.yaw);
       s.head.pitch = clamp((s.head.pitch || 0) + lookPitch, -1, 1);
       s.head.tilt += Math.sin(w * 2.0) * 8 * amp;
       s.torso.lean += Math.sin(w) * 3 * amp;
@@ -738,21 +778,42 @@
       spring.hairLagX = spring.hairLagY = spring.beretLagY = spring.apronSway = 0;
     }
 
-    const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
+    const tTurn = normalizeTurn(state.torso.turn ?? 0, state.torso.yaw);
     const absT = Math.abs(tTurn);
-    const hipScaleW = 1 - absT * 0.78;
-    const shLX = tTurn >= 0 ? lerp(-p.shoulderW, 2, absT) : lerp(-p.shoulderW, -18, absT);
-    const shRX = tTurn >= 0 ? lerp(p.shoulderW, 18, absT) : lerp(p.shoulderW, -2, absT);
+    const torsoBackBlend = clamp(absT - 1, 0, 1);
+    const frontT = absT <= 1 ? tTurn : (tTurn >= 0 ? 1 : -1);
+    const absFT = Math.min(absT, 1);
+    const hipScaleW = 1 - absFT * 0.78;
+
+    const profShLX = frontT >= 0 ? 2 : -18;
+    const profShRX = frontT >= 0 ? 18 : -2;
+    const shLX = torsoBackBlend > 0
+      ? lerp(profShLX, p.shoulderW, torsoBackBlend)
+      : (tTurn >= 0 ? lerp(-p.shoulderW, 2, absFT) : lerp(-p.shoulderW, -18, absFT));
+    const shRX = torsoBackBlend > 0
+      ? lerp(profShRX, -p.shoulderW, torsoBackBlend)
+      : (tTurn >= 0 ? lerp(p.shoulderW, 18, absFT) : lerp(p.shoulderW, -2, absFT));
+
+    const profHipLX = -p.hipW * 0.22 + frontT * 10;
+    const profHipRX = p.hipW * 0.22 + frontT * 10;
+    const hipLX = torsoBackBlend > 0
+      ? lerp(profHipLX, p.hipW, torsoBackBlend)
+      : (-p.hipW * hipScaleW + tTurn * 10);
+    const hipRX = torsoBackBlend > 0
+      ? lerp(profHipRX, -p.hipW, torsoBackBlend)
+      : (p.hipW * hipScaleW + tTurn * 10);
+
     const shoulderLLocal = vecAdd(chestLocal, rotatePt({ x: shLX, y: 4 }, torsoAngle));
     const shoulderRLocal = vecAdd(chestLocal, rotatePt({ x: shRX, y: 2 }, torsoAngle));
-    const hipLLocal = rotatePt({ x: -p.hipW * hipScaleW + tTurn * 10, y: 18 }, torsoAngle * 0.35);
-    const hipRLocal = rotatePt({ x: p.hipW * hipScaleW + tTurn * 10, y: 18 }, torsoAngle * 0.35);
+    const hipLLocal = rotatePt({ x: hipLX, y: 18 }, torsoAngle * 0.35);
+    const hipRLocal = rotatePt({ x: hipRX, y: 18 }, torsoAngle * 0.35);
 
     const shoulderL = toWorld(shoulderLLocal);
     const shoulderR = toWorld(shoulderRLocal);
     const hipL = toWorld(hipLLocal);
     const hipR = toWorld(hipRLocal);
 
+    const backMirror = clamp((absT - 1.3) / 0.45, 0, 1);
     const solveArm = (shoulder, armCfg, L1Base, L2Base) => {
       const L1 = (armCfg.upperLen ?? L1Base) * scale;
       const L2 = (armCfg.foreLen ?? L2Base) * scale;
@@ -777,9 +838,11 @@
         const ik = solveTwoBoneIK(shoulder, target, L1, L2, pickFlip(target));
         return { shoulder, elbow: ik.joint, wrist: ik.end, foreAngle: ik.angle2 };
       }
-      const a1 = (armCfg.shoulderAngle + rootRot + torsoAngle * 0.6) * DEG;
+      const effSh = backMirror > 0 ? lerp(armCfg.shoulderAngle, 180 - armCfg.shoulderAngle, backMirror) : armCfg.shoulderAngle;
+      const effElb = backMirror > 0 ? lerp(armCfg.elbowAngle, -armCfg.elbowAngle, backMirror) : armCfg.elbowAngle;
+      const a1 = (effSh + rootRot + torsoAngle * 0.6) * DEG;
       const elbow = { x: shoulder.x + Math.cos(a1) * L1, y: shoulder.y + Math.sin(a1) * L1 };
-      const a2 = (armCfg.shoulderAngle + armCfg.elbowAngle + rootRot + torsoAngle * 0.6) * DEG;
+      const a2 = (effSh + effElb + rootRot + torsoAngle * 0.6) * DEG;
       const wrist = { x: elbow.x + Math.cos(a2) * L2, y: elbow.y + Math.sin(a2) * L2 };
       return { shoulder, elbow, wrist, foreAngle: a2 / DEG };
     };
@@ -823,6 +886,7 @@
 
     return {
       scale, rootPos, rootRot, torsoAngle,
+      tTurn, torsoBackBlend,
       headWorldAngle: rootRot + torsoAngle + state.head.tilt,
       pelvisPos, chestPos, headPivot, headCenter,
       shoulderL, shoulderR, hipL, hipR,
@@ -991,7 +1055,7 @@
     `;
   }
 
-  function renderLeg(legSolved, legCfg, scale, char, bootDir, fadeMaskId) {
+  function renderLeg(legSolved, legCfg, scale, char, bootDir, fadeMaskId, isRearBoot = false) {
     const { hip, knee, ankle, footAngle } = legSolved;
     const rBase = char.proportions.legRadius * scale;
     const pal = char.palette;
@@ -1005,32 +1069,43 @@
       char.style.pencilTexture ? "url(#legPencilHatch)" : null
     );
 
-    const bootSvg = !legCfg.fadeBottom ? `
+    const bootSvg = !legCfg.fadeBottom ? (isRearBoot ? `
+      <g transform="translate(${f(ankle.x)}, ${f(ankle.y)}) rotate(${f(footAngle)}) scale(${f(scale)}, ${f(scale)})" filter="url(#inkBleed)">
+        <path d="M -13 -6 L 13 -6 C 17 2, 18 12, 15 19 L -15 19 C -18 12, -17 2, -13 -6 Z"
+              fill="${pal.boot}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+        <path d="M -15 14 L 15 14" stroke="#857E75" stroke-width="2.2" stroke-linecap="round" opacity="0.7" />
+        <line x1="0" y1="-5" x2="0" y2="13" stroke="${pal.ink}" stroke-width="1.6" opacity="0.45" />
+      </g>
+    ` : `
       <g transform="translate(${f(ankle.x)}, ${f(ankle.y)}) rotate(${f(footAngle)}) scale(${f(scale * bootDir)}, ${f(scale)})" filter="url(#inkBleed)">
         <path d="M -12 -6 L 10 -6 C 14 1, 26 5, 31 12 C 33 17, 29 20, 20 20 L -14 19 C -17 14, -16 3, -12 -6 Z"
               fill="${pal.boot}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
         <path d="M -14 15 L 29 16" stroke="#857E75" stroke-width="2.1" stroke-linecap="round" opacity="0.68" />
       </g>
-    ` : "";
+    `) : "";
 
     return `<g ${maskAttr}>${limbSvg}${bootSvg}</g>`;
   }
 
-  function renderHatAndHair(char, state, spring, turn, pitch, hLagLocalX, hLagLocalY) {
+  function renderHatAndHair(char, state, spring, turn, pitch, hLagLocalX, hLagLocalY, headBackBlend = 0) {
     const pal = char.palette;
     const st = char.style;
     const inkW = st.inkWidth;
     const cl = state.cloth;
     const wild = cl.hairWildness ?? 1;
     const filterTooth = st.pencilTexture ? `filter="url(#pencilTooth)"` : "";
+    const isHeadBack = headBackBlend > 0.12;
+    const visTurn = headBackBlend > 0 ? (turn >= 0 ? 2 - turn : -2 - turn) : turn;
 
     let backHairInner = "";
     let bangsSvg = "";
+    let backCrownHairSvg = "";
+
     if (st.hairStyle === "wild") {
-      const absT = Math.abs(turn);
+      const absT = Math.abs(visTurn);
       const windSkew = clamp((cl.apronBillow || 0) * 10 + hLagLocalX * 0.55, -14, 14);
-      const leftHairSX = (turn >= 0 ? (1 + absT * 0.06) : (1 - absT * 0.56)) * clamp(wild, 0.75, 1.45);
-      const rightHairSX = (turn >= 0 ? (1 - absT * 0.56) : (1 + absT * 0.06)) * clamp(wild, 0.75, 1.45);
+      const leftHairSX = (isHeadBack ? lerp(1, 1.04, headBackBlend) : (visTurn >= 0 ? (1 + absT * 0.06) : (1 - absT * 0.56))) * clamp(wild, 0.75, 1.45);
+      const rightHairSX = (isHeadBack ? lerp(1, 1.04, headBackBlend) : (visTurn >= 0 ? (1 - absT * 0.56) : (1 + absT * 0.06))) * clamp(wild, 0.75, 1.45);
       const hairSY = clamp(wild, 0.85, 1.15);
       backHairInner = `
         <g transform="translate(${f(-turn * 8 + hLagLocalX * 0.7)}, ${f(hLagLocalY * 0.7)}) skewX(${f(windSkew)})">
@@ -1050,43 +1125,79 @@
           </g>
         </g>
       `;
-      bangsSvg = `
-        <g filter="url(#inkBleed)">
-          <path d="M ${f(-27 + turn * 3)} -43 C ${f(-21 + turn * 3)} -38, ${f(-13 + turn * 3)} -39, ${f(-9 + turn * 3)} -44 C ${f(-5 + turn * 3)} -40, ${f(3 + turn * 3)} -41, ${f(7 + turn * 3)} -49 C ${f(12 + turn * 3)} -44, ${f(20 + turn * 3)} -47, ${f(21 + turn * 3)} -57 L ${f(-27 + turn * 3)} -50 Z"
-                fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.4" stroke-linejoin="round" />
-        </g>
-      `;
+      if (isHeadBack) {
+        backCrownHairSvg = `
+          <g filter="url(#inkBleed)">
+            <path d="M -44 -20 C -48 -8, -45 3, -42 13 C -39 24, -40 34, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z"
+                  fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.9" stroke-linejoin="round" />
+            <path d="M -26 42 Q -12 52 0 44 Q 14 52 28 40 M -18 14 Q -4 20 12 12" fill="none" stroke="${pal.hairShadow}" stroke-width="2.1" stroke-linecap="round" opacity="0.6" />
+          </g>
+        `;
+      } else {
+        bangsSvg = `
+          <g filter="url(#inkBleed)">
+            <path d="M ${f(-27 + visTurn * 3)} -43 C ${f(-21 + visTurn * 3)} -38, ${f(-13 + visTurn * 3)} -39, ${f(-9 + visTurn * 3)} -44 C ${f(-5 + visTurn * 3)} -40, ${f(3 + visTurn * 3)} -41, ${f(7 + visTurn * 3)} -49 C ${f(12 + visTurn * 3)} -44, ${f(20 + visTurn * 3)} -47, ${f(21 + visTurn * 3)} -57 L ${f(-27 + visTurn * 3)} -50 Z"
+                  fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.4" stroke-linejoin="round" />
+          </g>
+        `;
+      }
     } else if (st.hairStyle === "messy") {
       backHairInner = `
-        <g transform="translate(${f(-turn * 6 + hLagLocalX * 0.4)}, ${f(hLagLocalY * 0.4)})" filter="url(#inkBleed)">
+        <g transform="translate(${f(-visTurn * 6 + hLagLocalX * 0.4)}, ${f(hLagLocalY * 0.4)})" filter="url(#inkBleed)">
           <path d="M -49 -12 C -58 -36, -42 -66, -10 -74 C 12 -80, 38 -68, 48 -42 C 56 -24, 52 2, 40 16 L -42 18 Z"
                 fill="${pal.hair}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
         </g>
       `;
-      bangsSvg = `
-        <g filter="url(#inkBleed)">
-          <path d="M -42 -26 C -34 -54, -8 -66, 20 -56 C 34 -50, 42 -36, 40 -22 C 28 -36, 16 -40, 6 -30 C -4 -42, -20 -44, -28 -26 C -34 -34, -40 -32, -42 -26 Z"
-                fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
-        </g>
-      `;
+      if (isHeadBack) {
+        backCrownHairSvg = `
+          <g filter="url(#inkBleed)">
+            <path d="M -45 -18 C -50 -42, -32 -66, 0 -68 C 32 -66, 48 -42, 45 -14 C 46 8, 42 32, 34 48 L 22 40 L 12 52 L 0 42 L -14 52 L -24 40 L -36 48 C -44 30, -47 6, -45 -18 Z"
+                  fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.8" stroke-linejoin="round" />
+          </g>
+        `;
+      } else {
+        bangsSvg = `
+          <g filter="url(#inkBleed)">
+            <path d="M -42 -26 C -34 -54, -8 -66, 20 -56 C 34 -50, 42 -36, 40 -22 C 28 -36, 16 -40, 6 -30 C -4 -42, -20 -44, -28 -26 C -34 -34, -40 -32, -42 -26 Z"
+                  fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
+          </g>
+        `;
+      }
     } else if (st.hairStyle === "scholar") {
       backHairInner = `
-        <g transform="translate(${f(-turn * 10)}, 0)" filter="url(#inkBleed)">
+        <g transform="translate(${f(-visTurn * 10)}, 0)" filter="url(#inkBleed)">
           <path d="M -52 -16 C -64 -8, -64 14, -48 22 L -36 16 L -38 -16 Z" fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
           <path d="M 42 -16 C 58 -8, 58 14, 42 22 L 32 16 L 34 -16 Z" fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
         </g>
       `;
-      bangsSvg = `
-        <path d="M -36 -46 C -26 -54, -18 -54, -10 -46 M 10 -46 C 18 -54, 26 -54, 34 -46" fill="none" stroke="${pal.hairShadow}" stroke-width="2.2" stroke-linecap="round" />
-      `;
+      if (isHeadBack) {
+        backCrownHairSvg = `
+          <g filter="url(#inkBleed)">
+            <path d="M -44 -14 C -54 -6, -54 22, -40 34 C -28 48, 28 48, 40 34 C 54 22, 52 -6, 40 -14 C 36 8, 20 18, 0 18 C -20 18, -38 8, -44 -14 Z"
+                  fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
+          </g>
+        `;
+      } else {
+        bangsSvg = `
+          <path d="M -36 -46 C -26 -54, -18 -54, -10 -46 M 10 -46 C 18 -54, 26 -54, 34 -46" fill="none" stroke="${pal.hairShadow}" stroke-width="2.2" stroke-linecap="round" />
+        `;
+      }
     } else if (st.hairStyle === "slick") {
-      const hScaleX = 1 - Math.abs(turn) * 0.16;
+      const hScaleX = 1 - Math.abs(visTurn) * 0.16;
       backHairInner = `
-        <g transform="translate(${f(-turn * 14)}, 0) scale(${f(hScaleX)}, 1)">
+        <g transform="translate(${f(-visTurn * 14)}, 0) scale(${f(hScaleX)}, 1)">
           <path d="M -47 -16 C -54 -2, -53 18, -43 24 L 34 15 C 39 0, 36 -31, 16 -50 L -34 -43 Z"
                 fill="${pal.hair}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" filter="url(#inkBleed)" />
         </g>
       `;
+      if (isHeadBack) {
+        backCrownHairSvg = `
+          <g filter="url(#inkBleed)">
+            <path d="M -44 -20 C -46 -40, -24 -56, 4 -56 C 28 -56, 44 -36, 44 -12 L 38 38 C 20 46, -20 46, -38 38 Z"
+                  fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.7" stroke-linejoin="round" />
+          </g>
+        `;
+      }
     } else if (st.hairStyle === "antenna") {
       bangsSvg = `
         <g filter="url(#inkBleed)">
@@ -1098,7 +1209,7 @@
 
     const beretY = -cl.beretLift * 18 + spring.beretLagY - pitch * 7;
     const beretRot = (cl.beretTilt || 0) - pitch * 4;
-    const beretX = turn * 4;
+    const beretX = isHeadBack ? 0 : visTurn * 4;
     let hatSvg = "";
 
     if (st.hatStyle === "beret") {
@@ -1138,7 +1249,7 @@
       `;
     }
 
-    return { backHairInner, bangsSvg, hatSvg };
+    return { backHairInner, bangsSvg, hatSvg, backCrownHairSvg };
   }
 
   function renderHeadAndExpression(rig, state, char, uid) {
@@ -1149,8 +1260,12 @@
     const fc = state.face;
     const isSil = Boolean(state.silhouette);
     const isVisor = st.eyeStyle === "visor";
-    const turn = clamp(state.head?.turn ?? fc.turn ?? 0, -1, 1);
+    const rawTurn = normalizeTurn(state.head?.turn ?? fc.turn ?? 0, state.head?.yaw);
     const pitch = clamp(state.head?.pitch ?? 0, -1, 1);
+    const absRawT = Math.abs(rawTurn);
+    const headBackBlend = clamp(absRawT - 1, 0, 1);
+    const isHeadBack = headBackBlend > 0.12;
+    const turn = headBackBlend > 0 ? (rawTurn >= 0 ? 2 - rawTurn : -2 - rawTurn) : rawTurn;
     const absT = Math.abs(turn);
     const turnPx = turn * 20;
     const pitchPx = -pitch * 15;
@@ -1162,7 +1277,7 @@
     const hLagLocalX = (spring.hairLagX * Math.cos(invRot) - spring.hairLagY * Math.sin(invRot)) / hs;
     const hLagLocalY = (spring.hairLagX * Math.sin(invRot) + spring.hairLagY * Math.cos(invRot)) / hs;
 
-    const { backHairInner, bangsSvg, hatSvg } = renderHatAndHair(char, state, spring, turn, pitch, hLagLocalX, hLagLocalY);
+    const { backHairInner, bangsSvg, hatSvg, backCrownHairSvg } = renderHatAndHair(char, state, spring, rawTurn, pitch, hLagLocalX, hLagLocalY, headBackBlend);
 
     const makeEye = (cx, cy, openVal, squintVal, persp = 1) => {
       const open = clamp(openVal, 0, 1.35);
@@ -1269,9 +1384,24 @@
       }
     }
 
-    const earOpacityL = clamp(1 - Math.max(0, -turn - 0.2) * 1.5, 0, 1);
-    const earOpacityR = clamp(1 - Math.max(0, turn - 0.2) * 1.5, 0, 1);
-    const earX = -49 + turn * 11, earXR = 46 + turn * 11, earY = 23 + pitch * 9;
+    let earOpacityL = clamp(1 - Math.max(0, -turn - 0.2) * 1.5, 0, 1);
+    let earOpacityR = clamp(1 - Math.max(0, turn - 0.2) * 1.5, 0, 1);
+    let earX = -49 + turn * 11;
+    let earXR = 46 + turn * 11;
+    if (headBackBlend > 0) {
+      if (rawTurn >= 0) {
+        earX = lerp(-38, 46, headBackBlend);
+        earOpacityL = 1;
+        earXR = -49;
+        earOpacityR = clamp((headBackBlend - 0.15) / 0.45, 0, 1);
+      } else {
+        earXR = lerp(35, -49, headBackBlend);
+        earOpacityR = 1;
+        earX = 46;
+        earOpacityL = clamp((headBackBlend - 0.15) / 0.45, 0, 1);
+      }
+    }
+    const earY = 23 + pitch * 9;
     const sweatAlpha = isSil ? 0 : clamp(fc.sweatDrops ?? 0, 0, 1);
     const sweatSvg = sweatAlpha > 0.05 ? `
       <g opacity="${f(sweatAlpha)}" filter="url(#inkBleed)" fill="#FCF7EE" stroke="${pal.ink}" stroke-width="2.1" stroke-linejoin="round">
@@ -1295,28 +1425,47 @@
       ? `<rect x="-46" y="-56" width="90" height="114" rx="22" fill="none" stroke="${pal.ink}" stroke-width="3.0" />`
       : `<path d="M -44 -20 C -48 -8, -45 3, -42 13 C -39 24, -40 34, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z" fill="none" stroke="${pal.ink}" stroke-width="2.9" stroke-linejoin="round" />`;
 
+    const botBackPlateSvg = isVisor && !isSil ? `
+      <rect x="-32" y="-36" width="64" height="74" rx="8" fill="#8E9BA3" stroke="${pal.ink}" stroke-width="2.3" />
+      <line x1="0" y1="-36" x2="0" y2="38" stroke="${pal.ink}" stroke-width="1.8" opacity="0.55" />
+      <line x1="-18" y1="-12" x2="18" y2="-12" stroke="${pal.ink}" stroke-width="2.8" stroke-linecap="round" />
+      <line x1="-18" y1="-1" x2="18" y2="-1" stroke="${pal.ink}" stroke-width="2.8" stroke-linecap="round" />
+      <line x1="-18" y1="10" x2="18" y2="10" stroke="${pal.ink}" stroke-width="2.8" stroke-linecap="round" />
+      <circle cx="-24" cy="-28" r="2.5" fill="${pal.ink}" /><circle cx="24" cy="-28" r="2.5" fill="${pal.ink}" />
+      <circle cx="-24" cy="30" r="2.5" fill="${pal.ink}" /><circle cx="24" cy="30" r="2.5" fill="${pal.ink}" />
+    ` : "";
+
+    const leftEarShape = `<path d="M ${f(earX + 7)} ${f(earY - 12)} C ${f(earX - 8)} ${f(earY - 13)}, ${f(earX - 10)} ${f(earY + 12)}, ${f(earX + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />`;
+    const rightEarShape = `<path d="M ${f(earXR - 6)} ${f(earY - 12)} C ${f(earXR + 9)} ${f(earY - 13)}, ${f(earXR + 11)} ${f(earY + 12)}, ${f(earXR - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" />`;
+    const earsBackHtml = headBackBlend > 0
+      ? (rawTurn >= 0
+        ? `<path d="M ${f(earXR + 7)} ${f(earY - 12)} C ${f(earXR - 8)} ${f(earY - 13)}, ${f(earXR - 10)} ${f(earY + 12)}, ${f(earXR + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" /><path d="M ${f(earX - 6)} ${f(earY - 12)} C ${f(earX + 9)} ${f(earY - 13)}, ${f(earX + 11)} ${f(earY + 12)}, ${f(earX - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />`
+        : `<path d="M ${f(earXR + 7)} ${f(earY - 12)} C ${f(earXR - 8)} ${f(earY - 13)}, ${f(earXR - 10)} ${f(earY + 12)}, ${f(earXR + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" /><path d="M ${f(earX - 6)} ${f(earY - 12)} C ${f(earX + 9)} ${f(earY - 13)}, ${f(earX + 11)} ${f(earY + 12)}, ${f(earX - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />`)
+      : `${leftEarShape}${rightEarShape}`;
+
     const frontHeadSvg = `
       <g transform="translate(${f(headCenter.x)}, ${f(headCenter.y)}) rotate(${f(headWorldAngle)}) scale(${f(hs)})">
         ${sweatSvg}
         ${headShape}
-        ${!isSil && !isVisor ? `
+        ${!isHeadBack && !isSil && !isVisor ? `
           <g ${filterTooth}>
             <ellipse cx="${f(turnPx + 12 * rightPersp)}" cy="${f(-3 + pitchPx * 0.7)}" rx="20" ry="16" fill="url(#noseBlush)" opacity="${f(clamp(fc.noseBlush, 0, 1.5))}" />
           </g>
         ` : ""}
         <g filter="url(#inkBleed)">
           ${headOutline}
-          ${!isVisor && earOpacityL > 0.05 ? `<path d="M ${f(earX + 7)} ${f(earY - 12)} C ${f(earX - 8)} ${f(earY - 13)}, ${f(earX - 10)} ${f(earY + 12)}, ${f(earX + 8)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityL)}" />` : ""}
-          ${!isVisor && earOpacityR > 0.05 ? `<path d="M ${f(earXR - 6)} ${f(earY - 12)} C ${f(earXR + 9)} ${f(earY - 13)}, ${f(earXR + 11)} ${f(earY + 12)}, ${f(earXR - 7)} ${f(earY + 12)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" opacity="${f(earOpacityR)}" />` : ""}
-          ${!isSil ? makeEye(eyeLX, eyeLY, fc.eyeOpenL, fc.eyeSquint, leftPersp) : ""}
-          ${!isSil ? makeEye(eyeRX, eyeRY, fc.eyeOpenR, fc.eyeSquint, rightPersp) : ""}
-          ${noseSvg}
-          ${!isSil && !isVisor ? `
-            <path d="M ${f(eyeLX - 24 * leftPersp)} ${f(bLOuterY)} C ${f(eyeLX - 14 * leftPersp)} ${f(bLOuterY - 6)}, ${f(eyeLX - 3 * leftPersp)} ${f(bLOuterY - 2)}, ${f(eyeLX + 11 * leftPersp)} ${f(bLInnerY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
-            <path d="M ${f(eyeRX - 17 * rightPersp)} ${f(bRInnerY)} C ${f(eyeRX - 11 * rightPersp)} ${f(bROuterY + 9)}, ${f(eyeRX - 2 * rightPersp)} ${f(bROuterY - 2)}, ${f(eyeRX + 9 * rightPersp)} ${f(bROuterY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
-          ` : ""}
-          ${mouthSvg}
-          ${extrasSvg}
+          ${!isVisor ? earsBackHtml : ""}
+          ${isHeadBack ? `${backCrownHairSvg}${botBackPlateSvg}` : `
+            ${!isSil ? makeEye(eyeLX, eyeLY, fc.eyeOpenL, fc.eyeSquint, leftPersp) : ""}
+            ${!isSil ? makeEye(eyeRX, eyeRY, fc.eyeOpenR, fc.eyeSquint, rightPersp) : ""}
+            ${noseSvg}
+            ${!isSil && !isVisor ? `
+              <path d="M ${f(eyeLX - 24 * leftPersp)} ${f(bLOuterY)} C ${f(eyeLX - 14 * leftPersp)} ${f(bLOuterY - 6)}, ${f(eyeLX - 3 * leftPersp)} ${f(bLOuterY - 2)}, ${f(eyeLX + 11 * leftPersp)} ${f(bLInnerY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
+              <path d="M ${f(eyeRX - 17 * rightPersp)} ${f(bRInnerY)} C ${f(eyeRX - 11 * rightPersp)} ${f(bROuterY + 9)}, ${f(eyeRX - 2 * rightPersp)} ${f(bROuterY - 2)}, ${f(eyeRX + 9 * rightPersp)} ${f(bROuterY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
+            ` : ""}
+            ${mouthSvg}
+            ${extrasSvg}
+          `}
           ${!isSil && char.slots?.headFront ? char.slots.headFront() : ""}
         </g>
         ${bangsSvg}
@@ -1337,7 +1486,10 @@
     const rightDir = { x: Math.cos(rotRad), y: Math.sin(rotRad) };
     const downDir = { x: -Math.sin(rotRad), y: Math.cos(rotRad) };
     const filterTooth = st.pencilTexture ? `filter="url(#pencilTooth)"` : "";
-    const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
+    const rawTTurn = rig.tTurn ?? normalizeTurn(state.torso.turn ?? 0, state.torso.yaw);
+    const torsoBackBlend = rig.torsoBackBlend ?? clamp(Math.abs(rawTTurn) - 1, 0, 1);
+    const isTorsoBack = torsoBackBlend > 0.35;
+    const tTurn = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 2 - rawTTurn : -2 - rawTTurn) : rawTTurn;
     const tNarrow = 1 - Math.abs(tTurn) * 0.66;
     const tFrontShift = tTurn * 32 * s;
 
@@ -1349,14 +1501,21 @@
       const cy = rig.chestPos.y + rightDir.y * tTurn * 8 * s;
       return `
         <g transform="translate(${f(cx)}, ${f(cy)}) rotate(${f(torsoAngleDeg)}) scale(${f(hoodieScaleX)}, ${f(s)})" filter="url(#inkBleed)">
-          <!-- Relaxed hood behind neck -->
-          <path d="M -28 -2 C -34 -16, -24 -26, 0 -24 C 24 -26, 34 -16, 28 -2 Z" fill="${pal.collar}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-          <!-- Kangaroo front pocket & drawstrings -->
-          ${!state.silhouette ? `
-            <path d="M -24 58 L 24 58 L 30 82 L -30 82 Z" fill="${pal.collar}" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
-            <line x1="-7" y1="-4" x2="-8" y2="20" stroke="${pal.outfitAccent}" stroke-width="2.8" stroke-linecap="round" />
-            <line x1="7" y1="-4" x2="8" y2="20" stroke="${pal.outfitAccent}" stroke-width="2.8" stroke-linecap="round" />
-          ` : ""}
+          ${isTorsoBack ? `
+            <!-- Back view: draped hood down the shoulders & back hem -->
+            <path d="M -30 -12 C -38 8, -24 38, 0 42 C 24 38, 38 8, 30 -12 C 16 -4, -16 -4, -30 -12 Z" fill="${pal.collar}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+            <path d="M -20 -4 C -16 14, -8 24, 0 28 C 8 24, 16 14, 20 -4" fill="none" stroke="${pal.ink}" stroke-width="2.1" opacity="0.65" />
+            <line x1="0" y1="42" x2="0" y2="86" stroke="${pal.ink}" stroke-width="1.6" opacity="0.28" />
+          ` : `
+            <!-- Relaxed hood behind neck -->
+            <path d="M -28 -2 C -34 -16, -24 -26, 0 -24 C 24 -26, 34 -16, 28 -2 Z" fill="${pal.collar}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+            <!-- Kangaroo front pocket & drawstrings -->
+            ${!state.silhouette ? `
+              <path d="M -24 58 L 24 58 L 30 82 L -30 82 Z" fill="${pal.collar}" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
+              <line x1="-7" y1="-4" x2="-8" y2="20" stroke="${pal.outfitAccent}" stroke-width="2.8" stroke-linecap="round" />
+              <line x1="7" y1="-4" x2="8" y2="20" stroke="${pal.outfitAccent}" stroke-width="2.8" stroke-linecap="round" />
+            ` : ""}
+          `}
         </g>
       `;
     }
@@ -1367,19 +1526,28 @@
       const cy = rig.chestPos.y + rightDir.y * tTurn * 8 * s;
       return `
         <g transform="translate(${f(cx)}, ${f(cy)}) rotate(${f(torsoAngleDeg)}) scale(${f(coatScaleX)}, ${f(s)})" filter="url(#inkBleed)">
-          <!-- Lab/Professor Coat body -->
-          <path d="M -38 -12 L -10 -12 L 0 28 L 10 -12 L 38 -12 L 48 118 L -48 118 Z"
-                fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-          ${!state.silhouette ? `
-            <path d="M -18 -12 L -4 26 L -14 36 L -28 8 Z" fill="#EAE6DC" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
-            <path d="M 18 -12 L 4 26 L 14 36 L 28 8 Z" fill="#EAE6DC" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
-            <line x1="0" y1="26" x2="0" y2="118" stroke="${pal.ink}" stroke-width="2.2" />
-            <rect x="14" y="34" width="16" height="14" rx="2" fill="none" stroke="${pal.ink}" stroke-width="1.8" />
-            <line x1="20" y1="26" x2="20" y2="34" stroke="${pal.outfitAccent}" stroke-width="3" stroke-linecap="round" />
-            <!-- Bowtie / Necktie -->
-            <polygon points="-10,-10 0,-4 -10,2" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="1.6" />
-            <polygon points="10,-10 0,-4 10,2" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="1.6" />
-          ` : ""}
+          ${isTorsoBack ? `
+            <!-- Back of Lab Coat: half-belt & center seam -->
+            <path d="M -38 -12 L 38 -12 L 48 118 L -48 118 Z" fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+            ${!state.silhouette ? `
+              <line x1="0" y1="-12" x2="0" y2="118" stroke="${pal.ink}" stroke-width="2.0" opacity="0.55" />
+              <rect x="-28" y="42" width="56" height="10" rx="2" fill="#EAE6DC" stroke="${pal.ink}" stroke-width="2.2" />
+            ` : ""}
+          ` : `
+            <!-- Lab/Professor Coat body -->
+            <path d="M -38 -12 L -10 -12 L 0 28 L 10 -12 L 38 -12 L 48 118 L -48 118 Z"
+                  fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+            ${!state.silhouette ? `
+              <path d="M -18 -12 L -4 26 L -14 36 L -28 8 Z" fill="#EAE6DC" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
+              <path d="M 18 -12 L 4 26 L 14 36 L 28 8 Z" fill="#EAE6DC" stroke="${pal.ink}" stroke-width="2.2" stroke-linejoin="round" />
+              <line x1="0" y1="26" x2="0" y2="118" stroke="${pal.ink}" stroke-width="2.2" />
+              <rect x="14" y="34" width="16" height="14" rx="2" fill="none" stroke="${pal.ink}" stroke-width="1.8" />
+              <line x1="20" y1="26" x2="20" y2="34" stroke="${pal.outfitAccent}" stroke-width="3" stroke-linecap="round" />
+              <!-- Bowtie / Necktie -->
+              <polygon points="-10,-10 0,-4 -10,2" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="1.6" />
+              <polygon points="10,-10 0,-4 10,2" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="1.6" />
+            ` : ""}
+          `}
         </g>
       `;
     }
@@ -1391,7 +1559,12 @@
         <g transform="translate(${f(rig.chestPos.x + rightDir.x * tTurn * 8 * s)}, ${f(rig.chestPos.y + rightDir.y * tTurn * 8 * s)}) rotate(${f(torsoAngleDeg)}) scale(${f(armorScaleX)}, ${f(s)})" filter="url(#inkBleed)">
           <path d="M -38 -20 L 38 -20 L 34 62 L -34 62 Z" fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
           <path d="M -36 45 L 36 45 L 32 68 L -32 68 Z" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
-          <g transform="translate(${f(tTurn * 16)}, 0)">${chestCore}</g>
+          ${isTorsoBack ? (!state.silhouette ? `
+            <rect x="-24" y="-10" width="48" height="46" rx="6" fill="#4A545C" stroke="${pal.ink}" stroke-width="2.4" />
+            <rect x="-14" y="-2" width="28" height="8" rx="3" fill="#63E2F5" stroke="${pal.ink}" stroke-width="1.6" />
+            <rect x="-18" y="34" width="12" height="10" rx="2" fill="#2B343B" stroke="${pal.ink}" stroke-width="1.8" />
+            <rect x="6" y="34" width="12" height="10" rx="2" fill="#2B343B" stroke="${pal.ink}" stroke-width="1.8" />
+          ` : "") : `<g transform="translate(${f(tTurn * 16)}, 0)">${chestCore}</g>`}
         </g>
       `;
     }
@@ -1430,13 +1603,36 @@
       const coatHemL = vecSub(coatHemCenter, vecScale(rightDir, waistHalfW + 10 * s));
       const coatHemR = vecAdd(coatHemCenter, vecScale(rightDir, waistHalfW + 10 * s));
       const coatPath = `M ${f(neckTopL.x)} ${f(neckTopL.y)} L ${f(neckTopR.x)} ${f(neckTopR.y)} L ${f(coatShR.x)} ${f(coatShR.y)} C ${f(coatWRight.x)} ${f(coatWRight.y)}, ${f(coatHemR.x)} ${f(coatHemR.y)}, ${f(coatHemR.x)} ${f(coatHemR.y)} Q ${f((coatHemL.x + coatHemR.x) / 2)} ${f((coatHemL.y + coatHemR.y) / 2 + 7 * s)} ${f(coatHemL.x)} ${f(coatHemL.y)} C ${f(coatHemL.x)} ${f(coatHemL.y)}, ${f(coatWLeft.x)} ${f(coatWLeft.y)}, ${f(coatShL.x)} ${f(coatShL.y)} Z`;
+      const flapCenter = vecAdd(rig.chestPos, vecScale(downDir, 28 * s));
+      const flapL = vecSub(coatShL, vecScale(downDir, -10 * s));
+      const flapR = vecSub(coatShR, vecScale(downDir, -10 * s));
       return `
         <g>
           <g ${filterTooth}><path d="${coatPath}" fill="${pal.apron}" /></g>
           <g filter="url(#inkBleed)" fill="none" stroke="${pal.ink}" stroke-linejoin="round" stroke-linecap="round">
             <path d="${coatPath}" stroke-width="${inkW}" />
+            ${isTorsoBack && !state.silhouette ? `
+              <path d="M ${f(flapL.x)} ${f(flapL.y)} Q ${f(flapCenter.x)} ${f(flapCenter.y + 8 * s)} ${f(flapR.x)} ${f(flapR.y)}" stroke-width="2.3" />
+              <line x1="${f(waistCenter.x)}" y1="${f(waistCenter.y + 4 * s)}" x2="${f(coatHemCenter.x)}" y2="${f(coatHemCenter.y)}" stroke-width="2.0" opacity="0.65" />
+            ` : ""}
             <line x1="${f(coatWLeft.x)}" y1="${f(coatWLeft.y)}" x2="${f(coatWRight.x)}" y2="${f(coatWRight.y)}" stroke="${state.silhouette ? pal.ink : "#453E38"}" stroke-width="7.5" stroke-linecap="butt" />
           </g>
+        </g>
+      `;
+    }
+
+    if (isTorsoBack) {
+      const backSkirtPath = `M ${f(waistL.x)} ${f(waistL.y)} L ${f(waistR.x)} ${f(waistR.y)} C ${f(hemR.x - downDir.x * 26 * s)} ${f(hemR.y - downDir.y * 26 * s)}, ${f(hemR.x)} ${f(hemR.y)}, ${f(hemR.x)} ${f(hemR.y)} Q ${f((hemL.x + hemR.x) / 2 + downDir.x * 8 * s)} ${f((hemL.y + hemR.y) / 2 + downDir.y * 8 * s)} ${f(hemL.x)} ${f(hemL.y)} Z`;
+      const knotPt = vecAdd(rig.pelvisPos, vecScale(downDir, 18 * s));
+      return `
+        <g filter="url(#inkBleed)">
+          <path d="M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)} L ${f(knotPt.x)} ${f(knotPt.y)} L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}" fill="none" stroke="${pal.apron}" stroke-width="${f(9 * s)}" stroke-linecap="round" />
+          <path d="M ${f(rig.shoulderL.x)} ${f(rig.shoulderL.y)} L ${f(knotPt.x)} ${f(knotPt.y)} L ${f(rig.shoulderR.x)} ${f(rig.shoulderR.y)}" fill="none" stroke="${pal.ink}" stroke-width="2.4" stroke-linecap="round" />
+          <path d="${backSkirtPath}" fill="${pal.apron}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+          <path d="M ${f(waistL.x)} ${f(waistL.y + 4 * s)} L ${f(knotPt.x)} ${f(knotPt.y)} L ${f(waistR.x)} ${f(waistR.y + 4 * s)}" fill="none" stroke="${pal.ink}" stroke-width="${f(5.5 * s)}" stroke-linecap="round" />
+          <path d="M ${f(knotPt.x)} ${f(knotPt.y)} L ${f(knotPt.x - 10 * s)} ${f(knotPt.y + 18 * s)} M ${f(knotPt.x)} ${f(knotPt.y)} L ${f(knotPt.x + 10 * s)} ${f(knotPt.y + 18 * s)}" stroke="${pal.apron}" stroke-width="${f(6 * s)}" stroke-linecap="round" />
+          <path d="M ${f(knotPt.x)} ${f(knotPt.y)} L ${f(knotPt.x - 10 * s)} ${f(knotPt.y + 18 * s)} M ${f(knotPt.x)} ${f(knotPt.y)} L ${f(knotPt.x + 10 * s)} ${f(knotPt.y + 18 * s)}" stroke="${pal.ink}" stroke-width="2.2" stroke-linecap="round" />
+          <circle cx="${f(knotPt.x)}" cy="${f(knotPt.y)}" r="${f(6.5 * s)}" fill="${pal.apron}" stroke="${pal.ink}" stroke-width="2.4" />
         </g>
       `;
     }
@@ -1470,13 +1666,16 @@
       </mask>
     ` : "";
 
-    const bootDir = (state.torso?.turn ?? 0) < -0.25 ? -1 : 1;
-    const legsHtml = renderLeg(rig.legL, state.legL, s, char, bootDir, fadeMaskId) +
-                     renderLeg(rig.legR, state.legR, s, char, bootDir, fadeMaskId);
+    const rawTTurn = rig.tTurn ?? normalizeTurn(state.torso.turn ?? 0, state.torso.yaw);
+    const torsoBackBlend = rig.torsoBackBlend ?? clamp(Math.abs(rawTTurn) - 1, 0, 1);
+    const isRearBoot = torsoBackBlend > 0.45;
+    const bootDir = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 1 : -1) : (rawTTurn < -0.25 ? -1 : 1);
+    const legsHtml = renderLeg(rig.legL, state.legL, s, char, bootDir, fadeMaskId, isRearBoot) +
+                     renderLeg(rig.legR, state.legR, s, char, bootDir, fadeMaskId, isRearBoot);
 
     const torsoAngleDeg = rig.rootRot + rig.torsoAngle;
     const neckPos = rig.headPivot;
-    const tTurn = clamp(state.torso.turn ?? 0, -1, 1);
+    const tTurn = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 2 - rawTTurn : -2 - rawTTurn) : rawTTurn;
     const tN = 1 - Math.abs(tTurn) * 0.36;
     const hipPad = 14 * (1 - Math.abs(tTurn) * 0.72) * s;
     const rotRadT = torsoAngleDeg * DEG;
@@ -1518,13 +1717,20 @@
     const outfitHtml = renderOutfit(rig, state, char, uid);
     let backArmsHtml = "", frontArmsHtml = "", overHeadArmsHtml = "";
     const animMode = state.animation?.mode || "none";
+    const swapArmZ = torsoBackBlend > 0.35;
+    const resolveArmZ = (z) => {
+      if (!swapArmZ || z === "overHead") return z || "front";
+      return z === "back" ? "front" : "back";
+    };
     const armLHtml = renderArm(rig.armL, state.armL, "L", s, char, animMode, isSil);
     const armRHtml = renderArm(rig.armR, state.armR, "R", s, char, animMode, isSil);
-    if (state.armL.zOrder === "back") backArmsHtml += armLHtml;
-    else if (state.armL.zOrder === "overHead") overHeadArmsHtml += armLHtml;
+    const zL = resolveArmZ(state.armL.zOrder);
+    const zR = resolveArmZ(state.armR.zOrder);
+    if (zL === "back") backArmsHtml += armLHtml;
+    else if (zL === "overHead") overHeadArmsHtml += armLHtml;
     else frontArmsHtml += armLHtml;
-    if (state.armR.zOrder === "back") backArmsHtml += armRHtml;
-    else if (state.armR.zOrder === "overHead") overHeadArmsHtml += armRHtml;
+    if (zR === "back") backArmsHtml += armRHtml;
+    else if (zR === "overHead") overHeadArmsHtml += armRHtml;
     else frontArmsHtml += armRHtml;
 
     const headParts = renderHeadAndExpression(rig, state, char, uid);
@@ -1654,9 +1860,9 @@
         { path: "root.rotation", label: "Whole Rotation", min: -180, max: 180, step: 1 },
         { path: "root.scale", label: "Scale", min: 0.4, max: 1.5, step: 0.02 },
         { path: "torso.lean", label: "Torso Lean", min: -45, max: 45, step: 1 },
-        { path: "torso.turn", label: "Torso 2.5D Turn", min: -1, max: 1, step: 0.02 },
+        { path: "torso.turn", label: "Torso 360° Turn", min: -2, max: 2, step: 0.02 },
         { path: "head.tilt", label: "Head Tilt", min: -40, max: 40, step: 1 },
-        { path: "head.turn", label: "Head Turn L/R", min: -1, max: 1, step: 0.02 },
+        { path: "head.turn", label: "Head 360° Turn", min: -2, max: 2, step: 0.02 },
         { path: "head.pitch", label: "Head Look Up/Dn", min: -1, max: 1, step: 0.02 }
       ]
     },
