@@ -153,7 +153,16 @@ object HostWebUi {
       </div>
       <button id="logoutBtn" class="btn btn-ghost hidden" onclick="logout()">Lock Session</button>
     </div>
+    <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;align-items:center;">
+      <button id="tabFilesBtn" class="btn" onclick="switchTab('files')">Files &amp; Text</button>
+      <button id="tabScreenBtn" class="btn btn-ghost" onclick="switchTab('screen')">
+        <span id="screenTabDot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;margin-right:6px;"></span>Phone Screen
+      </button>
+    </div>
 
+    <div id="filesSection">
+    <div class="grid">
+      <!-- Send Files (PC -> Phone) -->
     <div class="grid">
       <!-- Send Files (PC -> Phone) -->
       <div class="card">
@@ -190,6 +199,86 @@ object HostWebUi {
         <button class="btn btn-ghost" style="padding:5px 10px;font-size:11px;" onclick="refreshState()">Refresh</button>
       </h2>
       <div class="list" id="sharedList"></div>
+    </div>
+    </div><!-- /filesSection -->
+
+    <!-- Phone Screen Remote Mirror & Control Section -->
+    <div id="screenSection" class="hidden">
+      <div id="screenLoginCard" class="login-box hidden" style="margin:24px auto;">
+        <h2>📱 Screen Lock</h2>
+        <p>Enter your unique <b>Screen Password</b> from the Host app to view &amp; control your phone.</p>
+        <form id="screenLoginForm">
+          <input id="screenPwInput" type="password" placeholder="Enter screen password" required>
+          <div class="row" style="justify-content:center;margin-top:14px;">
+            <button class="btn" type="submit" style="width:100%;">Unlock Phone Screen</button>
+          </div>
+          <div id="screenLoginErr" class="err"></div>
+        </form>
+      </div>
+
+      <div id="screenOfflineCard" class="card hidden" style="text-align:center;padding:36px 20px;">
+        <h2 style="justify-content:center;color:var(--text);font-size:17px;">Screen Mirroring Is Off</h2>
+        <p style="color:var(--muted);font-size:13px;margin:8px 0 0;">
+          Tap <b>Start Mirror</b> in the <b>Host</b> app on your phone and pick <b>Entire screen</b> to stream it right here.
+        </p>
+      </div>
+
+      <div id="screenStageCard" class="card hidden">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:14px;font-weight:700;color:#fff;">Live Phone</span>
+            <span id="screenA11yBadge" class="pill" style="font-size:11px;padding:4px 10px;">Touch Ready</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label style="font-size:11px;color:var(--muted);">FPS
+              <select id="fpsSelect" onchange="applyScreenConfig()" style="background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 6px;font-size:12px;">
+                <option value="5">5</option>
+                <option value="10">10</option>
+                <option value="15">15</option>
+                <option value="20">20</option>
+                <option value="25">25</option>
+                <option value="30">30</option>
+              </select>
+            </label>
+            <label style="font-size:11px;color:var(--muted);">Quality
+              <select id="qualSelect" onchange="applyScreenConfig()" style="background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 6px;font-size:12px;">
+                <option value="40">Fast</option>
+                <option value="65">Balanced</option>
+                <option value="85">Crisp</option>
+              </select>
+            </label>
+            <label style="font-size:11px;color:var(--muted);">Size
+              <select id="resSelect" onchange="applyScreenConfig()" style="background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 6px;font-size:12px;">
+                <option value="480">480p</option>
+                <option value="720">720p</option>
+                <option value="960">960p</option>
+              </select>
+            </label>
+            <button id="screenLockBtn" class="btn btn-red hidden" onclick="lockScreen()">Lock Screen</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;align-items:center;gap:12px;">
+          <div id="phoneFrame" style="position:relative;display:inline-block;background:#000;border:2px solid #2d3748;border-radius:24px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.6);max-width:100%;">
+            <img id="screenImg" alt="Live Phone Screen" draggable="false" style="display:block;max-height:72vh;max-width:100%;width:auto;height:auto;cursor:pointer;user-select:none;-webkit-user-drag:none;touch-action:none;">
+            <div id="touchRipple" style="position:absolute;width:22px;height:22px;border-radius:50%;border:2px solid #3b82f6;background:rgba(59,130,246,.35);pointer-events:none;transform:translate(-50%,-50%);display:none;"></div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+            <button class="btn btn-ghost" onclick="sendNav('back')">◀ Back</button>
+            <button class="btn btn-ghost" onclick="sendNav('home')">● Home</button>
+            <button class="btn btn-ghost" onclick="sendNav('recents')">▢ Recents</button>
+            <button class="btn btn-ghost" onclick="sendNav('notifications')">▾ Shade</button>
+          </div>
+
+          <div style="display:flex;gap:8px;width:100%;max-width:460px;">
+            <input id="remoteTypeInput" type="text" placeholder="Type text into focused phone box (Enter sends)...">
+            <button class="btn" style="flex-shrink:0;" onclick="sendRemoteType(false)">Type</button>
+            <button class="btn btn-green" style="flex-shrink:0;" onclick="sendRemoteType(true)">Send</button>
+          </div>
+          <div id="screenActionToast" style="font-size:12px;color:var(--amber);min-height:16px;"></div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -257,6 +346,7 @@ async function refreshState() {
     renderTexts(data.texts || []);
     renderShared(data.sharedFiles || []);
     renderReceived(data.receivedFiles || []);
+    renderScreenState(data.screen || null);
   } catch (e) {
     setConnectedState(false, 'Disconnected — check phone Hotspot & Host app');
   }
@@ -597,6 +687,275 @@ function uploadSingle(item) {
     xhr.send(item.file);
   });
 }
+
+let activeTab = 'files';
+let streamConnected = false;
+let lastScreenCfgSig = '';
+
+function switchTab(tab) {
+  activeTab = tab;
+  const isScreen = (tab === 'screen');
+  document.getElementById('filesSection').classList.toggle('hidden', isScreen);
+  document.getElementById('screenSection').classList.toggle('hidden', !isScreen);
+  document.getElementById('tabFilesBtn').className = isScreen ? 'btn btn-ghost' : 'btn';
+  document.getElementById('tabScreenBtn').className = isScreen ? 'btn' : 'btn btn-ghost';
+
+  if (!isScreen) {
+    stopScreenImg();
+  } else {
+    refreshState();
+  }
+}
+
+function stopScreenImg() {
+  const img = document.getElementById('screenImg');
+  if (img && img.getAttribute('src')) {
+    img.removeAttribute('src');
+  }
+  streamConnected = false;
+}
+
+function renderScreenState(scr) {
+  if (!scr) return;
+  const tabDot = document.getElementById('screenTabDot');
+  if (tabDot) {
+    tabDot.style.background = scr.active ? '#22c55e' : '#64748b';
+  }
+  if (activeTab !== 'screen') return;
+
+  const loginCard = document.getElementById('screenLoginCard');
+  const offCard = document.getElementById('screenOfflineCard');
+  const stageCard = document.getElementById('screenStageCard');
+  const lockBtn = document.getElementById('screenLockBtn');
+
+  if (!scr.authenticated) {
+    stopScreenImg();
+    loginCard.classList.remove('hidden');
+    offCard.classList.add('hidden');
+    stageCard.classList.add('hidden');
+    return;
+  }
+
+  loginCard.classList.add('hidden');
+  if (!scr.active) {
+    stopScreenImg();
+    offCard.classList.remove('hidden');
+    stageCard.classList.add('hidden');
+    return;
+  }
+
+  offCard.classList.add('hidden');
+  stageCard.classList.remove('hidden');
+  lockBtn.classList.toggle('hidden', !scr.passwordRequired);
+
+  const badge = document.getElementById('screenA11yBadge');
+  if (!scr.controlEnabled) {
+    badge.textContent = 'View Only (Control Off)';
+    badge.style.color = '#f59e0b';
+  } else if (!scr.accessibilityActive) {
+    badge.textContent = 'View Only — Enable Accessibility on Phone';
+    badge.style.color = '#ef4444';
+  } else {
+    badge.textContent = 'Touch Control Active';
+    badge.style.color = '#22c55e';
+  }
+
+  const cfgSig = scr.fps + '|' + scr.quality + '|' + scr.maxWidth;
+  if (cfgSig !== lastScreenCfgSig) {
+    lastScreenCfgSig = cfgSig;
+    document.getElementById('fpsSelect').value = String(scr.fps);
+    document.getElementById('qualSelect').value = String(closestOption([40, 65, 85], scr.quality));
+    document.getElementById('resSelect').value = String(closestOption([480, 720, 960], scr.maxWidth));
+  }
+
+  const img = document.getElementById('screenImg');
+  if (!streamConnected && !img.getAttribute('src')) {
+    streamConnected = true;
+    img.src = '/api/screen/stream?t=' + Date.now();
+  }
+}
+
+function closestOption(opts, val) {
+  return opts.reduce((a, b) => Math.abs(b - val) < Math.abs(a - val) ? b : a);
+}
+
+document.getElementById('screenImg').addEventListener('error', () => {
+  streamConnected = false;
+  if (activeTab === 'screen') {
+    setTimeout(() => refreshState(), 900);
+  }
+});
+
+document.getElementById('screenLoginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = document.getElementById('screenPwInput').value;
+  const err = document.getElementById('screenLoginErr');
+  err.textContent = '';
+  const res = await fetch('/api/screen/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pw })
+  });
+  if (res.ok) {
+    document.getElementById('screenPwInput').value = '';
+    refreshState();
+  } else {
+    const j = await res.json().catch(() => ({}));
+    err.textContent = j.error || 'Incorrect screen password';
+  }
+});
+
+async function lockScreen() {
+  stopScreenImg();
+  await fetch('/api/screen/logout', { method: 'POST' });
+  refreshState();
+}
+
+async function applyScreenConfig() {
+  const fps = parseInt(document.getElementById('fpsSelect').value, 10) || 15;
+  const quality = parseInt(document.getElementById('qualSelect').value, 10) || 65;
+  const maxWidth = parseInt(document.getElementById('resSelect').value, 10) || 720;
+  await fetch('/api/screen/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fps, quality, maxWidth })
+  });
+}
+
+function showScreenToast(msg) {
+  const el = document.getElementById('screenActionToast');
+  el.textContent = msg || '';
+  if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 2400);
+}
+
+async function sendNav(action) {
+  const res = await fetch('/api/screen/nav', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action })
+  });
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    showScreenToast(j.error || 'Control failed');
+  }
+}
+
+async function sendRemoteType(submit) {
+  const inp = document.getElementById('remoteTypeInput');
+  const text = inp.value;
+  if (!text) return;
+  const res = await fetch('/api/screen/type', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, submit })
+  });
+  if (res.ok) {
+    inp.value = '';
+  } else {
+    const j = await res.json().catch(() => ({}));
+    showScreenToast(j.error || 'Type failed (tap a text box first)');
+  }
+}
+
+document.getElementById('remoteTypeInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    sendRemoteType(true);
+  }
+});
+
+(function setupPointerTouch() {
+  const img = document.getElementById('screenImg');
+  const ripple = document.getElementById('touchRipple');
+  let downPos = null;
+  let downTime = 0;
+
+  function normCoords(ev) {
+    const rect = img.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+    return { nx, ny, px: ev.clientX - rect.left, py: ev.clientY - rect.top };
+  }
+
+  function flashRipple(px, py) {
+    ripple.style.left = px + 'px';
+    ripple.style.top = py + 'px';
+    ripple.style.display = 'block';
+    setTimeout(() => { ripple.style.display = 'none'; }, 240);
+  }
+
+  img.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    img.setPointerCapture(ev.pointerId);
+    downPos = normCoords(ev);
+    downTime = Date.now();
+  });
+
+  img.addEventListener('pointerup', async (ev) => {
+    if (!downPos) return;
+    const upPos = normCoords(ev);
+    const dt = Date.now() - downTime;
+    const dxPx = upPos.px - downPos.px;
+    const dyPx = upPos.py - downPos.py;
+    const dist = Math.hypot(dxPx, dyPx);
+
+    let payload;
+    if (dist >= 12) {
+      payload = {
+        type: 'swipe',
+        x1: downPos.nx, y1: downPos.ny,
+        x2: upPos.nx, y2: upPos.ny,
+        durationMs: Math.min(900, Math.max(140, dt))
+      };
+    } else if (dt >= 450) {
+      payload = { type: 'long_press', x1: upPos.nx, y1: upPos.ny };
+    } else {
+      payload = { type: 'tap', x1: upPos.nx, y1: upPos.ny };
+    }
+    downPos = null;
+    flashRipple(upPos.px, upPos.py);
+
+    const res = await fetch('/api/screen/touch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      showScreenToast(j.error || 'Touch failed');
+    }
+  });
+
+  img.addEventListener('pointercancel', () => { downPos = null; });
+
+  let wheelTimer = null;
+  let wheelAcc = 0;
+  let wheelAnchor = { nx: 0.5, ny: 0.5 };
+  img.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    wheelAnchor = normCoords(ev);
+    wheelAcc += ev.deltaY;
+    if (wheelTimer) return;
+    wheelTimer = setTimeout(async () => {
+      const dy = wheelAcc;
+      wheelAcc = 0;
+      wheelTimer = null;
+      const shift = dy > 0 ? -0.22 : 0.22;
+      const y2 = Math.max(0.05, Math.min(0.95, wheelAnchor.ny + shift));
+      await fetch('/api/screen/touch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'swipe',
+          x1: wheelAnchor.nx, y1: wheelAnchor.ny,
+          x2: wheelAnchor.nx, y2,
+          durationMs: 220
+        })
+      });
+    }, 90);
+  }, { passive: false });
+})();
 
 refreshState();
 setInterval(() => { refreshState(); }, 2500);
