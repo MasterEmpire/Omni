@@ -431,35 +431,46 @@
       `;
     } else if (bp.id === "portal") {
       const open = clamp(cnt.portalOpen ?? 0.18, 0, 1);
-      const fillOp = clamp(0.88 - open * 0.62, 0.16, 0.92);
-      const pBg = cnt.bgColor && cnt.bgColor !== "#FFFDF8" ? cnt.bgColor : "#102840";
+      const fillOp = clamp(0.75 - open * 0.65, 0.04, 0.85);
+      const pBg = cnt.bgColor && cnt.bgColor !== "#FFFDF8" ? cnt.bgColor : "#0C2238";
       const pAcc = cnt.accentColor || "#5CE1E6";
-      const textCol = cnt.textColor || "#EEF8FF";
-      const titleLines = wrapLines(cnt.title || "SCHOOL", 122, "800 13px 'Noto Serif Ethiopic', Georgia, serif", 2);
+      const textCol = cnt.textColor || "#EDF7FF";
+      const titleLines = wrapLines(cnt.title || "SCHOOL", 145, "800 14px 'Noto Serif Ethiopic', Georgia, serif", 2);
       const subText = cnt.subtitle ? esc(cnt.subtitle) : "";
       const pLines = Array.isArray(cnt.lines) ? cnt.lines.slice(0, 3) : [];
       const iconHtml = cnt.iconType && cnt.iconType !== "none"
-        ? `<g transform="translate(0, 14) scale(0.82)">${renderIconShape(cnt.iconType, normCycle, wPhase, pAcc, textCol, cnt.color || "")}</g>`
+        ? `<g transform="translate(0, -78) scale(0.72)">${renderIconShape(cnt.iconType, normCycle, wPhase, pAcc, textCol, cnt.color || "")}</g>`
         : "";
       const titleSvg = titleLines.map((ln, i) =>
-        `<text x="0" y="${f(-86 + i * 16)}" text-anchor="middle" fill="${pAcc}" font-family="'Noto Serif Ethiopic', Georgia, serif" font-size="12.5" font-weight="800" letter-spacing="0.6">${esc(ln)}</text>`
+        `<text x="0" y="${f(-122 + i * 17)}" text-anchor="middle" fill="${pAcc}" font-family="'Noto Serif Ethiopic', Georgia, serif" font-size="13.5" font-weight="800" letter-spacing="0.8">${esc(ln)}</text>`
       ).join("");
       const linesSvg = pLines.map((ln, i) =>
-        `<text x="0" y="${f(70 + i * 16)}" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10.5" font-weight="600" opacity="0.9">${esc(ln)}</text>`
+        `<text x="0" y="${f(106 + i * 14)}" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10" font-weight="600" opacity="0.85">${esc(ln)}</text>`
       ).join("");
-      const archOuter = "M -76 124 L -76 -92 Q -76 -124 0 -124 Q 76 -124 76 -92 L 76 124 Z";
-      const archInner = "M -65 118 L -65 -88 Q -65 -113 0 -113 Q 65 -113 65 -88 L 65 118 Z";
+
+      const archOuter = "M -88 150 L -88 -118 Q -88 -165 0 -165 Q 88 -165 88 -118 L 88 150 Z";
+      const archFrame = "M -74 144 L -74 -112 Q -74 -152 0 -152 Q 74 -152 74 -112 L 74 144 Z";
+      const doorHole = "M -58 144 L -58 -28 Q -58 -54 0 -54 Q 58 -54 58 -28 L 58 144 Z";
+
       inner = `
-        <path d="${archOuter}" fill="${pBg}" fill-opacity="${f(fillOp * 0.45)}" stroke="${ink}" stroke-width="3.2" stroke-linejoin="round" />
-        <path d="${archInner}" fill="${pBg}" fill-opacity="${f(fillOp)}" stroke="${pAcc}" stroke-width="3.0" stroke-linejoin="round" />
-        <line x1="-54" y1="-60" x2="54" y2="-60" stroke="${pAcc}" stroke-width="1.4" opacity="0.5" />
+        <!-- Outer Glowing Arch Pillars -->
+        <path d="${archOuter}" fill="${pBg}" fill-opacity="${f(fillOp * 0.35)}" stroke="${ink}" stroke-width="3.2" stroke-linejoin="round" />
+        <path d="${archFrame}" fill="${pBg}" fill-opacity="${f(fillOp)}" stroke="${pAcc}" stroke-width="3.2" stroke-linejoin="round" />
+        <!-- Hollow Walk-Through Doorway Aperture (Transparent Center) -->
+        <path d="${doorHole}" fill="${pAcc}" fill-opacity="${f(open * 0.12)}" stroke="${pAcc}" stroke-width="2.2" stroke-dasharray="${open > 0.4 ? "none" : "6 4"}" />
+        <!-- Header Arch Lintel & Title -->
+        <rect x="-70" y="-146" width="140" height="42" rx="4" fill="${pBg}" stroke="${pAcc}" stroke-width="1.6" />
         ${titleSvg}
-        ${subText ? `<text x="0" y="-44" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10" font-weight="600" opacity="0.78">${subText}</text>` : ""}
-        <g opacity="${f(clamp(1 - open * 0.45, 0.35, 1))}">
-          ${iconHtml}
+        ${subText ? `<text x="0" y="-48" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10" font-weight="700" opacity="0.85">${subText}</text>` : ""}
+        <!-- Upper Arch Lunette Icon (Never Blocks Door Opening) -->
+        ${iconHtml}
+        <!-- Foot Threshold Steps -->
+        <rect x="-94" y="142" width="188" height="10" rx="3" fill="${pAcc}" stroke="${ink}" stroke-width="2.4" />
+        <rect x="-82" y="152" width="164" height="6" rx="2" fill="${pBg}" stroke="${ink}" stroke-width="1.8" />
+        <!-- Lower Door Plaque Points -->
+        <g opacity="${f(clamp(1 - open * 0.7, 0.15, 1))}">
           ${linesSvg}
         </g>
-        <rect x="-78" y="117" width="156" height="8" rx="3" fill="${pAcc}" stroke="${ink}" stroke-width="2.2" />
       `;
     } else if (bp.id === "icon") {
       inner = renderIconShape(cnt.iconType || "lightbulb", normCycle, wPhase, accent, ink, cnt.color || "");
