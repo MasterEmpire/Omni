@@ -10,7 +10,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,7 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,11 +100,13 @@ class HostPlugin : PluginEntry() {
             val savedFps = prefs.getInt(KEY_SCREEN_FPS, 15).coerceIn(5, 30)
             val savedQuality = prefs.getInt(KEY_SCREEN_QUALITY, 65).coerceIn(25, 95)
             val savedMaxW = prefs.getInt(KEY_SCREEN_MAX_WIDTH, 720).coerceIn(360, 1080)
+            val savedKeepAwake = prefs.getBoolean(KEY_KEEP_SCREEN_AWAKE, true)
 
             val mirror = ScreenMirrorEngine(
                 context = ctx,
                 onStopped = {
                     mainHandler.post {
+                        applyKeepScreenAwake(hostBridge, false)
                         uiState = uiState.copy(screenMirrorActive = false, screenActualFps = 0, screenViewersCount = 0)
                         hostBridge?.stopProjectionService()
                         if (server?.isRunning() == true) {
@@ -187,7 +194,9 @@ class HostPlugin : PluginEntry() {
                 screenFps = savedFps,
                 screenQuality = savedQuality,
                 screenMaxWidth = savedMaxW,
-                accessibilityActive = AccessibilityDispatcher.isServiceActive(ctx)
+                accessibilityActive = AccessibilityDispatcher.isServiceActive(ctx),
+                keepScreenAwake = savedKeepAwake,
+                canDrawOverlays = bridge.canDrawOverlays()
             )
         } else {
             refreshEndpoints()
@@ -213,6 +222,15 @@ class HostPlugin : PluginEntry() {
                         onCopyLink = { url -> bridge.copyToClipboard(url) },
                         onCopyPassword = { bridge.copyToClipboard(uiState.password) },
                         onCopyScreenPassword = { bridge.copyToClipboard(uiState.screenPassword) },
+                        onUpdateScreenPassword = { enabled, newPw ->
+                            updateScreenPasswordOnly(bridge, enabled, newPw)
+                        },
+                        onToggleKeepScreenAwake = { enabled ->
+                            toggleKeepScreenAwake(bridge, enabled)
+                        },
+                        onRequestOverlayPermission = {
+                            bridge.requestOverlayPermission()
+                        },
                         onToggleScreenMirror = { toggleScreenMirror(bridge) },
                         onLockScreenViewers = {
                             server?.dropScreenSessions()
@@ -256,10 +274,95 @@ class HostPlugin : PluginEntry() {
 
     private fun refreshEndpoints() {
         val ctx = appContext
+        val bridge = hostBridge
         uiState = uiState.copy(
             endpoints = NetworkAddressHelper.discoverEndpoints(),
-            accessibilityActive = AccessibilityDispatcher.isServiceActive(ctx)
+            accessibilityActive = AccessibilityDispatcher.isServiceActive(ctx),
+            canDrawOverlays = bridge?.canDrawOverlays() ?: false
         )
+    }
+
+    private fun updateScreenPasswordOnly(bridge: HostBridge, enabled: Boolean, rawPw: String) {
+        val ctx = appContext ?: return
+        val cleanPw = rawPw.trim().ifEmpty { generateScreenPass() }
+        val changed = enabled != uiState.screenPasswordEnabled || cleanPw != uiState.screenPassword
+
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_SCREEN_PW_ENABLED, enabled)
+            .putString(KEY_SCREEN_PW, cleanPw)
+            .apply()
+
+        server?.let { srv ->
+            srv.screenPasswordEnabled = enabled
+            srv.screenPassword = cleanPw
+            if (changed) srv.dropScreenSessions()
+        }
+
+        uiState = uiState.copy(
+            screenPasswordEnabled = enabled,
+            screenPassword = cleanPw
+        )
+        bridge.showToast("Screen password updated")
+    }
+
+    private fun toggleKeepScreenAwake(bridge: HostBridge, enabled: Boolean) {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_KEEP_SCREEN_AWAKE, enabled)
+            .apply()
+
+        val hasOverlay = bridge.canDrawOverlays()
+        uiState = uiState.copy(
+            keepScreenAwake = enabled,
+            canDrawOverlays = hasOverlay
+        )
+
+        if (uiState.screenMirrorActive) {
+            applyKeepScreenAwake(bridge, enabled)
+        }
+
+        if (enabled && !hasOverlay) {
+            bridge.showToast("Grant overlay permission to keep screen awake across all apps")
+        }
+    }
+
+    private fun applyKeepScreenAwake(bridge: HostBridge?, keepOn: Boolean) {
+        val ctx = appContext ?: return
+        val b = bridge ?: return
+        if (keepOn) {
+            if (b.canDrawOverlays()) {
+                val pixel = View(ctx).apply { alpha = 0.01f }
+                b.showOverlay(
+                    tag = TAG_KEEP_SCREEN_ON_OVERLAY,
+                    view = pixel,
+                    width = 1,
+                    height = 1,
+                    gravity = Gravity.TOP or Gravity.START,
+                    x = 0,
+                    y = 0,
+                    focusable = false,
+                    touchable = false
+                )
+            }
+            mainHandler.post {
+                val win = (b as? Any)?.let { findHostActivityWindow() }
+                win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        } else {
+            b.dismissOverlay(TAG_KEEP_SCREEN_ON_OVERLAY)
+            mainHandler.post {
+                findHostActivityWindow()?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    private fun findHostActivityWindow(): android.view.Window? {
+        var ctx: Context? = appContext
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is Activity) return ctx.window
+            ctx = ctx.baseContext
+        }
+        return null
     }
 
     private fun toggleScreenMirror(bridge: HostBridge) {
@@ -307,9 +410,13 @@ class HostPlugin : PluginEntry() {
                         quality = uiState.screenQuality,
                         maxW = uiState.screenMaxWidth
                     )
+                    if (uiState.keepScreenAwake) {
+                        applyKeepScreenAwake(bridge, true)
+                    }
                     uiState = uiState.copy(
                         screenMirrorActive = true,
-                        accessibilityActive = AccessibilityDispatcher.isServiceActive(appContext)
+                        accessibilityActive = AccessibilityDispatcher.isServiceActive(appContext),
+                        canDrawOverlays = bridge.canDrawOverlays()
                     )
                     bridge.vibrate(45L)
                     bridge.showToast("Screen Mirror live in Phone Screen tab!")
@@ -327,6 +434,7 @@ class HostPlugin : PluginEntry() {
     }
 
     private fun stopScreenMirrorInternal() {
+        applyKeepScreenAwake(hostBridge, false)
         screenMirror?.stop()
         server?.dropScreenSessions()
         hostBridge?.stopProjectionService()
@@ -627,6 +735,8 @@ class HostPlugin : PluginEntry() {
         private const val KEY_SCREEN_FPS = "host_screen_fps"
         private const val KEY_SCREEN_QUALITY = "host_screen_quality"
         private const val KEY_SCREEN_MAX_WIDTH = "host_screen_max_width"
+        private const val KEY_KEEP_SCREEN_AWAKE = "host_keep_screen_awake"
+        private const val TAG_KEEP_SCREEN_ON_OVERLAY = "host_keep_screen_on"
         private const val TEXTS_FILE = "shared_texts.json"
 
         fun generatePin(): String {
@@ -650,6 +760,9 @@ private fun HostScreen(
     onCopyLink: (String) -> Unit,
     onCopyPassword: () -> Unit,
     onCopyScreenPassword: () -> Unit,
+    onUpdateScreenPassword: (enabled: Boolean, newPw: String) -> Unit,
+    onToggleKeepScreenAwake: (Boolean) -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onToggleScreenMirror: () -> Unit,
     onLockScreenViewers: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -665,8 +778,22 @@ private fun HostScreen(
     onClose: () -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
+    var showScreenPwDialog by remember { mutableStateOf(false) }
     var draftTitle by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf("") }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshNetwork()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -978,16 +1105,79 @@ private fun HostScreen(
                                 )
                             }
 
-                            if (state.screenMirrorActive) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (state.screenMirrorActive) {
+                                    Text(
+                                        text = "Lock Viewers",
+                                        color = Color(0xFFEF4444),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clickable { onLockScreenViewers() }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
                                 Text(
-                                    text = "Lock Viewers",
-                                    color = Color(0xFFEF4444),
-                                    fontSize = 11.sp,
+                                    text = "Edit",
+                                    color = Color(0xFF3B82F6),
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
-                                        .clickable { onLockScreenViewers() }
+                                        .clickable { showScreenPwDialog = true }
                                         .padding(horizontal = 4.dp, vertical = 2.dp)
                                 )
+                            }
+                        }
+
+                        HorizontalDivider(color = Color(0xFF1F2937))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Keep Screen Awake",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Prevents phone from turning off while sharing",
+                                    color = Color(0xFF8B9BB4),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = state.keepScreenAwake,
+                                onCheckedChange = onToggleKeepScreenAwake
+                            )
+                        }
+
+                        if (state.keepScreenAwake && !state.canDrawOverlays) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF3B82F6).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFF3B82F6).copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onRequestOverlayPermission() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Grant Overlay permission to stay awake in other apps",
+                                        color = Color(0xFF93C5FD),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text("Grant", color = Color(0xFF60A5FA), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
 
@@ -1358,6 +1548,18 @@ private fun HostScreen(
         }
     }
 
+    if (showScreenPwDialog) {
+        ScreenPasswordEditDialog(
+            enabled = state.screenPasswordEnabled,
+            password = state.screenPassword,
+            onDismiss = { showScreenPwDialog = false },
+            onSave = { en, pw ->
+                onUpdateScreenPassword(en, pw)
+                showScreenPwDialog = false
+            }
+        )
+    }
+
     if (showSettings) {
         HostSettingsDialog(
             state = state,
@@ -1368,6 +1570,66 @@ private fun HostScreen(
             }
         )
     }
+}
+
+@Composable
+private fun ScreenPasswordEditDialog(
+    enabled: Boolean,
+    password: String,
+    onDismiss: () -> Unit,
+    onSave: (Boolean, String) -> Unit
+) {
+    var pwEnabled by remember { mutableStateOf(enabled) }
+    var pwStr by remember { mutableStateOf(password) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF131822),
+        title = { Text("Screen Sharing Password", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Require Screen Password", color = Color.White, fontSize = 14.sp)
+                    Switch(checked = pwEnabled, onCheckedChange = { pwEnabled = it })
+                }
+
+                if (pwEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = pwStr,
+                            onValueChange = { pwStr = it },
+                            label = { Text("Screen Password") },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { pwStr = HostPlugin.generateScreenPass() }) {
+                            Text("New", color = Color(0xFF3B82F6), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(pwEnabled, pwStr) },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E))
+            ) {
+                Text("Save", color = Color(0xFF052E16), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFF8B9BB4)) }
+        }
+    )
 }
 
 @Composable
