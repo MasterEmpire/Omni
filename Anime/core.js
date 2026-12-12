@@ -600,41 +600,66 @@
     return new Blob([new Uint8Array(out)], { type: "image/gif" });
   }
 
+  function svgXmlToBase64Url(xml) {
+    const bytes = new TextEncoder().encode(xml);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return "data:image/svg+xml;base64," + btoa(bin);
+  }
+
   function cleanSvgXmlForRaster(svgEl, keepSoftFx = false) {
     let xml = new XMLSerializer().serializeToString(svgEl)
       .replace(/<rect\b[^>]*paperGrain[^>]*>(?:<\/rect>)?/gi, "");
     if (!keepSoftFx) {
-      xml = xml.replace(/\sfilter="url\(#(?:inkBleed|pencilTooth|paperGrain)\)"/gi, "");
+      xml = xml.replace(/\sfilter="url\(#(?:inkBleed|pencilTooth|paperGrain|softWash|neonGlow)\)"/gi, "");
+    }
+    if (!/xmlns=/.test(xml.slice(0, 180))) {
+      xml = xml.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
     }
     return xml;
+  }
+
+  function loadSvgImageWithTimeout(src, W, H, timeoutMs = 8000, label = "SVG") {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.width = W;
+      img.height = H;
+      const timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); reject(new Error(`${label} failed to decode`)); };
+      img.src = src;
+    });
   }
 
   async function rasterizeXmlFrames(xmlFrames, W, H, bgHex = "#FCF7EE", onProgress = null) {
     const canvas = document.createElement("canvas");
     canvas.width = W; canvas.height = H;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
     const out = [];
     for (let i = 0; i < xmlFrames.length; i++) {
       const xml = xmlFrames[i];
-      const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
+      let img;
       try {
-        const img = new Image();
-        img.width = W; img.height = H;
-        await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`Frame ${i + 1} raster timeout`)), 3500);
-          img.onload = () => { clearTimeout(timer); resolve(); };
-          img.onerror = () => { clearTimeout(timer); reject(new Error(`Frame ${i + 1} SVG load failed`)); };
-          img.src = url;
-        });
-        if (img.decode) { try { await img.decode(); } catch {} }
-        ctx.fillStyle = bgHex;
-        ctx.fillRect(0, 0, W, H);
-        ctx.drawImage(img, 0, 0, W, H);
-        out.push(new Uint8ClampedArray(ctx.getImageData(0, 0, W, H).data));
-      } finally {
-        URL.revokeObjectURL(url);
+        img = await loadSvgImageWithTimeout(svgXmlToBase64Url(xml), W, H, 8000, `Frame ${i + 1} (data-url)`);
+      } catch (dataErr) {
+        const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        try {
+          img = await loadSvgImageWithTimeout(url, W, H, 6000, `Frame ${i + 1} (blob-url)`);
+        } catch (blobErr) {
+          throw new Error(`Frame ${i + 1}/${xmlFrames.length} raster error: ${dataErr.message} | fallback: ${blobErr.message}`);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
       }
+      if (img.decode) { try { await img.decode(); } catch {} }
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(img, 0, 0, W, H);
+      out.push(new Uint8ClampedArray(ctx.getImageData(0, 0, W, H).data));
       if (onProgress) onProgress(i + 1, xmlFrames.length);
       if (i % 2 === 1) await new Promise(r => setTimeout(r, 0));
     }
@@ -967,7 +992,7 @@
     wrapTextCanvas, getStageMetrics, evaluateCamera, evaluateObjectCues, computeAttachedTransform,
     exportManifest,
     renderSceneBackdrop,
-    cleanSvgXmlForRaster, rasterizeXmlFrames, encodeFramesToGifBlob,
+    svgXmlToBase64Url, cleanSvgXmlForRaster, rasterizeXmlFrames, encodeFramesToGifBlob,
     createGifWorkerPool, buildZipBlob
   };
 })();
