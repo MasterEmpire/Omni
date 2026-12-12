@@ -589,6 +589,21 @@
     const idxById = new Map();
     objectsArr.forEach((o, i) => idxById.set(o.id || `obj_${i}`, i));
 
+    const lyingByBedId = new Map();
+    for (const o of objectsArr) {
+      if (o.attachTo && o.attachSlot === "lying") {
+        const resO = resolveSceneItemState(o);
+        if (resO?.fam?.resolveBlueprint) {
+          const oBp = resO.fam.resolveBlueprint(resO.state);
+          const sc = resO.state.root?.scale ?? 0.82;
+          const p = oBp.proportions || {};
+          const upperLen = ((p.spineLen || 80) + 16 + (p.neckLen || 20) + 62 * (p.headScale || 1)) * sc;
+          const lowerLen = ((p.thighLen || 64) + (p.shinLen || 58) * 0.72 + 16) * sc;
+          lyingByBedId.set(o.attachTo, { upperLen, totalLen: upperLen + lowerLen });
+        }
+      }
+    }
+
     const evalItem = (idx, visiting = new Set()) => {
       if (prepared[idx] || visiting.has(idx)) return;
       visiting.add(idx);
@@ -667,6 +682,16 @@
       }
 
       const bp = fam.resolveBlueprint(itemState);
+      if (fam.id === "prop" && bp.id === "dorm_bed" && lyingByBedId.has(uid)) {
+        const slInfo = lyingByBedId.get(uid);
+        const bedSc = itemState.root?.scale ?? 1;
+        if (!itemState.props) itemState.props = {};
+        itemState.props._hasSleeper = true;
+        itemState.props._sleeperUpper = slInfo.upperLen;
+        if (!obj.props?.bedLength) {
+          itemState.props.bedLength = Math.max(220, (slInfo.totalLen + 48 * bedSc) / Math.max(0.2, bedSc));
+        }
+      }
       const springState = getSpringFor(uid, fam, springKeyPrefix);
       const animState = fam.applyAnimation(itemState, bp, localT, {
         aliveEnabled, isCapturingGif: isExporting, scene: sceneObj.scene || sceneObj, isAttached: Boolean(obj.attachTo)
@@ -707,6 +732,14 @@
         const parentItem = preparedById[item.obj.attachTo];
         if (parentItem?.fam.renderHandGripCap) {
           rawHtml += parentItem.fam.renderHandGripCap(parentItem.solved, parentItem.animState, parentItem.bp, item.obj.attachSlot);
+        }
+      }
+
+      // Blanket-Cover Layering (Bed Mode): tuck sleeping character under the bed's front blanket
+      if (item.obj.attachTo && item.obj.attachSlot === "lying") {
+        const parentItem = preparedById[item.obj.attachTo];
+        if (parentItem?.fam.renderCoverCap) {
+          rawHtml += parentItem.fam.renderCoverCap(parentItem.solved, parentItem.animState, parentItem.bp, "lying");
         }
       }
 
