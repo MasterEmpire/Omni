@@ -40,7 +40,8 @@ class LocalHostServer(
     private val onReceivedFilesChanged: (List<ReceivedFileItem>) -> Unit,
     private val onActiveSessionsChanged: (Int) -> Unit,
     private val onTransferProgress: (ActiveTransfer?) -> Unit,
-    private val onServerStoppedUnexpectedly: (String) -> Unit
+    private val onServerStoppedUnexpectedly: (String) -> Unit,
+    private val onLog: (String) -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -98,6 +99,8 @@ class LocalHostServer(
                         workerPool?.execute {
                             try {
                                 handleClient(client)
+                            } catch (e: Exception) {
+                                onLog("Client socket error: ${e.javaClass.simpleName}: ${e.message}")
                             } finally {
                                 activeSockets.remove(client)
                                 try { client.close() } catch (_: Exception) {}
@@ -148,6 +151,10 @@ class LocalHostServer(
         val rawOut = BufferedOutputStream(socket.getOutputStream(), 65536)
 
         val head = readHttpHead(rawIn) ?: return
+        if (head.headers["expect"]?.contains("100-continue", ignoreCase = true) == true) {
+            rawOut.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+            rawOut.flush()
+        }
         val contentLength = head.headers["content-length"]?.toLongOrNull() ?: 0L
 
         when {
@@ -207,6 +214,7 @@ class LocalHostServer(
                         tArr.put(
                             JSONObject()
                                 .put("id", t.id)
+                                .put("title", t.title)
                                 .put("text", t.text)
                                 .put("sender", t.sender)
                                 .put("createdAt", t.createdAt)
@@ -243,19 +251,22 @@ class LocalHostServer(
             }
             head.method == "POST" && head.path == "/api/text" -> {
                 val bodyBytes = readExactBody(rawIn, head.bodyPrefix, contentLength.coerceAtMost(2 * 1024 * 1024L))
-                val txt = try {
-                    JSONObject(String(bodyBytes, Charsets.UTF_8)).optString("text", "")
-                } catch (_: Exception) { "" }
-                if (txt.isNotBlank()) {
+                val parsed = try {
+                    JSONObject(String(bodyBytes, Charsets.UTF_8))
+                } catch (_: Exception) { null }
+                val title = parsed?.optString("title", "")?.trim().orEmpty()
+                val txt = parsed?.optString("text", "").orEmpty()
+                if (txt.isNotBlank() || title.isNotBlank()) {
                     val item = SharedTextItem(
                         id = UUID.randomUUID().toString().take(8),
+                        title = title,
                         text = txt,
                         sender = "Desktop",
                         createdAt = System.currentTimeMillis()
                     )
                     texts.add(0, item)
                     onTextsChanged(texts.toList())
-                    onDesktopTextArrived(txt)
+                    onDesktopTextArrived(txt.ifBlank { title })
                 }
                 writeJsonResponse(rawOut, 200, "OK", JSONObject().put("ok", true).toString())
             }
@@ -307,8 +318,10 @@ class LocalHostServer(
             return
         }
 
+        onLog("Incoming upload '$safeName' ($contentLength bytes)")
         val target = openUploadDestination(safeName)
         if (target == null) {
+            onLog("Upload failed: cannot open destination for '$safeName'")
             writeJsonResponse(rawOut, 500, "Server Error", JSONObject().put("error", "Cannot create file in Downloads").toString())
             return
         }
@@ -317,6 +330,7 @@ class LocalHostServer(
         var transferred = 0L
         var lastEmitMs = startedAt
         var success = false
+        var errorMsg: String? = null
 
         try {
             target.outStream.use { out ->
@@ -353,14 +367,19 @@ class LocalHostServer(
                 out.flush()
             }
             success = transferred >= contentLength
+            if (!success) {
+                errorMsg = "Incomplete stream ($transferred / $contentLength bytes)"
+            }
         } catch (e: Exception) {
             success = false
+            errorMsg = e.message ?: e.javaClass.simpleName
         } finally {
             onTransferProgress(null)
             target.finalize(success)
         }
 
         if (success) {
+            onLog("Upload complete: '${target.finalName}' ($transferred bytes)")
             val savedItem = ReceivedFileItem(
                 id = UUID.randomUUID().toString().take(8),
                 name = target.finalName,
@@ -374,7 +393,13 @@ class LocalHostServer(
             onReceivedFilesChanged(receivedFiles.toList())
             writeJsonResponse(rawOut, 200, "OK", JSONObject().put("ok", true).put("bytes", transferred).toString())
         } else {
-            writeJsonResponse(rawOut, 500, "Upload Failed", JSONObject().put("ok", false).toString())
+            onLog("Upload failed for '$safeName': $errorMsg")
+            writeJsonResponse(
+                rawOut,
+                500,
+                "Upload Failed",
+                JSONObject().put("ok", false).put("error", errorMsg ?: "Upload failed").toString()
+            )
         }
     }
 
