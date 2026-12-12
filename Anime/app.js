@@ -589,17 +589,190 @@
     const idxById = new Map();
     objectsArr.forEach((o, i) => idxById.set(o.id || `obj_${i}`, i));
 
+    const cuedList = objectsArr.map((obj) => evaluateObjectCues(obj, localT, resolveSceneItemState));
+    const deferredArmOverlays = [];
+    let interactionFxHtml = "";
+
     const lyingByBedId = new Map();
-    for (const o of objectsArr) {
-      if (o.attachTo && o.attachSlot === "lying") {
-        const resO = resolveSceneItemState(o);
-        if (resO?.fam?.resolveBlueprint) {
-          const oBp = resO.fam.resolveBlueprint(resO.state);
-          const sc = resO.state.root?.scale ?? 0.82;
-          const p = oBp.proportions || {};
-          const upperLen = ((p.spineLen || 80) + 16 + (p.neckLen || 20) + 62 * (p.headScale || 1)) * sc;
-          const lowerLen = ((p.thighLen || 64) + (p.shinLen || 58) * 0.72 + 16) * sc;
-          lyingByBedId.set(o.attachTo, { upperLen, totalLen: upperLen + lowerLen });
+    for (let i = 0; i < objectsArr.length; i++) {
+      const o = cuedList[i]?.obj || objectsArr[i];
+      const st = cuedList[i]?.state;
+      if (o.attachTo && o.attachSlot === "lying" && st && cuedList[i]?.fam?.resolveBlueprint) {
+        const oBp = cuedList[i].fam.resolveBlueprint(st);
+        const sc = st.root?.scale ?? 0.82;
+        const p = oBp.proportions || {};
+        const upperLen = ((p.spineLen || 80) + 16 + (p.neckLen || 20) + 62 * (p.headScale || 1)) * sc;
+        const lowerLen = ((p.thighLen || 64) + (p.shinLen || 58) * 0.72 + 16) * sc;
+        lyingByBedId.set(o.attachTo, { upperLen, totalLen: upperLen + lowerLen });
+      }
+    }
+
+    // Multi-Avatar Pair Choreography Resolver (handshake, highFive, hug, debate, argue, nag, punch)
+    const handledPairs = new Set();
+    for (let i = 0; i < objectsArr.length; i++) {
+      const resA = cuedList[i];
+      const objA = resA?.obj || objectsArr[i];
+      const inter = objA?.interaction;
+      if (!inter || !inter.type || !inter.partner || !idxById.has(inter.partner)) continue;
+      const j = idxById.get(inter.partner);
+      if (i === j || !resA?.state || !cuedList[j]?.state) continue;
+      const pairKey = i < j ? `${i}:${j}` : `${j}:${i}`;
+      if (handledPairs.has(pairKey)) continue;
+      handledPairs.add(pairKey);
+
+      const sA = resA.state;
+      const sB = cuedList[j].state;
+      const uidA = objA.id || `obj_${i}`;
+      const uidB = (cuedList[j].obj || objectsArr[j]).id || `obj_${j}`;
+      const ax = sA.root?.x ?? 130, ay = sA.root?.y ?? 314, scA = sA.root?.scale ?? 0.86;
+      const bx = sB.root?.x ?? 260, by = sB.root?.y ?? 314, scB = sB.root?.scale ?? 0.86;
+      const dir = ax <= bx ? 1 : -1;
+      const spd = inter.speed ?? 1;
+      const amp = inter.intensity ?? 1;
+      const avgSc = (scA + scB) * 0.5;
+      const midX = (ax + bx) * 0.5;
+      const midY = (ay + by) * 0.5;
+      const kind = inter.type;
+
+      const setTurn = (st, tVal, gVal) => {
+        if (!st.torso) st.torso = {};
+        if (!st.head) st.head = {};
+        if (!st.face) st.face = {};
+        st.torso.turn = tVal;
+        st.head.turn = tVal * 1.03;
+        st.face.gazeX = gVal;
+      };
+
+      if (kind === "handshake") {
+        setTurn(sA, dir * 0.56, dir * 0.45);
+        setTurn(sB, -dir * 0.56, -dir * 0.45);
+        sA.torso.lean = dir * 3;
+        sB.torso.lean = -dir * 3;
+        sA.face.mouthCurve = 0.7; sA.face.mouthOpen = 0.08;
+        sB.face.mouthCurve = 0.65; sB.face.mouthOpen = 0.06;
+        sA.animation = { mode: "breathe", speed: 0.9, intensity: 0.6 };
+        sB.animation = { mode: "breathe", speed: 0.9, intensity: 0.6 };
+        const pumpY = Math.sin(localT * 5.2 * spd) * 7 * amp * avgSc;
+        const handY = midY - 24 * avgSc + pumpY;
+        const armFrontA = dir > 0 ? "armR" : "armL";
+        const armBackA = dir > 0 ? "armL" : "armR";
+        const armFrontB = dir > 0 ? "armR" : "armL";
+        const armBackB = dir > 0 ? "armL" : "armR";
+        Object.assign(sA[armBackA], { mode: "fk", shoulderAngle: 90 + dir * 16, elbowAngle: -dir * 4, handPose: "relaxed", zOrder: "back" });
+        Object.assign(sB[armBackB], { mode: "fk", shoulderAngle: 90 - dir * 16, elbowAngle: dir * 4, handPose: "relaxed", zOrder: "back" });
+        Object.assign(sA[armFrontA], { mode: "ik", ikAnchor: "palm", uprightHand: true, handPose: "shake", targetX: midX - dir * 2, targetY: handY, flipElbow: "auto", zOrder: "front" });
+        Object.assign(sB[armFrontB], { mode: "ik", ikAnchor: "palm", uprightHand: true, handPose: "shake", targetX: midX + dir * 2, targetY: handY, flipElbow: "auto", zOrder: "front" });
+        if (!grabCapsByTarget.has(uidA)) grabCapsByTarget.set(uidA, []);
+        grabCapsByTarget.get(uidA).push({ holderIdx: j, slot: armFrontB === "armL" ? "handL" : "handR" });
+      } else if (kind === "highFive") {
+        setTurn(sA, dir * 0.52, dir * 0.45);
+        setTurn(sB, -dir * 0.52, -dir * 0.45);
+        const w = localT * 2.8 * spd;
+        const clap = Math.pow(Math.max(0, Math.sin(w)), 3);
+        const spread = (1 - clap) * 34 * avgSc;
+        const targetY = Math.min(ay, by) - 118 * avgSc + (1 - clap) * 14 * avgSc;
+        sA.torso.lean = dir * (-3 + clap * 8);
+        sB.torso.lean = -dir * (-3 + clap * 8);
+        sA.face.mouthOpen = 0.25 + clap * 0.6; sA.face.mouthCurve = 0.9;
+        sB.face.mouthOpen = 0.25 + clap * 0.6; sB.face.mouthCurve = 0.9;
+        Object.assign(sA.armL, { mode: "fk", shoulderAngle: 106, elbowAngle: -10, handPose: "relaxed", zOrder: "back" });
+        Object.assign(sB.armL, { mode: "fk", shoulderAngle: 76, elbowAngle: 10, handPose: "relaxed", zOrder: "back" });
+        Object.assign(sA.armR, { mode: "ik", ikAnchor: "palm", uprightHand: true, handPose: "open", targetX: midX - dir * spread, targetY, flipElbow: "auto", zOrder: "front" });
+        Object.assign(sB.armR, { mode: "ik", ikAnchor: "palm", uprightHand: true, handPose: "open", targetX: midX + dir * spread, targetY, flipElbow: "auto", zOrder: "front" });
+        if (clap > 0.88) {
+          interactionFxHtml += `<g transform="translate(${f(midX)}, ${f(targetY)})" stroke="#24211F" stroke-width="2.4" stroke-linecap="round"><line x1="-18" y1="-16" x2="-28" y2="-24" /><line x1="18" y1="-16" x2="28" y2="-24" /><line x1="0" y1="-22" x2="0" y2="-34" /></g>`;
+        }
+      } else if (kind === "hug") {
+        setTurn(sA, dir * 0.82, dir * 0.2);
+        setTurn(sB, -dir * 0.82, -dir * 0.2);
+        sA.torso.lean = dir * 7; sB.torso.lean = -dir * 7;
+        sA.head.tilt = dir * 8; sB.head.tilt = -dir * 8;
+        sA.face.eyeOpenL = sA.face.eyeOpenR = 0.14; sA.face.mouthCurve = 0.85; sA.face.mouthOpen = 0.03; sA.face.noseBlush = 0.55;
+        sB.face.eyeOpenL = sB.face.eyeOpenR = 0.14; sB.face.mouthCurve = 0.85; sB.face.mouthOpen = 0.03; sB.face.noseBlush = 0.55;
+        sA.animation = { mode: "breathe", speed: 0.75, intensity: 0.8 };
+        sB.animation = { mode: "breathe", speed: 0.75, intensity: 0.8 };
+        const nearA = dir > 0 ? "armL" : "armR";
+        const farA = dir > 0 ? "armR" : "armL";
+        const nearB = dir > 0 ? "armR" : "armL";
+        const farB = dir > 0 ? "armL" : "armR";
+        Object.assign(sA[farA], { mode: "ik", handPose: "open", targetX: bx + dir * 10 * scB, targetY: by - 66 * scB, flipElbow: "auto", zOrder: "back" });
+        Object.assign(sB[farB], { mode: "ik", handPose: "open", targetX: ax - dir * 10 * scA, targetY: ay - 66 * scA, flipElbow: "auto", zOrder: "back" });
+        Object.assign(sA[nearA], { mode: "ik", handPose: "open", uprightHand: true, targetX: bx + dir * 12 * scB, targetY: by - 84 * scB, flipElbow: "auto", zOrder: "front", _deferOverlay: (objA.z ?? 0) <= ((cuedList[j].obj || objectsArr[j]).z ?? 0) });
+        Object.assign(sB[nearB], { mode: "ik", handPose: "open", uprightHand: true, targetX: ax - dir * 12 * scA, targetY: ay - 52 * scA, flipElbow: "auto", zOrder: "front", _deferOverlay: ((cuedList[j].obj || objectsArr[j]).z ?? 0) < (objA.z ?? 0) });
+        if (sA[nearA]._deferOverlay) deferredArmOverlays.push({ idx: i, slot: nearA });
+        if (sB[nearB]._deferOverlay) deferredArmOverlays.push({ idx: j, slot: nearB });
+      } else if (kind === "debate" || kind === "argue") {
+        const isArgue = kind === "argue";
+        setTurn(sA, dir * 0.64, dir * 0.55);
+        setTurn(sB, -dir * 0.64, -dir * 0.55);
+        const turnWave = Math.sin(localT * 2.2 * spd);
+        const aTalk = turnWave >= 0;
+        const talkMouth = 0.22 + Math.abs(Math.sin(localT * 11.5 * spd)) * (isArgue ? 0.72 : 0.52);
+        const gest = Math.sin(localT * 6.5 * spd) * 18 * amp;
+        const applyDebater = (st, d, talking) => {
+          st.torso.lean = d * (talking ? (isArgue ? 10 : 6) : -4);
+          st.head.tilt = d * (talking ? -5 : 4);
+          st.face.browAnger = isArgue ? (talking ? 0.9 : 0.6) : (talking ? 0.25 : 0.15);
+          st.face.mouthOpen = talking ? talkMouth : 0.04;
+          st.face.mouthCurve = isArgue ? -0.55 : (talking ? 0.15 : -0.1);
+          st.face.sweatDrops = isArgue && talking ? 0.6 : 0;
+          const backArm = d > 0 ? "armL" : "armR";
+          const frontArm = d > 0 ? "armR" : "armL";
+          Object.assign(st[backArm], { mode: "fk", shoulderAngle: 90 + d * 32, elbowAngle: -d * 86, handPose: "hip", zOrder: "back" });
+          if (talking) {
+            Object.assign(st[frontArm], { mode: "fk", shoulderAngle: (d > 0 ? 18 : 162) - d * gest, elbowAngle: -d * (56 - gest * 0.6), handPose: isArgue ? "point" : "open", zOrder: "front" });
+          } else {
+            Object.assign(st[frontArm], { mode: "fk", shoulderAngle: 90 - d * 12, elbowAngle: -d * 24, handPose: "relaxed", zOrder: "front" });
+          }
+        };
+        applyDebater(sA, dir, aTalk);
+        applyDebater(sB, -dir, !aTalk);
+      } else if (kind === "nag") {
+        setTurn(sA, dir * 0.72, dir * 0.6);
+        setTurn(sB, -dir * 0.52, -dir * 0.45);
+        const wag = Math.sin(localT * 10.5 * spd) * 14 * amp;
+        sA.torso.lean = dir * 12; sA.head.tilt = dir * 4;
+        sA.face.browAnger = 0.85; sA.face.mouthOpen = 0.35 + Math.abs(Math.sin(localT * 12.5 * spd)) * 0.55; sA.face.mouthCurve = -0.55;
+        Object.assign(sA[dir > 0 ? "armL" : "armR"], { mode: "fk", shoulderAngle: 90 + dir * 42, elbowAngle: -dir * 96, handPose: "hip", zOrder: "back" });
+        Object.assign(sA[dir > 0 ? "armR" : "armL"], { mode: "ik", handPose: "point", uprightHand: true, targetX: bx - dir * 38 * scB, targetY: by - 118 * scB + wag, flipElbow: "auto", zOrder: "front" });
+
+        sB.torso.lean = -dir * 10; sB.torso.squash = 0.95; sB.head.tilt = -dir * 10;
+        sB.face.browAnger = -0.35; sB.face.browHeight = 0.5; sB.face.eyeSquint = 0.65; sB.face.mouthOpen = 0.08; sB.face.mouthCurve = -0.7; sB.face.sweatDrops = 0.9;
+        Object.assign(sB.armL, { mode: "fk", shoulderAngle: 112, elbowAngle: -115, handPose: "fist", zOrder: "front" });
+        Object.assign(sB.armR, { mode: "fk", shoulderAngle: 68, elbowAngle: 115, handPose: "fist", zOrder: "front" });
+      } else if (kind === "punch" || kind === "fight") {
+        const cyc = (localT * 0.85 * spd) % 1;
+        setTurn(sA, dir * 0.72, dir * 0.6);
+        setTurn(sB, -dir * 0.68, -dir * 0.55);
+        const guardArmA = dir > 0 ? "armL" : "armR";
+        const punchArmA = dir > 0 ? "armR" : "armL";
+        Object.assign(sA[guardArmA], { mode: "fk", shoulderAngle: 90 - dir * 54, elbowAngle: -dir * 112, handPose: "fist", zOrder: "back" });
+        Object.assign(sB.armL, { mode: "fk", shoulderAngle: 115, elbowAngle: -118, handPose: "fist", zOrder: "front" });
+        Object.assign(sB.armR, { mode: "fk", shoulderAngle: 65, elbowAngle: 118, handPose: "fist", zOrder: "back" });
+
+        if (cyc < 0.30) {
+          sA.torso.lean = -dir * 8; sA.torso.turn = dir * 0.45;
+          sA.face.browAnger = 0.9; sA.face.mouthOpen = 0.2;
+          Object.assign(sA[punchArmA], { mode: "fk", shoulderAngle: 90 + dir * 72, elbowAngle: -dir * 105, handPose: "fist", zOrder: "front" });
+          sB.torso.lean = -dir * 4; sB.face.browAnger = 0.6;
+        } else if (cyc < 0.56) {
+          const hitX = bx - dir * 10 * scB;
+          const hitY = by - 134 * scB;
+          sA.torso.lean = dir * 16; sA.torso.turn = dir * 0.84;
+          sA.face.browAnger = 1.0; sA.face.mouthOpen = 0.75; sA.face.mouthCurve = -0.5;
+          Object.assign(sA[punchArmA], { mode: "ik", ikAnchor: "palm", uprightHand: true, handPose: "fist", targetX: hitX, targetY: hitY, flipElbow: "auto", zOrder: "front" });
+          if (cyc >= 0.34) {
+            sB.torso.lean = -dir * 17; sB.head.tilt = -dir * 18;
+            sB.face.browAnger = -0.4; sB.face.browHeight = 0.9; sB.face.eyeOpenL = sB.face.eyeOpenR = 1.25; sB.face.mouthOpen = 0.85; sB.face.sweatDrops = 1.0;
+            if (cyc < 0.49) {
+              interactionFxHtml += `<g transform="translate(${f(hitX)}, ${f(hitY)})"><polygon points="0,-24 6,-8 22,-14 10,0 24,10 6,10 0,26 -6,10 -24,10 -10,0 -22,-14 -6,-8" fill="#FFE066" stroke="#24211F" stroke-width="2.4" stroke-linejoin="round" /></g>`;
+            }
+          }
+        } else {
+          sA.torso.lean = dir * 6;
+          sA.face.browAnger = 0.85; sA.face.mouthOpen = 0.15;
+          Object.assign(sA[punchArmA], { mode: "fk", shoulderAngle: 90 - dir * 42, elbowAngle: -dir * 118, handPose: "fist", zOrder: "front" });
+          sB.torso.lean = -dir * 6; sB.face.browAnger = 0.7;
         }
       }
     }
@@ -623,7 +796,7 @@
         if (idxById.has(depId)) evalItem(idxById.get(depId), visiting);
       }
 
-      const resolved = evaluateObjectCues(obj, localT, resolveSceneItemState);
+      const resolved = cuedList[idx];
       if (!resolved) return;
       const { fam, state: itemState } = resolved;
       const cuedObj = resolved.obj || obj;
@@ -768,6 +941,14 @@
         overlayHtml += `<g data-obj-idx="${idx}">${item.fam.renderOverlay(item.solved, item.animState, item.bp)}</g>`;
       }
     }
+    for (const ov of deferredArmOverlays) {
+      const pItem = prepared[ov.idx];
+      if (pItem?.fam.renderSingleArm) {
+        objectsHtml += pItem.fam.renderSingleArm(pItem.solved, pItem.animState, pItem.bp, ov.slot);
+      }
+    }
+    objectsHtml += interactionFxHtml;
+
     const moodInk = fx?.getMoodInk ? fx.getMoodInk(sceneObj.mood) : "#24211F";
     const sceneBackdropHtml = renderSceneBackdrop(sceneObj.scene || {}, null, false, moodInk);
     return { objectsHtml, overlayHtml, sceneBackdropHtml, count: sorted.length };
