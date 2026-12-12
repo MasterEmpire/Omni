@@ -557,9 +557,10 @@
       const baseExt = 0.992;
       const baseTurn = normalizeTurn(s.torso.turn ?? 0, s.torso.yaw);
       const absBT = Math.abs(baseTurn);
-      const strideScale = absBT > 1 ? (1 - clamp(absBT - 1, 0, 1) * 0.68) : 1;
+      const backWalkBlend = clamp((absBT - 1.35) / 0.5, 0, 1);
+      const strideScale = absBT > 1 ? lerp(1, 0.12, clamp(absBT - 1, 0, 1)) : 1;
       const strideX = Math.min(44 * amp, legReach * 0.36) * strideScale;
-      const lift = Math.min(25 * amp, legReach * 0.21);
+      const lift = Math.min(25 * amp, legReach * 0.21) * lerp(1, 0.45, backWalkBlend);
       const drop = (1 - Math.cos(w * 2)) * 2.8 * amp;
 
       const hipOffsetY = 18 * sc;
@@ -569,7 +570,7 @@
       s.root.y = (floorAnkleY - hipOffsetY - legReach * baseExt) + drop;
 
       s.torso.lean += Math.sin(w * 2) * 1.2 * amp;
-      s.torso.turn = normalizeTurn(baseTurn + Math.sin(w) * 0.06 * amp);
+      s.torso.turn = normalizeTurn(baseTurn + Math.sin(w) * (0.06 * (1 - backWalkBlend * 0.65)) * amp);
       s.head.tilt += Math.sin(w * 2 - 0.6) * 1.5 * amp;
 
       const lSin = Math.sin(w), lCos = Math.cos(w);
@@ -581,31 +582,32 @@
       const calcWalkLeg = (sinV, cosV, xBias) => {
         const heelStrike = Math.max(0, (sinV - 0.50) / 0.50);
         const toeOff = Math.max(0, (-sinV - 0.50) / 0.50);
-        const pitchClearance = heelStrike * 3.2 * sc + toeOff * 6.5 * sc;
+        const pitchClearance = (heelStrike * 3.2 * sc + toeOff * 6.5 * sc) * lerp(1, 0.4, backWalkBlend);
         const swingLift = cosV > 0 ? Math.pow(cosV, 1.35) * lift : 0;
         const footAngle = cosV > 0
-          ? (-sinV * 12 + cosV * 4) * dirSign
-          : (-heelStrike * 13 + toeOff * 16) * dirSign;
+          ? (-sinV * 12 + cosV * 4) * dirSign * (1 - backWalkBlend * 0.85)
+          : (-heelStrike * 13 + toeOff * 16) * dirSign * (1 - backWalkBlend * 0.85);
         return { x: strideCenter + xBias + sinV * strideX * dirSign, y: floorAnkleY - (swingLift + pitchClearance), footAngle };
       };
 
-      const footSideBias = Math.cos(baseTurn * 90 * DEG) * 5 * sc;
+      const footSideBias = Math.cos(baseTurn * 90 * DEG) * lerp(5, 13, backWalkBlend) * sc;
       const legLKin = calcWalkLeg(lSin, lCos, -footSideBias);
-      s.legL.mode = "ik"; s.legL.flipKnee = dirSign < 0;
+      s.legL.mode = "ik"; s.legL.flipKnee = backWalkBlend > 0.5 ? false : dirSign < 0;
       s.legL.targetX = legLKin.x; s.legL.targetY = legLKin.y; s.legL.footAngle = legLKin.footAngle;
 
       const legRKin = calcWalkLeg(rSin, rCos, footSideBias);
-      s.legR.mode = "ik"; s.legR.flipKnee = dirSign < 0;
+      s.legR.mode = "ik"; s.legR.flipKnee = backWalkBlend > 0.5 ? true : dirSign < 0;
       s.legR.targetX = legRKin.x; s.legR.targetY = legRKin.y; s.legR.footAngle = legRKin.footAngle;
 
+      const armSwingScale = lerp(1, 0.22, backWalkBlend);
       s.armL.mode = "fk";
-      s.armL.shoulderAngle = (dirSign > 0 ? 94 : 86) - rSin * 32 * amp * dirSign;
-      s.armL.elbowAngle = (-14 - Math.max(0, rSin) * 20) * dirSign;
+      s.armL.shoulderAngle = lerp((dirSign > 0 ? 94 : 86), 97, backWalkBlend) - rSin * 32 * armSwingScale * amp * dirSign;
+      s.armL.elbowAngle = lerp((-14 - Math.max(0, rSin) * 20) * dirSign, -6 - Math.max(0, rSin) * 14, backWalkBlend);
       s.armL.zOrder = dirSign > 0 ? "front" : "back";
 
       s.armR.mode = "fk";
-      s.armR.shoulderAngle = (dirSign > 0 ? 86 : 94) - lSin * 34 * amp * dirSign;
-      s.armR.elbowAngle = (-12 - Math.max(0, lSin) * 18) * dirSign;
+      s.armR.shoulderAngle = lerp((dirSign > 0 ? 86 : 94), 83, backWalkBlend) - lSin * 34 * armSwingScale * amp * dirSign;
+      s.armR.elbowAngle = lerp((-12 - Math.max(0, lSin) * 18) * dirSign, 6 + Math.max(0, lSin) * 14, backWalkBlend);
       s.armR.zOrder = dirSign > 0 ? "back" : "front";
 
       s.cloth.apronBillow = -0.1 * dirSign + Math.sin(w * 2) * 0.08 * amp;
