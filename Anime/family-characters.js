@@ -269,19 +269,19 @@
       scene: { showGroundLine: true, groundY: 440, motionLines: "speedLines", camera: { x: 195, y: 265, zoom: 0.9 } }
     }),
     sitting: deepMerge(BASE_STATE, {
-      root: { x: 186, y: 350, rotation: 0, scale: 0.92 },
-      torso: { lean: -5, squash: 0.99, turn: 0.36 },
-      head: { tilt: 3, turn: 0.28, pitch: -0.06 },
-      armL: { shoulderAngle: 102, elbowAngle: -58, handPose: "relaxed", zOrder: "front" },
-      armR: { shoulderAngle: 78, elbowAngle: -48, handPose: "relaxed", zOrder: "back" },
-      legL: { mode: "fk", hipAngle: 6, kneeAngle: 82, flipKnee: false, footAngle: 0, fadeBottom: false },
-      legR: { mode: "fk", hipAngle: 10, kneeAngle: 78, flipKnee: false, footAngle: 0, fadeBottom: false },
+      root: { x: 195, y: 358, rotation: 0, scale: 0.92 },
+      torso: { lean: -2, squash: 0.99, turn: 0.16 },
+      head: { tilt: 2, turn: 0.14, pitch: -0.04 },
+      armL: { shoulderAngle: 104, elbowAngle: -26, handPose: "relaxed", zOrder: "front" },
+      armR: { shoulderAngle: 76, elbowAngle: 26, handPose: "relaxed", zOrder: "front" },
+      legL: { mode: "fk", seatedFront: true, hipAngle: 112, kneeAngle: -22, flipKnee: false, footAngle: 0, fadeBottom: false },
+      legR: { mode: "fk", seatedFront: true, hipAngle: 68, kneeAngle: 22, flipKnee: false, footAngle: 0, fadeBottom: false },
       face: {
         browAnger: -0.1, browHeight: 0.15, eyeOpenL: 0.96, eyeOpenR: 0.96, eyeSquint: 0.08,
-        gazeX: 0.25, gazeY: 0.05, mouthOpen: 0.03, mouthCurve: 0.45, tongueOut: 0,
+        gazeX: 0.12, gazeY: 0.05, mouthOpen: 0.03, mouthCurve: 0.45, tongueOut: 0,
         noseBlush: 0.32, eyeBags: 0.4, sweatDrops: 0
       },
-      cloth: { apronBillow: 0.42, apronLift: 0.45 },
+      cloth: { apronBillow: 0.2, apronLift: 0.35 },
       animation: { mode: "breathe", speed: 0.75, intensity: 0.65, transitionMs: 500 },
       scene: { showGroundLine: true, groundY: 444, prop: "stool", motionLines: "none", camera: { x: 195, y: 275, zoom: 0.92 } }
     }),
@@ -851,8 +851,12 @@
     };
 
     const solveLeg = (hip, legCfg) => {
-      const L1 = (legCfg.thighLen ?? p.thighLen) * scale;
-      const L2 = (legCfg.shinLen ?? p.shinLen) * scale;
+      let L1 = (legCfg.thighLen ?? p.thighLen) * scale;
+      let L2 = (legCfg.shinLen ?? p.shinLen) * scale;
+      if (legCfg.seatedFront && absT < 0.55 && Math.abs(legCfg.hipAngle) >= 55) {
+        L1 *= 0.38;
+        L2 *= 0.68;
+      }
       if (legCfg.mode === "ik") {
         const ik = solveTwoBoneIK(hip, { x: legCfg.targetX, y: legCfg.targetY }, L1, L2, legCfg.flipKnee);
         return { hip, knee: ik.joint, ankle: ik.end, shinAngle: ik.angle2, footAngle: rootRot + legCfg.footAngle };
@@ -962,6 +966,8 @@
   function renderHand(wrist, foreAngle, side, handPose, scale, char, slotPropSvg, uprightHand = false, isBackHand = false) {
     const cosA = Math.cos(foreAngle * DEG);
     const flipY = (handPose === "shake" || uprightHand) ? (cosA < 0 ? -1 : 1) : (side === "L" ? -1 : 1);
+    const pal = char.palette;
+    const inkW = char.style.inkWidth;
     const anchorX = wrist.x + cosA * 2 * scale;
     const anchorY = wrist.y + Math.sin(foreAngle * DEG) * 2 * scale;
     let paths = "";
@@ -1665,7 +1671,7 @@
       `;
     }
 
-    const isSitting = rig.legL.knee.y < rig.pelvisPos.y + 42 * s && Math.abs(rig.legL.knee.x - rig.pelvisPos.x) > 25 * s;
+    const isSitting = Boolean(state.legL?.seatedFront) || (rig.legL.knee.y < rig.pelvisPos.y + 42 * s && Math.abs(rig.legL.knee.x - rig.pelvisPos.x) > 25 * s);
     const sitPush = isSitting ? 18 * s : 0;
     const legPushL = Math.max(0, (rig.pelvisPos.x - rig.legL.knee.x) * 0.25);
     const legPushR = Math.max(0, (rig.legR.knee.x - rig.pelvisPos.x) * 0.25) + sitPush;
@@ -1767,7 +1773,7 @@
     const tTurn = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 2 - rawTTurn : -2 - rawTTurn) : rawTTurn;
     const absFT = Math.abs(tTurn);
     const isRearBoot = torsoBackBlend > 0.45;
-    const isFrontBoot = !isRearBoot && absFT <= 0.25;
+    const isFrontBoot = !isRearBoot && (absFT <= 0.25 || (Boolean(state.legL?.seatedFront) && absFT <= 0.38));
     const bootDir = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 1 : -1) : (rawTTurn < -0.25 ? -1 : 1);
     const legsHtml = renderLeg(rig.legL, state.legL, s, char, bootDir, fadeMaskId, isRearBoot, isFrontBoot) +
                      renderLeg(rig.legR, state.legR, s, char, bootDir, fadeMaskId, isRearBoot, isFrontBoot);
