@@ -4,7 +4,7 @@
   const C = window.AnimeCore;
   if (!C) return;
 
-  const { DEG, clamp, lerp, easeInOutCubic, easeOutCubic, easeInCubic, f } = C;
+  const { DEG, clamp, lerp, lerpColor, easeInOutCubic, easeOutCubic, easeInCubic, f } = C;
 
   const esc = (str) => String(str ?? "")
     .replace(/&/g, "\x26amp;")
@@ -60,15 +60,40 @@
     return MOODS[name] || MOODS.paper;
   }
 
-  function getMoodInk(moodName) {
-    return getMood(moodName).ink;
+  function resolveMoodAtTime(sc, localT = 0) {
+    let cur = getMood(sc?.mood);
+    if (!Array.isArray(sc?.moodCues) || sc.moodCues.length === 0) return cur;
+    const cues = [...sc.moodCues].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    for (const cue of cues) {
+      const at = cue.at ?? 0;
+      const tween = Math.max(0.001, cue.tween ?? 1.2);
+      if (localT < at) break;
+      const nxt = getMood(cue.mood);
+      if (localT < at + tween && (cue.tween ?? 1.2) > 0) {
+        const u = easeInOutCubic(clamp((localT - at) / tween, 0, 1));
+        return {
+          ...nxt,
+          bgTop: lerpColor(cur.bgTop, nxt.bgTop, u),
+          bgBot: lerpColor(cur.bgBot, nxt.bgBot, u),
+          ink: lerpColor(cur.ink, nxt.ink, u),
+          accent: lerpColor(cur.accent, nxt.accent, u)
+        };
+      }
+      cur = nxt;
+    }
+    return cur;
+  }
+
+  function getMoodInk(moodOrScene, localT = 0) {
+    if (moodOrScene && typeof moodOrScene === "object") return resolveMoodAtTime(moodOrScene, localT).ink;
+    return getMood(moodOrScene).ink;
   }
 
   // =========================================================================
   // 2. SCREEN-SPACE BACKDROP & WORLD-SPACE ATMOSPHERE LAYERS
   // =========================================================================
   function renderBackdrop(sc, localT, sceneDur, metrics) {
-    const m = getMood(sc?.mood);
+    const m = resolveMoodAtTime(sc, localT);
     const W = metrics.width;
     const H = metrics.height;
     const bgTop = sc?.backdropTop || m.bgTop;
@@ -123,8 +148,11 @@
     `;
   }
 
-  function renderAtmosphereBack(sc, localT) {
-    const m = getMood(sc?.mood);
+  function renderAtmosphereBack(sc, localT, sceneDur = 10, metrics = null, cam = null) {
+    const m = resolveMoodAtTime(sc, localT);
+    const wSpan = ((metrics?.width || 390) / Math.max(0.15, cam?.zoom || 1)) * 0.8 + 800;
+    const minX = (cam?.x ?? 195) - wSpan;
+    const spanW = wSpan * 2;
     let out = "";
 
     if (m.ambientType === "windowRays") {
@@ -137,19 +165,20 @@
     } else if (m.ambientType === "underwater") {
       const wy = sc?.waterY ?? 300;
       const wWave = (x) => Math.sin(localT * 2.4 + x * 0.04) * 5;
+      const maxX = minX + spanW;
       out += `
-        <rect x="-400" y="${f(wy)}" width="1200" height="900" fill="#0B3B4D" opacity="0.86" />
+        <rect x="${f(minX)}" y="${f(wy)}" width="${f(spanW)}" height="1200" fill="#0B3B4D" opacity="0.86" />
         <g opacity="0.22">
           <polygon points="90,${f(wy)} 160,${f(wy)} 210,720 60,720" fill="#9EEBFF" />
           <polygon points="230,${f(wy)} 285,${f(wy)} 360,720 210,720" fill="#9EEBFF" />
         </g>
-        <path d="M -300 ${f(wy + wWave(-300))} Q -100 ${f(wy - 8 + wWave(-100))} 100 ${f(wy + wWave(100))} T 500 ${f(wy + wWave(500))} L 500 900 L -300 900 Z"
+        <path d="M ${f(minX)} ${f(wy + wWave(minX))} Q ${f(minX + spanW * 0.25)} ${f(wy - 8 + wWave(minX + spanW * 0.25))} ${f(minX + spanW * 0.5)} ${f(wy + wWave(minX + spanW * 0.5))} T ${f(maxX)} ${f(wy + wWave(maxX))} L ${f(maxX)} 1200 L ${f(minX)} 1200 Z"
               fill="#11536B" opacity="0.35" />
       `;
     } else if (m.ambientType === "noirFog") {
       const drift = Math.sin(localT * 0.7) * 28;
       out += `
-        <ellipse cx="${f(195 + drift)}" cy="430" rx="230" ry="38" fill="#8A99B5" opacity="0.14" filter="url(#softWash)" />
+        <ellipse cx="${f((cam?.x ?? 195) + drift)}" cy="430" rx="${f(Math.max(230, wSpan * 0.4))}" ry="38" fill="#8A99B5" opacity="0.14" filter="url(#softWash)" />
       `;
     }
 
@@ -170,17 +199,21 @@
     return out;
   }
 
-  function renderAtmosphereFront(sc, localT) {
-    const m = getMood(sc?.mood);
+  function renderAtmosphereFront(sc, localT, sceneDur = 10, metrics = null, cam = null) {
+    const m = resolveMoodAtTime(sc, localT);
+    const wSpan = ((metrics?.width || 390) / Math.max(0.15, cam?.zoom || 1)) * 0.8 + 800;
+    const minX = (cam?.x ?? 195) - wSpan;
+    const spanW = wSpan * 2;
+    const maxX = minX + spanW;
     let out = "";
 
     if (m.ambientType === "underwater") {
       const wy = sc?.waterY ?? 300;
       const wWave = (x) => Math.sin(localT * 2.4 + x * 0.04) * 5;
       out += `
-        <path d="M -300 ${f(wy + wWave(-300))} Q -100 ${f(wy - 8 + wWave(-100))} 100 ${f(wy + wWave(100))} T 680 ${f(wy + wWave(680))}"
+        <path d="M ${f(minX)} ${f(wy + wWave(minX))} Q ${f(minX + spanW * 0.25)} ${f(wy - 8 + wWave(minX + spanW * 0.25))} ${f(minX + spanW * 0.5)} ${f(wy + wWave(minX + spanW * 0.5))} T ${f(maxX)} ${f(wy + wWave(maxX))}"
               fill="none" stroke="#B8F1FF" stroke-width="3.2" stroke-linecap="round" opacity="0.88" />
-        <rect x="-400" y="${f(wy + 4)}" width="1200" height="800" fill="#062938" opacity="0.22" />
+        <rect x="${f(minX)}" y="${f(wy + 4)}" width="${f(spanW)}" height="1200" fill="#062938" opacity="0.22" />
       `;
     }
 
@@ -188,7 +221,7 @@
     const light = sc?.lighting;
     if (light && (light.darkness || 0) > 0.02) {
       const dark = clamp(light.darkness, 0, 0.95);
-      const spot = light.spotlight || { x: 195, y: 270, r: 155 };
+      const spot = light.spotlight || { x: cam?.x ?? 195, y: cam?.y ?? 270, r: 155 };
       const uid = String(sc?.id || "d").replace(/[^a-zA-Z0-9_-]/g, "");
       const mId = `spotMask_${uid}`;
       out += `
@@ -198,12 +231,12 @@
             <stop offset="65%" stop-color="#000000" stop-opacity="0.7" />
             <stop offset="100%" stop-color="#000000" stop-opacity="0" />
           </radialGradient>
-          <mask id="${mId}" maskUnits="userSpaceOnUse" x="-400" y="-400" width="1200" height="1400">
-            <rect x="-400" y="-400" width="1200" height="1400" fill="#FFFFFF" />
+          <mask id="${mId}" maskUnits="userSpaceOnUse" x="${f(minX)}" y="-600" width="${f(spanW)}" height="2000">
+            <rect x="${f(minX)}" y="-600" width="${f(spanW)}" height="2000" fill="#FFFFFF" />
             <circle cx="${f(spot.x ?? 195)}" cy="${f(spot.y ?? 270)}" r="${f(spot.r ?? 155)}" fill="url(#${mId}_grad)" />
           </mask>
         </defs>
-        <rect x="-400" y="-400" width="1200" height="1400" fill="#07080C" opacity="${f(dark)}" mask="url(#${mId})" />
+        <rect x="${f(minX)}" y="-600" width="${f(spanW)}" height="2000" fill="#07080C" opacity="${f(dark)}" mask="url(#${mId})" />
       `;
     }
     return out;
@@ -250,30 +283,37 @@
   // =========================================================================
   // 3. DETERMINISTIC PARTICLE EMITTERS
   // =========================================================================
-  function renderParticles(sc, localT, sceneDur, metrics) {
+  function renderParticles(sc, localT, sceneDur, metrics, cam = null) {
     const pCfg = sc?.particles;
     if (!pCfg || !pCfg.preset || pCfg.preset === "none") return "";
+    if (pCfg.from !== undefined && localT < pCfg.from) return "";
+    if (pCfg.to !== undefined && localT > pCfg.to) return "";
     const preset = pCfg.preset;
     const count = clamp(pCfg.count ?? 18, 1, 65);
     const speed = pCfg.speed ?? 1;
     const W = metrics.width;
     const H = metrics.height;
-    const minY = pCfg.minY ?? -40;
-    const maxY = pCfg.maxY ?? (H + 20);
-    const spanY = Math.max(100, maxY - minY);
+    const z = Math.max(0.25, cam?.zoom || 1);
+    const spanX = Math.max(W + 80, (W / z) * 1.25);
+    const viewLeft = (cam?.x ?? W * 0.5) - spanX * 0.5;
+    const spanY = Math.max(H + 60, (H / z) * 1.2);
+    const minY = pCfg.minY ?? ((cam?.y ?? H * 0.5) - spanY * 0.55);
+    const maxY = pCfg.maxY ?? (minY + spanY);
+    const effSpanY = Math.max(100, maxY - minY);
     let out = "";
 
     for (let i = 0; i < count; i++) {
       const r1 = hash01(i * 1.7 + 3);
       const r2 = hash01(i * 4.3 + 9);
       const r3 = hash01(i * 9.1 + 17);
-      const baseX = -30 + r1 * (W + 60);
-      const baseY = minY + r2 * spanY;
+      const worldX = r1 * spanX;
+      const baseX = viewLeft + (((worldX - viewLeft) % spanX + spanX) % spanX);
+      const baseY = minY + r2 * effSpanY;
       const size = 2.2 + r3 * 4.2;
 
       if (preset === "dust") {
         const px = baseX + Math.sin(localT * 0.8 * speed + i) * 14;
-        const py = minY + ((baseY - minY - localT * 12 * speed + spanY * 10) % spanY);
+        const py = minY + ((baseY - minY - localT * 12 * speed + effSpanY * 10) % effSpanY);
         const op = 0.25 + Math.sin(localT * 1.6 + i) * 0.2;
         out += `<circle cx="${f(px)}" cy="${f(py)}" r="${f(size * 0.65)}" fill="${pCfg.color || "#FFF4D1"}" opacity="${f(clamp(op, 0.08, 0.7))}" />`;
       } else if (preset === "bubbles") {
@@ -286,7 +326,7 @@
           <circle cx="${f(px - size * 0.3)}" cy="${f(py - size * 0.3)}" r="${f(size * 0.22)}" fill="#FFFFFF" opacity="0.7" />
         `;
       } else if (preset === "sparks") {
-        const py = minY + ((baseY - minY - localT * (48 + r3 * 36) * speed + spanY * 10) % spanY);
+        const py = minY + ((baseY - minY - localT * (48 + r3 * 36) * speed + effSpanY * 10) % effSpanY);
         const px = baseX + Math.sin(localT * 3.5 + i * 2) * 10;
         const op = 0.4 + 0.55 * Math.abs(Math.sin(localT * 4 + i));
         out += `<circle cx="${f(px)}" cy="${f(py)}" r="${f(size * 0.7)}" fill="${pCfg.color || "#FFD166"}" opacity="${f(op)}" filter="url(#softWash)" />`;
@@ -299,29 +339,29 @@
           </g>
         `;
       } else if (preset === "notes") {
-        const py = minY + ((baseY - minY - localT * 26 * speed + spanY * 10) % spanY);
+        const py = minY + ((baseY - minY - localT * 26 * speed + effSpanY * 10) % effSpanY);
         const px = baseX + Math.sin(localT * 2.0 + i) * 16;
         const rot = Math.sin(localT * 2.5 + i) * 18;
         const glyph = i % 2 === 0 ? "♪" : "♫";
-        out += `<text x="${f(px)}" y="${f(py)}" transform="rotate(${f(rot)}, ${f(px)}, ${f(py)})" fill="${pCfg.color || getMoodInk(sc?.mood)}" font-size="${f(14 + r3 * 8)}" font-weight="700" opacity="0.72">${glyph}</text>`;
+        out += `<text x="${f(px)}" y="${f(py)}" transform="rotate(${f(rot)}, ${f(px)}, ${f(py)})" fill="${pCfg.color || getMoodInk(sc, localT)}" font-size="${f(14 + r3 * 8)}" font-weight="700" opacity="0.72">${glyph}</text>`;
       } else if (preset === "confetti") {
         const cols = ["#E85D75", "#F4B942", "#5EB1BF", "#7BC96F", "#9D79BC"];
-        const py = minY + ((baseY - minY + localT * (55 + r3 * 35) * speed) % spanY);
+        const py = minY + ((baseY - minY + localT * (55 + r3 * 35) * speed) % effSpanY);
         const px = baseX + Math.sin(localT * 3 + i) * 18;
         const rot = (localT * 140 * (i % 2 === 0 ? 1 : -1) + i * 35) % 360;
         out += `<rect x="${f(px - 4)}" y="${f(py - 2.5)}" width="8" height="5" rx="1" fill="${cols[i % cols.length]}" transform="rotate(${f(rot)}, ${f(px)}, ${f(py)})" opacity="0.88" />`;
       } else if (preset === "rain") {
-        const py = minY + ((baseY - minY + localT * 240 * speed) % spanY);
+        const py = minY + ((baseY - minY + localT * 240 * speed) % effSpanY);
         const px = baseX - ((localT * 45 * speed) % 80);
         out += `<line x1="${f(px)}" y1="${f(py)}" x2="${f(px - 5)}" y2="${f(py + 16)}" stroke="${pCfg.color || "#A4C2D6"}" stroke-width="1.3" opacity="0.45" stroke-linecap="round" />`;
       } else if (preset === "snow") {
-        const py = minY + ((baseY - minY + localT * (24 + r3 * 16) * speed) % spanY);
+        const py = minY + ((baseY - minY + localT * (24 + r3 * 16) * speed) % effSpanY);
         const px = baseX + Math.sin(localT * 1.4 + i) * 16;
         out += `<circle cx="${f(px)}" cy="${f(py)}" r="${f(size * 0.65)}" fill="#FFFFFF" opacity="0.78" />`;
       } else if (preset === "zzz") {
-        const py = minY + ((baseY - minY - localT * 22 * speed + spanY * 10) % spanY);
+        const py = minY + ((baseY - minY - localT * 22 * speed + effSpanY * 10) % effSpanY);
         const px = baseX + Math.sin(localT * 1.8 + i) * 10;
-        out += `<text x="${f(px)}" y="${f(py)}" fill="${pCfg.color || getMoodInk(sc?.mood)}" font-family="Georgia, serif" font-size="${f(11 + r3 * 7)}" font-weight="700" opacity="0.65">Z</text>`;
+        out += `<text x="${f(px)}" y="${f(py)}" fill="${pCfg.color || getMoodInk(sc, localT)}" font-family="Georgia, serif" font-size="${f(11 + r3 * 7)}" font-weight="700" opacity="0.65">Z</text>`;
       }
     }
     return out;
@@ -353,10 +393,18 @@
     let postOverHtml = "";
     let hideOriginal = false;
 
-    // 1) ENTER CHOREOGRAPHY
+    // 1) LIFESPAN WINDOW & ENTER CHOREOGRAPHY
+    const objFrom = objCfg?.from ?? objCfg?.enter?.delay ?? 0;
+    if (localT < objFrom) {
+      return "";
+    }
+    if (objCfg?.to !== undefined && localT > objCfg.to) {
+      return "";
+    }
+
     const ent = objCfg?.enter;
     if (ent && ent.type && ent.type !== "none") {
-      const delay = ent.delay || 0;
+      const delay = ent.delay ?? objFrom;
       const dur = Math.max(0.05, ent.duration || 0.45);
       if (localT < delay) {
         op = 0;
@@ -405,11 +453,12 @@
       }
     }
 
-    // 2) EXIT CHOREOGRAPHY
-    const ext = objCfg?.exit;
-    if (ext && ext.type && ext.type !== "none" && sceneDur > 0) {
+    // 2) EXIT CHOREOGRAPHY (supports mid-shot obj.to OR end-of-scene)
+    const ext = objCfg?.exit || (objCfg?.to !== undefined ? { type: "fade", duration: 0.35 } : null);
+    const endBoundary = objCfg?.to !== undefined ? objCfg.to : sceneDur;
+    if (ext && ext.type && ext.type !== "none" && endBoundary > 0) {
       const dur = Math.max(0.05, ext.duration || 0.4);
-      const startExit = sceneDur - dur;
+      const startExit = endBoundary - dur;
       if (localT > startExit) {
         const u = clamp((localT - startExit) / dur, 0, 1);
         const eIn = easeInCubic(u);
