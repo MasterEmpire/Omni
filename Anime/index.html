@@ -420,6 +420,8 @@
     body.fast-preview #paperGrainRect { display: none !important; }
     body.fast-preview #characterSvg [filter*="inkBleed"],
     body.fast-preview #characterSvg [filter*="pencilTooth"],
+    body.fast-preview #characterSvg [filter*="softWash"],
+    body.fast-preview #characterSvg [filter*="neonGlow"],
     body.fast-preview #particlesLayer [filter] { filter: none !important; }
 
     @media (max-width: 960px) {
@@ -588,6 +590,8 @@
         <div class="json-controls">
           <div class="json-actions">
             <button id="btnApplyJson" class="primary">Apply JSON</button>
+            <button id="btnPasteJson" class="secondary" title="Paste JSON from clipboard and apply">Paste</button>
+            <button id="btnClearJson" title="Clear JSON editor">Clear</button>
             <button id="btnFormatJson">Format</button>
             <button id="btnCopyJson">Copy</button>
             <button id="btnCopyManifest" class="secondary" title="Copy the AI Director Schema for your Script-to-JSON AI">Copy AI Menu</button>
