@@ -456,6 +456,44 @@
       },
       animation: { mode: "breathe", speed: 0.85, intensity: 0.7, transitionMs: 460 },
       scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
+    }),
+    hugging: deepMerge(BASE_STATE, {
+      root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+      torso: { lean: 6, squash: 0.98, turn: 0.78 },
+      head: { tilt: 8, turn: 0.8, pitch: 0 },
+      armL: { shoulderAngle: 42, elbowAngle: -48, handPose: "open", zOrder: "front" },
+      armR: { shoulderAngle: 52, elbowAngle: -42, handPose: "open", zOrder: "back" },
+      face: {
+        browAnger: -0.2, browHeight: 0.15, eyeOpenL: 0.14, eyeOpenR: 0.14, eyeSquint: 0.4,
+        mouthOpen: 0.03, mouthCurve: 0.85, noseBlush: 0.55, sweatDrops: 0
+      },
+      animation: { mode: "breathe", speed: 0.7, intensity: 0.8, transitionMs: 420 }
+    }),
+    debating: deepMerge(BASE_STATE, {
+      root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+      torso: { lean: 6, squash: 1.0, turn: 0.58 },
+      head: { tilt: -3, turn: 0.62, pitch: 0.04 },
+      armL: { shoulderAngle: 118, elbowAngle: -75, handPose: "hip", zOrder: "back" },
+      armR: { shoulderAngle: 18, elbowAngle: -45, handPose: "point", zOrder: "front" },
+      face: {
+        browAnger: 0.35, browHeight: 0.15, eyeOpenL: 1.0, eyeOpenR: 1.0, eyeSquint: 0.1,
+        gazeX: 0.45, mouthOpen: 0.45, mouthCurve: 0.1, sweatDrops: 0
+      },
+      animation: { mode: "wave", speed: 0.85, intensity: 0.65, transitionMs: 360 }
+    }),
+    boxing: deepMerge(BASE_STATE, {
+      root: { x: 195, y: 314, rotation: 0, scale: 0.94 },
+      torso: { lean: 8, squash: 0.97, turn: 0.68 },
+      head: { tilt: 6, turn: 0.72, pitch: -0.06 },
+      armL: { shoulderAngle: 28, elbowAngle: -115, handPose: "fist", zOrder: "front" },
+      armR: { shoulderAngle: 44, elbowAngle: -124, handPose: "fist", zOrder: "back" },
+      legL: { hipAngle: 102, kneeAngle: 6, footAngle: 0, fadeBottom: false },
+      legR: { hipAngle: 76, kneeAngle: -4, footAngle: 0, fadeBottom: false },
+      face: {
+        browAnger: 0.9, browHeight: -0.1, eyeOpenL: 0.95, eyeOpenR: 0.95, eyeSquint: 0.25,
+        gazeX: 0.55, mouthOpen: 0.15, mouthCurve: -0.45, sweatDrops: 0.2
+      },
+      animation: { mode: "breathe", speed: 1.35, intensity: 0.9, transitionMs: 280 }
     })
   };
 
@@ -493,7 +531,9 @@
       prevHeadX: 192, prevHeadY: 160, prevRootX: 196,
       hairLagX: 0, hairLagY: 0, hairVelX: 0, hairVelY: 0,
       beretLagY: 0, beretVelY: 0,
-      apronSway: 0, apronVel: 0
+      apronSway: 0, apronVel: 0,
+      armLagLX: 0, armLagLY: 0, armVelLX: 0, armVelLY: 0, prevWristLX: null, prevWristLY: null,
+      armLagRX: 0, armLagRY: 0, armVelRX: 0, armVelRY: 0, prevWristRX: null, prevWristRY: null
     };
   }
 
@@ -872,6 +912,40 @@
 
     const armLSolved = solveArm(shoulderL, state.armL, p.upperArmL, p.foreArmL);
     const armRSolved = solveArm(shoulderR, state.armR, p.upperArmR, p.foreArmR);
+
+    const applyArmSpring = (armSolved, armCfg, prefix) => {
+      if (!physicsEnabled || !(dt > 0 && dt < 0.1)) {
+        spring[`armLag${prefix}X`] = spring[`armLag${prefix}Y`] = 0;
+        spring[`prevWrist${prefix}X`] = armSolved.wrist.x;
+        spring[`prevWrist${prefix}Y`] = armSolved.wrist.y;
+        return;
+      }
+      const px = spring[`prevWrist${prefix}X`];
+      const py = spring[`prevWrist${prefix}Y`];
+      if (px !== null && py !== null) {
+        const vx = clamp((armSolved.wrist.x - px) / dt, -900, 900);
+        const vy = clamp((armSolved.wrist.y - py) / dt, -900, 900);
+        const tgtX = clamp(-vx * 0.022, -11, 11);
+        const tgtY = clamp(-vy * 0.022, -11, 11);
+        spring[`armVel${prefix}X`] += ((tgtX - spring[`armLag${prefix}X`]) * 145 - spring[`armVel${prefix}X`] * 16) * dt;
+        spring[`armVel${prefix}Y`] += ((tgtY - spring[`armLag${prefix}Y`]) * 145 - spring[`armVel${prefix}Y`] * 16) * dt;
+        spring[`armLag${prefix}X`] += spring[`armVel${prefix}X`] * dt;
+        spring[`armLag${prefix}Y`] += spring[`armVel${prefix}Y`] * dt;
+      }
+      spring[`prevWrist${prefix}X`] = armSolved.wrist.x;
+      spring[`prevWrist${prefix}Y`] = armSolved.wrist.y;
+      const lx = spring[`armLag${prefix}X`] || 0;
+      const ly = spring[`armLag${prefix}Y`] || 0;
+      armSolved.elbow.x += lx * 0.35;
+      armSolved.elbow.y += ly * 0.35;
+      if (armCfg.mode !== "ik") {
+        armSolved.wrist.x += lx * 0.85;
+        armSolved.wrist.y += ly * 0.85;
+      }
+    };
+
+    applyArmSpring(armLSolved, state.armL, "L");
+    applyArmSpring(armRSolved, state.armR, "R");
 
     const makeHandAnchor = (armSolved, side, armCfg) => {
       const rad = armSolved.foreAngle * DEG;
@@ -1853,8 +1927,8 @@
       if (zR !== "overHead") zR = zR === "back" ? "front" : "back";
     }
 
-    const armLHtml = renderArm(rig.armL, state.armL, "L", s, char, animMode, isSil, handSideL, zL !== "back", isBackHand, rig.chestPos.x);
-    const armRHtml = renderArm(rig.armR, state.armR, "R", s, char, animMode, isSil, handSideR, zR !== "back", isBackHand, rig.chestPos.x);
+    const armLHtml = state.armL._deferOverlay ? "" : renderArm(rig.armL, state.armL, "L", s, char, animMode, isSil, handSideL, zL !== "back", isBackHand, rig.chestPos.x);
+    const armRHtml = state.armR._deferOverlay ? "" : renderArm(rig.armR, state.armR, "R", s, char, animMode, isSil, handSideR, zR !== "back", isBackHand, rig.chestPos.x);
     if (zL === "back") backArmsHtml += armLHtml;
     else if (zL === "overHead") overHeadArmsHtml += armLHtml;
     else frontArmsHtml += armLHtml;
@@ -2021,6 +2095,18 @@
     }
   ];
 
+  function renderSingleArm(rig, state, char, slotName) {
+    const side = slotName === "armL" ? "L" : "R";
+    const armSolved = side === "L" ? rig.armL : rig.armR;
+    const armCfg = side === "L" ? state.armL : state.armR;
+    if (!armSolved || !armCfg) return "";
+    const animMode = state.animation?.mode || "none";
+    const isSil = Boolean(state.silhouette);
+    const torsoBackBlend = rig.torsoBackBlend || 0;
+    const handSide = torsoBackBlend > 0.45 ? (side === "L" ? "R" : "L") : side;
+    return renderArm(armSolved, armCfg, side, rig.scale || 1, char, animMode, isSil, handSide, true, torsoBackBlend > 0.5, rig.chestPos.x);
+  }
+
   C.registerFamily("character", {
     label: "Characters (Bipeds)",
     blueprintKey: "character",
@@ -2035,6 +2121,7 @@
     applyAnimation,
     solve,
     render,
+    renderSingleArm,
     renderHandGripCap,
     renderOverlay,
     getCycleSpec
