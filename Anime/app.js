@@ -3,7 +3,7 @@
 
   const C = window.AnimeCore;
   const {
-    DEG, clamp, lerp, easeInOutCubic, f,
+    DEG, clamp, lerp, easeInOutCubic, easeInCubic, f,
     deepClone, deepMerge, lerpState,
     renderSceneBackdrop, getStageMetrics, evaluateCamera, evaluateObjectCues,
     cleanSvgXmlForRaster, rasterizeXmlFrames, encodeFramesToGifBlob,
@@ -33,8 +33,12 @@
   let aliveEnabled = true;
   let physicsEnabled = true;
   let showRigOverlay = false;
-  let inkFxEnabled = window.innerWidth > 960;
+  let inkFxEnabled = false;
   let simTime = 0;
+  let lastViewportKey = "";
+  let lastTimeDisplay = "";
+  let lastActiveSceneIdx = -1;
+  let ghostLayerActive = false;
   let lastFrameMs = performance.now();
   let fpsCounter = 60;
 
@@ -109,14 +113,18 @@
   // =========================================================================
   function syncStageViewport(cfg) {
     const m = getStageMetrics(cfg, aspectOverride);
-    svgEl.setAttribute("viewBox", `0 0 ${m.width} ${m.height}`);
-    svgEl.setAttribute("width", String(m.width));
-    svgEl.setAttribute("height", String(m.height));
-    paperBg.setAttribute("width", String(m.width));
-    paperBg.setAttribute("height", String(m.height));
-    paperGrainRect.setAttribute("width", String(m.width));
-    paperGrainRect.setAttribute("height", String(m.height));
-    paperFrame.style.aspectRatio = `${m.width} / ${m.height}`;
+    const key = `${m.width}x${m.height}`;
+    if (key !== lastViewportKey) {
+      lastViewportKey = key;
+      svgEl.setAttribute("viewBox", `0 0 ${m.width} ${m.height}`);
+      svgEl.setAttribute("width", String(m.width));
+      svgEl.setAttribute("height", String(m.height));
+      paperBg.setAttribute("width", String(m.width));
+      paperBg.setAttribute("height", String(m.height));
+      paperGrainRect.setAttribute("width", String(m.width));
+      paperGrainRect.setAttribute("height", String(m.height));
+      paperFrame.style.aspectRatio = `${m.width} / ${m.height}`;
+    }
     return m;
   }
 
@@ -147,6 +155,7 @@
     });
     movieDuration = Math.max(0.5, cursor);
     movieTime = clamp(movieTime, 0, movieDuration - 0.001);
+    lastActiveSceneIdx = -1;
     timelineScrubber.min = 0;
     timelineScrubber.max = movieDuration.toFixed(2);
 
@@ -656,6 +665,13 @@
         effectiveZ = lerp(effectiveZ, o3.alignZ ?? ((o3.baseZ ?? 3) + 3), uAl);
       }
 
+      if (o3.flyThroughAt !== undefined && localT >= o3.flyThroughAt) {
+        const uFly = easeInCubic(clamp((localT - o3.flyThroughAt) / Math.max(0.05, o3.flyThroughDuration || 2.0), 0, 1));
+        const flyTargetScale = o3.flyThroughScale ?? 4.5;
+        scaleMult = lerp(scaleMult, flyTargetScale / Math.max(0.05, baseScale), uFly);
+        opacityMult *= clamp(1 - Math.pow(uFly, 1.8), 0, 1);
+      }
+
       if (!st.root) st.root = {};
       st.root.x = x;
       st.root.y = y;
@@ -1148,6 +1164,7 @@
     const trans = sc.transition;
     const transDur = trans?.duration ?? 0.45;
     if (range.idx > 0 && trans && trans.type && trans.type !== "cut" && localT < transDur) {
+      ghostLayerActive = true;
       const prevRange = sceneRanges[range.idx - 1];
       const u = easeInOutCubic(clamp(localT / transDur, 0, 1));
       const prevRes = renderMultiObjectSlice(prevRange.scene, prevRange.duration, prevRange.duration, 0.016, `m_${prevRange.id}`, metrics, false);
@@ -1164,7 +1181,8 @@
         worldObjectsLayer.setAttribute("opacity", f(u));
         sceneLayer.setAttribute("opacity", f(u));
       }
-    } else {
+    } else if (ghostLayerActive) {
+      ghostLayerActive = false;
       transitionGhostLayer.style.display = "none";
       transitionGhostLayer.innerHTML = "";
       transitionGhostLayer.removeAttribute("transform");
@@ -1177,8 +1195,8 @@
 
     if (showRigOverlay && !isExporting && activeRes.overlayHtml) {
       rigOverlayLayer.style.display = "block";
-      rigOverlayLayer.innerHTML = activeRes.overlayHtml;
-    } else {
+      setSvgHtml(rigOverlayLayer, activeRes.overlayHtml);
+    } else if (rigOverlayLayer.style.display !== "none") {
       rigOverlayLayer.style.display = "none";
     }
 
@@ -1187,15 +1205,21 @@
       ? fx.renderCaptions(sc.captions, localT, metrics)
       : renderDefaultCaptions(sc.captions, localT, metrics));
 
-    // Sync Timeline UI
+    // Sync Timeline UI (only touch DOM when values change)
     timelineScrubber.value = tMovie.toFixed(2);
-    timeDisplay.textContent = `${formatTimecode(tMovie)} / ${formatTimecode(movieDuration)}`;
-    sceneTrack.querySelectorAll(".scene-block").forEach((el, i) => el.classList.toggle("active", i === activeSceneIdx));
-    scenesContainer.querySelectorAll(".scene-card").forEach((el, i) => el.classList.toggle("active", i === activeSceneIdx));
-
-    hudActor.textContent = movieCfg.title || "Movie";
-    hudScene.textContent = `${range.idx + 1}/${sceneRanges.length} · ${range.name}`;
-    hudAnim.textContent = sc.mood || "paper";
+    const nextTc = `${formatTimecode(tMovie)} / ${formatTimecode(movieDuration)}`;
+    if (nextTc !== lastTimeDisplay) {
+      lastTimeDisplay = nextTc;
+      timeDisplay.textContent = nextTc;
+    }
+    if (activeSceneIdx !== lastActiveSceneIdx) {
+      lastActiveSceneIdx = activeSceneIdx;
+      sceneTrack.querySelectorAll(".scene-block").forEach((el, i) => el.classList.toggle("active", i === activeSceneIdx));
+      scenesContainer.querySelectorAll(".scene-card").forEach((el, i) => el.classList.toggle("active", i === activeSceneIdx));
+      hudActor.textContent = movieCfg.title || "Movie";
+      hudScene.textContent = `${range.idx + 1}/${sceneRanges.length} · ${range.name}`;
+      hudAnim.textContent = sc.mood || "paper";
+    }
     return movieCfg;
   }
 
@@ -1303,12 +1327,7 @@
       requestAnimationFrame(tick);
       return;
     }
-    const minFrameMs = window.innerWidth <= 960 ? 41 : 32;
-    if (!activeDragHandle && (now - lastFrameMs) < minFrameMs) {
-      requestAnimationFrame(tick);
-      return;
-    }
-    const dt = Math.min(0.08, (now - lastFrameMs) / 1000);
+    const dt = Math.min(0.08, Math.max(0.001, (now - lastFrameMs) / 1000));
     lastFrameMs = now;
     if (dt > 0) fpsCounter = fpsCounter * 0.85 + (1 / dt) * 0.15;
     hudFps.textContent = Math.round(fpsCounter);
@@ -1501,6 +1520,27 @@
       setStatus("Formatted JSON.");
     } catch (err) {
       setStatus("Cannot format invalid JSON: " + err.message, true);
+    }
+  });
+
+  document.getElementById("btnClearJson").addEventListener("click", () => {
+    jsonInput.value = "";
+    jsonInput.focus();
+    setStatus("JSON editor cleared.");
+  });
+
+  document.getElementById("btnPasteJson").addEventListener("click", async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (!txt || !txt.trim()) {
+        setStatus("Clipboard is empty.", true);
+        return;
+      }
+      jsonInput.value = txt;
+      document.getElementById("btnApplyJson").click();
+    } catch {
+      jsonInput.focus();
+      setStatus("Tap inside the box and paste manually (clipboard read blocked).", true);
     }
   });
 
