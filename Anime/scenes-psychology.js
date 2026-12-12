@@ -697,4 +697,75 @@
       ]
     }
   });
+
+  C.registerMoviePreset("oneTakeCinemaDemo", {
+    name: "Movie: Cinema One-Take Demo (20s)",
+    state: {
+      title: "Cinema One-Take Shot",
+      aspect: "9:16",
+      scenes: [
+        {
+          id: "oner_world",
+          name: "Continuous 20s One-Take",
+          duration: 20.0,
+          mood: "sunrise",
+          moodCues: [
+            { at: 6.5, mood: "paper", tween: 2.0 },
+            { at: 13.0, mood: "noir", tween: 2.2 }
+          ],
+          lighting: { vignette: 0.25 },
+          particles: { preset: "stars", count: 24, from: 13.5 },
+          camera: {
+            keyframes: [
+              { at: 0.00, x: 116, y: 224, zoom: 5.4 },
+              { at: 0.20, x: 158, y: 274, zoom: 0.92, ease: "easeOut" },
+              { at: 0.60, follow: "hero_oner", offsetX: 48, offsetY: -42, zoom: 0.90, ease: "easeInOut" },
+              { at: 0.85, x: 780, y: 278, zoom: 0.90, ease: "easeInOut" },
+              { at: 1.00, x: 780, y: 270, zoom: 0.78, ease: "easeOut" }
+            ]
+          },
+          captions: [
+            { from: 0.5, to: 4.0, text: "አንድ ያልተቋረጠ ካሜራ... ከትከሻው ጀምሮ", style: "kinetic", y: 585 },
+            { from: 4.5, to: 11.5, text: "ዓለሙን በአንድ ቀጣይነት ያለው እይታ ይጓዛል", style: "kinetic", y: 585 },
+            { from: 12.2, to: 19.5, text: "ያለ ምንም መቆረጥ — እስከ መጨረሻው ሰላምታ!", style: "title", y: 88, accent: "#F5C85C" }
+          ],
+          scene: { showGroundLine: true, showGroundMarks: true, groundY: 444 },
+          objects: [
+            { id: "bg_tree_1", family: "prop", blueprint: "tree", preset: "breezy", parallax: 0.55, root: { x: 280, y: 444, scale: 0.88 }, z: 0 },
+            { id: "bg_tree_2", family: "prop", blueprint: "tree", preset: "calm", parallax: 0.55, root: { x: 560, y: 444, scale: 0.96 }, z: 0 },
+            { id: "start_cafe", family: "prop", blueprint: "cafe", preset: "calm", to: 11.0, root: { x: 72, y: 444, scale: 0.86 }, z: 1 },
+            { id: "mid_bench", family: "prop", blueprint: "bench", preset: "calm", from: 3.5, to: 16.0, root: { x: 430, y: 444, scale: 0.94 }, z: 1 },
+            { id: "end_house", family: "prop", blueprint: "house", preset: "night", from: 8.5, root: { x: 910, y: 444, scale: 0.88 }, z: 1 },
+            {
+              id: "hero_oner", family: "character", character: "student", preset: "idle",
+              root: { x: 140, y: 312, scale: 0.88 },
+              cues: [
+                { at: 4.0, patch: { preset: "walking", root: { x: 140, y: 304, scale: 0.88 } }, tween: 0.35 },
+                { at: 4.4, patch: { root: { x: 696 } }, tween: 7.4 },
+                { at: 11.8, patch: { preset: "idle", root: { x: 696, y: 312, scale: 0.88 }, interaction: { type: "handshake", partner: "det_friend" } }, tween: 0.45 }
+              ],
+              z: 3
+            },
+            {
+              id: "dog_buddy", family: "animal", blueprint: "dog", preset: "running",
+              from: 5.0, to: 13.5,
+              enter: { type: "slideRight", delay: 5.0, duration: 0.45 },
+              exit: { type: "fade", duration: 0.4 },
+              root: { x: 240, y: 406, scale: 0.82 },
+              cues: [{ at: 5.4, patch: { root: { x: 720 } }, tween: 7.6 }],
+              z: 4
+            },
+            {
+              id: "det_friend", family: "character", character: "detective", preset: "waving",
+              from: 9.0,
+              torso: { turn: -0.5 }, head: { turn: -0.55 },
+              root: { x: 868, y: 312, scale: 0.88 },
+              z: 3
+            },
+            { id: "fg_lamp", family: "prop", blueprint: "streetlight", preset: "night", parallax: 1.25, from: 2.0, to: 16.0, root: { x: 470, y: 444, scale: 1.05 }, z: 6 }
+          ]
+        }
+      ]
+    }
+  });
 })();
