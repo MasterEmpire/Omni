@@ -40,11 +40,11 @@ object HostWebUi {
     font-size: 12px; color: var(--muted); background: var(--card);
     border: 1px solid var(--border); padding: 6px 12px; border-radius: 999px;
   }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   .card {
     background: var(--card); border: 1px solid var(--border);
-    border-radius: 18px; padding: 18px;
+    border-radius: 18px; padding: 18px; min-width: 0;
   }
   .card h2 {
     margin: 0 0 12px; font-size: 15px; color: var(--muted);
@@ -56,7 +56,7 @@ object HostWebUi {
     padding: 12px; font-size: 14px; outline: none; font-family: inherit;
   }
   textarea:focus, input:focus { border-color: var(--blue); }
-  textarea { min-height: 110px; resize: vertical; }
+  textarea { min-height: 110px; max-height: 240px; resize: vertical; }
   .btn {
     border: 0; border-radius: 11px; padding: 10px 16px;
     font-size: 13px; font-weight: 600; cursor: pointer;
@@ -81,13 +81,28 @@ object HostWebUi {
     background: var(--card2); border: 1px solid var(--border);
     border-radius: 12px; padding: 10px 12px;
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-width: 0;
   }
   .item-main { min-width: 0; flex: 1; }
-  .item-title { font-size: 13px; font-weight: 600; word-break: break-word; }
+  .item-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .item-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .text-card {
+    background: var(--card2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; min-width: 0;
+  }
+  .text-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 6px;
+  }
+  .text-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .text-body {
-    font-size: 13px; white-space: pre-wrap; word-break: break-word;
-    line-height: 1.45; margin-top: 4px;
+    font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+    line-height: 1.45; max-height: 160px; overflow-y: auto;
+  }
+  .text-body.expanded { max-height: 460px; }
+  .expand-link {
+    display: inline-block; margin-top: 6px; font-size: 11px; font-weight: 600;
+    color: var(--blue); cursor: pointer; background: none; border: 0; padding: 0;
   }
   .prog-wrap { margin-top: 12px; background: var(--card2); border-radius: 12px; padding: 12px; border: 1px solid var(--border); display: none; }
   .bar-bg { height: 7px; border-radius: 99px; background: #0b0e14; overflow: hidden; margin-top: 8px; }
@@ -176,6 +191,9 @@ object HostWebUi {
 
 <script>
 let isUploading = false;
+let currentTexts = [];
+let expandedTextIds = new Set();
+let lastTextsSignature = '';
 
 function fmtBytes(b) {
   if (b < 1024) return b + ' B';
@@ -188,6 +206,15 @@ function esc(s) {
   const d = document.createElement('div');
   d.textContent = s || '';
   return d.innerHTML;
+}
+
+function escAttr(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 async function refreshState() {
@@ -209,28 +236,68 @@ async function refreshState() {
   } catch (e) {}
 }
 
-function renderTexts(list) {
+function renderTexts(list, forceRender) {
+  const sig = JSON.stringify(list);
+  if (!forceRender && sig === lastTextsSignature) return;
+  lastTextsSignature = sig;
+  currentTexts = list;
+
   const el = document.getElementById('textsList');
   if (!list.length) {
     el.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:8px 0;">No text shared yet.</div>';
     return;
   }
-  el.innerHTML = list.map(t =>
-    '<div class="item"><div class="item-main">' +
-      '<div class="item-sub">' + esc(t.sender) + ' • ' + new Date(t.createdAt).toLocaleTimeString() + '</div>' +
-      '<div class="text-body">' + esc(t.text) + '</div>' +
-    '</div>' +
-    '<div style="display:flex;flex-direction:column;gap:6px;">' +
-      '<button class="btn btn-ghost" style="padding:6px 10px;font-size:11px;" onclick="copyTxt(' + JSON.stringify(t.text).replace(/</g,'\\u003c') + ')">Copy</button>' +
-      '<button class="btn btn-red" onclick="delText(\'' + esc(t.id) + '\')">Del</button>' +
-    '</div></div>'
-  ).join('');
+  el.innerHTML = list.map(t => {
+    const safeId = escAttr(t.id);
+    const isExp = expandedTextIds.has(t.id);
+    const isLong = (t.text || '').length > 260 || (t.text || '').split('\n').length > 6;
+    const expandBtn = isLong
+      ? '<button type="button" class="expand-link" data-action="expand" data-id="' + safeId + '">' +
+          (isExp ? 'Show less' : 'Show more (' + t.text.length + ' chars)') +
+        '</button>'
+      : '';
+    return '<div class="text-card">' +
+      '<div class="text-head">' +
+        '<div class="item-sub" style="margin-top:0;">' + esc(t.sender) + ' • ' + new Date(t.createdAt).toLocaleTimeString() + '</div>' +
+        '<div class="text-actions">' +
+          '<button type="button" class="btn btn-ghost" style="padding:5px 10px;font-size:11px;" data-action="copy" data-id="' + safeId + '">Copy</button>' +
+          '<button type="button" class="btn btn-red" data-action="del" data-id="' + safeId + '">Del</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="text-body' + (isExp ? ' expanded' : '') + '">' + esc(t.text) + '</div>' +
+      expandBtn +
+    '</div>';
+  }).join('');
 }
+
+document.getElementById('textsList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const action = btn.getAttribute('data-action');
+  const id = btn.getAttribute('data-id');
+  if (!id) return;
+
+  if (action === 'copy') {
+    const found = currentTexts.find(x => x.id === id);
+    if (found) {
+      await copyTxt(found.text);
+      const prev = btn.textContent;
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = prev; }, 1200);
+    }
+  } else if (action === 'del') {
+    await delText(id);
+  } else if (action === 'expand') {
+    if (expandedTextIds.has(id)) expandedTextIds.delete(id);
+    else expandedTextIds.add(id);
+    renderTexts(currentTexts, true);
+  }
+});
 
 function renderShared(list) {
   const el = document.getElementById('sharedList');
   if (!list.length) {
-    el.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:8px 0;">Tap "Share Files" on your phone to make files downloadable here.</div>';
+    el.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:8px 0;">Tap "Pick Files" on your phone to make files downloadable here.</div>';
     return;
   }
   el.innerHTML = list.map(f =>
@@ -238,7 +305,7 @@ function renderShared(list) {
       '<div class="item-title">' + esc(f.name) + '</div>' +
       '<div class="item-sub">' + fmtBytes(f.sizeBytes) + '</div>' +
     '</div>' +
-    '<a class="btn btn-green" href="/api/shared/' + encodeURIComponent(f.id) + '" download="' + esc(f.name) + '">Download</a></div>'
+    '<a class="btn btn-green" style="flex-shrink:0;" href="/api/shared/' + encodeURIComponent(f.id) + '" download="' + escAttr(f.name) + '">Download</a></div>'
   ).join('');
 }
 
