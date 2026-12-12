@@ -874,6 +874,7 @@
       oneTakeCinema: {
         cameraFollow: "Set camera.follow: 'charId' (or { target, offsetX, offsetY }) at scene camera level or inside camera.keyframes for tracking shots.",
         exponentialZoom: "Camera zoom interpolates exponentially by default for smooth macro-to-wide pull-backs (e.g. zoom 5.4 -> 0.85).",
+        orbit3d: "Set orbit3d: { centerTarget, rx, ry, speed, startAngle, baseZ, zSpan, perspective, faceCenter, alignAt, alignDuration, alignX, alignY, alignScale, alignZ } on any object to revolve in true 3D depth behind & in front of characters.",
         parallax: "Set parallax: 0.45 (background) or 1.25 (foreground) on any object for 2.5D depth during camera pans.",
         lifespans: "Set from: seconds, to: seconds on objects so items enter and exit cleanly mid-take without slowing mobile playback.",
         moodCues: "Set moodCues: [{ at: 6.0, mood: 'noir', tween: 1.5 }] on a scene to morph sky & ink mid-take.",
