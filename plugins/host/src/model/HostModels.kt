@@ -9,6 +9,7 @@ data class NetworkEndpoint(
 
 data class SharedTextItem(
     val id: String,
+    val title: String = "",
     val text: String,
     val sender: String, // "Phone" or "Desktop"
     val createdAt: Long
