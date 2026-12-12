@@ -405,10 +405,16 @@
   // =========================================================================
   // SCENE BACKDROP RENDERER (PAPER GROUND + MOTION LINES)
   // =========================================================================
-  function renderSceneBackdrop(scene, focusObjectSolved, isSingleMode, moodInk = "#24211F", cam = null, metrics = null) {
+  function renderSceneBackdrop(scene, focusObjectSolved, isSingleMode, moodInk = "#24211F", cam = null, metrics = null, localT = 0) {
     let html = "";
     const ink = scene?.inkColor || moodInk || "#24211F";
-    if (scene?.showGroundLine) {
+    let groundOp = scene?.groundOpacity ?? 1;
+    if (scene?.groundUntil !== undefined && localT > scene.groundUntil) {
+      const fadeD = Math.max(0.05, scene.groundFadeDuration ?? 1.2);
+      groundOp *= clamp(1 - (localT - scene.groundUntil) / fadeD, 0, 1);
+    }
+    if (scene?.showGroundLine && groundOp > 0.01) {
+      if (groundOp < 0.995) html += `<g opacity="${f(groundOp)}">`;
       const gy = scene.groundY ?? 444;
       const wHalf = ((metrics?.width || 390) / Math.max(0.12, cam?.zoom || 1)) * 0.8 + 900;
       const minX = (cam?.x ?? 195) - wHalf;
@@ -441,6 +447,7 @@
           <rect x="${f(sx - 28 * s)}" y="${f(sy)}" width="${f(56 * s)}" height="${f(9 * s)}" rx="3.5" fill="#9E7B56" stroke="${ink}" stroke-width="2.6" />
         `;
       }
+      if (groundOp < 0.995) html += `</g>`;
     }
 
     const motion = scene?.motionLines || "none";
