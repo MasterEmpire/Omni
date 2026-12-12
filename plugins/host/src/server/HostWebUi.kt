@@ -35,11 +35,13 @@ object HostWebUi {
   }
   .brand { display: flex; align-items: center; gap: 10px; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .dot.offline { background: var(--red); box-shadow: 0 0 10px var(--red); }
   h1 { margin: 0; font-size: 24px; letter-spacing: -0.4px; }
   .pill {
     font-size: 12px; color: var(--muted); background: var(--card);
     border: 1px solid var(--border); padding: 6px 12px; border-radius: 999px;
   }
+  .pill.offline { color: var(--red); border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.12); }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
   @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   .card {
@@ -53,10 +55,10 @@ object HostWebUi {
   textarea, input[type=password], input[type=text] {
     width: 100%; background: var(--card2); color: var(--text);
     border: 1px solid var(--border); border-radius: 12px;
-    padding: 12px; font-size: 14px; outline: none; font-family: inherit;
+    padding: 11px 12px; font-size: 14px; outline: none; font-family: inherit;
   }
   textarea:focus, input:focus { border-color: var(--blue); }
-  textarea { min-height: 110px; max-height: 240px; resize: vertical; }
+  textarea { min-height: 100px; max-height: 240px; resize: vertical; margin-top: 8px; }
   .btn {
     border: 0; border-radius: 11px; padding: 10px 16px;
     font-size: 13px; font-weight: 600; cursor: pointer;
@@ -70,7 +72,7 @@ object HostWebUi {
   .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
   .dropzone {
     border: 2px dashed var(--border); border-radius: 14px;
-    padding: 28px 16px; text-align: center; cursor: pointer;
+    padding: 26px 16px; text-align: center; cursor: pointer;
     background: rgba(26,33,48,.5); transition: border-color .15s, background .15s;
   }
   .dropzone.drag { border-color: var(--blue); background: rgba(59,130,246,.12); }
@@ -83,6 +85,11 @@ object HostWebUi {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     min-width: 0;
   }
+  .q-item {
+    background: var(--card2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; min-width: 0;
+  }
+  .q-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .item-main { min-width: 0; flex: 1; }
   .item-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .item-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
@@ -95,18 +102,21 @@ object HostWebUi {
     margin-bottom: 6px;
   }
   .text-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .text-title {
+    font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 4px;
+    overflow-wrap: anywhere;
+  }
   .text-body {
     font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
-    line-height: 1.45; max-height: 160px; overflow-y: auto;
+    line-height: 1.45; max-height: 160px; overflow-y: auto; color: #e2e8f0;
   }
   .text-body.expanded { max-height: 460px; }
   .expand-link {
     display: inline-block; margin-top: 6px; font-size: 11px; font-weight: 600;
     color: var(--blue); cursor: pointer; background: none; border: 0; padding: 0;
   }
-  .prog-wrap { margin-top: 12px; background: var(--card2); border-radius: 12px; padding: 12px; border: 1px solid var(--border); display: none; }
-  .bar-bg { height: 7px; border-radius: 99px; background: #0b0e14; overflow: hidden; margin-top: 8px; }
-  .bar-fill { height: 100%; width: 0%; background: var(--green); transition: width .1s; }
+  .bar-bg { height: 6px; border-radius: 99px; background: #0b0e14; overflow: hidden; margin-top: 8px; }
+  .bar-fill { height: 100%; width: 0%; background: var(--green); transition: width .12s; }
   .login-box {
     max-width: 380px; margin: 70px auto; background: var(--card);
     border: 1px solid var(--border); border-radius: 22px; padding: 28px;
@@ -124,7 +134,7 @@ object HostWebUi {
 
   <div id="loginView" class="login-box hidden">
     <h2>🔒 Host Protected</h2>
-    <p>Enter the password shown on your phone to access files & text.</p>
+    <p>Enter the password shown on your phone to access files &amp; text.</p>
     <form id="loginForm">
       <input id="pwInput" type="password" placeholder="Enter password" autocomplete="current-password" required>
       <div class="row" style="justify-content:center; margin-top:14px;">
@@ -137,7 +147,7 @@ object HostWebUi {
   <div id="appView" class="hidden">
     <div class="topbar">
       <div class="brand">
-        <div class="dot"></div>
+        <div id="connDot" class="dot"></div>
         <h1>Host</h1>
         <span class="pill" id="connStatus">Connected directly to phone</span>
       </div>
@@ -153,22 +163,17 @@ object HostWebUi {
         </h2>
         <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
           <p>Drop files here or click to browse</p>
-          <span>Streams directly at full Wi-Fi / Hotspot / USB speed</span>
+          <span>Drop multiple files anytime — they queue &amp; stream in order</span>
           <input id="fileInput" type="file" multiple class="hidden">
         </div>
-        <div id="uploadProg" class="prog-wrap">
-          <div style="display:flex;justify-content:space-between;font-size:12px;">
-            <span id="progName" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65%;">Uploading...</span>
-            <span id="progStat" style="color:var(--green);font-family:monospace;">0%</span>
-          </div>
-          <div class="bar-bg"><div id="progBar" class="bar-fill"></div></div>
-        </div>
+        <div class="list" id="uploadQueueList"></div>
         <div class="list" id="receivedList"></div>
       </div>
 
       <!-- Instant Text Share -->
       <div class="card">
-        <h2><span>Instant Text & Links</span></h2>
+        <h2><span>Instant Text &amp; Links</span></h2>
+        <input id="textTitle" type="text" placeholder="Title (optional)">
         <textarea id="textBox" placeholder="Type or paste text, URLs, code snippets to send straight to your phone..."></textarea>
         <div class="row">
           <button class="btn" onclick="sendText()">Send to Phone</button>
@@ -190,12 +195,15 @@ object HostWebUi {
 </div>
 
 <script>
-let isUploading = false;
 let currentTexts = [];
 let expandedTextIds = new Set();
 let lastTextsSignature = '';
+let uploadQueueItems = [];
+let uploadWorkerActive = false;
+let queueSeq = 1;
 
 function fmtBytes(b) {
+  if (!b || b < 0) b = 0;
   if (b < 1024) return b + ' B';
   if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
   if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
@@ -217,11 +225,27 @@ function escAttr(s) {
     .replace(/>/g, '&gt;');
 }
 
+function setConnectedState(online, msg) {
+  const dot = document.getElementById('connDot');
+  const pill = document.getElementById('connStatus');
+  if (!dot || !pill) return;
+  dot.classList.toggle('offline', !online);
+  pill.classList.toggle('offline', !online);
+  pill.textContent = msg || (online ? 'Connected directly to phone' : 'Disconnected from phone — retrying...');
+}
+
 async function refreshState() {
   try {
-    const res = await fetch('/api/state', { cache: 'no-store' });
-    if (!res.ok) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const res = await fetch('/api/state', { cache: 'no-store', signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) {
+      setConnectedState(false, 'Phone returned HTTP ' + res.status);
+      return;
+    }
     const data = await res.json();
+    setConnectedState(true, 'Connected directly to phone');
     if (!data.authenticated) {
       document.getElementById('loginView').classList.remove('hidden');
       document.getElementById('appView').classList.add('hidden');
@@ -233,7 +257,9 @@ async function refreshState() {
     renderTexts(data.texts || []);
     renderShared(data.sharedFiles || []);
     renderReceived(data.receivedFiles || []);
-  } catch (e) {}
+  } catch (e) {
+    setConnectedState(false, 'Disconnected — check phone Hotspot & Host app');
+  }
 }
 
 function renderTexts(list, forceRender) {
@@ -250,10 +276,14 @@ function renderTexts(list, forceRender) {
   el.innerHTML = list.map(t => {
     const safeId = escAttr(t.id);
     const isExp = expandedTextIds.has(t.id);
-    const isLong = (t.text || '').length > 260 || (t.text || '').split('\n').length > 6;
+    const bodyText = t.text || '';
+    const isLong = bodyText.length > 260 || bodyText.split('\n').length > 6;
+    const titleHtml = (t.title && t.title.trim())
+      ? '<div class="text-title">' + esc(t.title) + '</div>'
+      : '';
     const expandBtn = isLong
       ? '<button type="button" class="expand-link" data-action="expand" data-id="' + safeId + '">' +
-          (isExp ? 'Show less' : 'Show more (' + t.text.length + ' chars)') +
+          (isExp ? 'Show less' : 'Show more (' + bodyText.length + ' chars)') +
         '</button>'
       : '';
     return '<div class="text-card">' +
@@ -264,7 +294,8 @@ function renderTexts(list, forceRender) {
           '<button type="button" class="btn btn-red" data-action="del" data-id="' + safeId + '">Del</button>' +
         '</div>' +
       '</div>' +
-      '<div class="text-body' + (isExp ? ' expanded' : '') + '">' + esc(t.text) + '</div>' +
+      titleHtml +
+      (bodyText ? '<div class="text-body' + (isExp ? ' expanded' : '') + '">' + esc(bodyText) + '</div>' : '') +
       expandBtn +
     '</div>';
   }).join('');
@@ -280,7 +311,7 @@ document.getElementById('textsList').addEventListener('click', async (e) => {
   if (action === 'copy') {
     const found = currentTexts.find(x => x.id === id);
     if (found) {
-      await copyTxt(found.text);
+      await copyTxt(found.text || found.title || '');
       const prev = btn.textContent;
       btn.textContent = 'Copied!';
       setTimeout(() => { btn.textContent = prev; }, 1200);
@@ -311,7 +342,7 @@ function renderShared(list) {
 
 function renderReceived(list) {
   const el = document.getElementById('receivedList');
-  if (!list.length) {
+if (!list.length) {
     el.innerHTML = '';
     return;
   }
@@ -324,6 +355,74 @@ function renderReceived(list) {
     ).join('');
 }
 
+function renderUploadQueue() {
+  const el = document.getElementById('uploadQueueList');
+  if (!uploadQueueItems.length) {
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = '<div style="font-size:11px;color:var(--muted);margin-top:4px;">Upload Queue (' + uploadQueueItems.length + ')</div>' +
+    uploadQueueItems.map(item => {
+      const safeId = escAttr(item.id);
+      let badge = '';
+      let actions = '';
+      if (item.status === 'queued') {
+        badge = '<span style="color:var(--amber);font-size:11px;font-weight:600;">Queued</span>';
+        actions = '<button type="button" class="btn btn-red" data-qaction="remove" data-qid="' + safeId + '">Remove</button>';
+      } else if (item.status === 'uploading') {
+        badge = '<span style="color:var(--green);font-size:11px;font-family:monospace;font-weight:600;">' + item.pct + '% • ' + fmtBytes(item.speedBps) + '/s</span>';
+        actions = '<button type="button" class="btn btn-red" data-qaction="cancel" data-qid="' + safeId + '">Cancel</button>';
+      } else if (item.status === 'error') {
+        badge = '<span style="color:var(--red);font-size:11px;font-weight:600;">Failed: ' + esc(item.error) + '</span>';
+        actions = '<button type="button" class="btn btn-ghost" style="padding:5px 9px;font-size:11px;" data-qaction="retry" data-qid="' + safeId + '">Retry</button>' +
+                  '<button type="button" class="btn btn-red" data-qaction="remove" data-qid="' + safeId + '">Remove</button>';
+      } else {
+        badge = '<span style="color:var(--green);font-size:11px;font-weight:600;">Sent ✓</span>';
+      }
+      const barHtml = item.status === 'uploading'
+        ? '<div class="bar-bg"><div class="bar-fill" style="width:' + item.pct + '%;"></div></div>'
+        : '';
+      return '<div class="q-item">' +
+        '<div class="q-top">' +
+          '<div class="item-main">' +
+            '<div class="item-title">' + esc(item.name) + '</div>' +
+            '<div class="item-sub">' + fmtBytes(item.size) + ' • ' + badge + '</div>' +
+          '</div>' +
+          '<div class="text-actions">' + actions + '</div>' +
+        '</div>' +
+        barHtml +
+      '</div>';
+    }).join('');
+}
+
+document.getElementById('uploadQueueList').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-qaction]');
+  if (!btn) return;
+  const act = btn.getAttribute('data-qaction');
+  const qid = btn.getAttribute('data-qid');
+  const idx = uploadQueueItems.findIndex(x => x.id === qid);
+  if (idx < 0) return;
+  const item = uploadQueueItems[idx];
+
+  if (act === 'remove') {
+    uploadQueueItems.splice(idx, 1);
+    renderUploadQueue();
+  } else if (act === 'cancel') {
+    if (item.xhr) {
+      item.cancelled = true;
+      item.xhr.abort();
+    }
+  } else if (act === 'retry') {
+    item.status = 'queued';
+    item.pct = 0;
+    item.speedBps = 0;
+    item.error = '';
+    item.cancelled = false;
+    renderUploadQueue();
+    processUploadQueue();
+  }
+});
+
 async function copyTxt(txt) {
   try {
     await navigator.clipboard.writeText(txt);
@@ -335,20 +434,27 @@ async function copyTxt(txt) {
 }
 
 async function sendText() {
+  const titleBox = document.getElementById('textTitle');
   const box = document.getElementById('textBox');
+  const titleVal = titleBox.value.trim();
   const val = box.value;
-  if (!val.trim()) return;
-  const res = await fetch('/api/text', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: val })
-  });
-  if (res.ok) {
-    box.value = '';
-    const t = document.getElementById('textToast');
-    t.textContent = 'Sent!';
-    setTimeout(() => { t.textContent = ''; }, 1800);
-    refreshState();
+  if (!val.trim() && !titleVal) return;
+  try {
+    const res = await fetch('/api/text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: titleVal, text: val })
+    });
+    if (res.ok) {
+      titleBox.value = '';
+      box.value = '';
+      const t = document.getElementById('textToast');
+      t.textContent = 'Sent!';
+      setTimeout(() => { t.textContent = ''; }, 1800);
+      refreshState();
+    }
+  } catch (e) {
+    setConnectedState(false, 'Disconnected — could not send text');
   }
 }
 
@@ -387,65 +493,113 @@ dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('d
 dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
 dz.addEventListener('drop', (e) => {
   e.preventDefault(); dz.classList.remove('drag');
-  if (e.dataTransfer.files && e.dataTransfer.files.length) uploadQueue(Array.from(e.dataTransfer.files));
+  if (e.dataTransfer.files && e.dataTransfer.files.length) enqueueFiles(Array.from(e.dataTransfer.files));
 });
 fi.addEventListener('change', () => {
-  if (fi.files && fi.files.length) uploadQueue(Array.from(fi.files));
+  if (fi.files && fi.files.length) enqueueFiles(Array.from(fi.files));
   fi.value = '';
 });
 
-async function uploadQueue(files) {
-  if (isUploading) return;
-  isUploading = true;
-  const wrap = document.getElementById('uploadProg');
-  const pName = document.getElementById('progName');
-  const pStat = document.getElementById('progStat');
-  const pBar = document.getElementById('progBar');
-  wrap.style.display = 'block';
-
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    pName.textContent = '(' + (i + 1) + '/' + files.length + ') ' + file.name;
-    pBar.style.width = '0%';
-    pStat.textContent = '0%';
-    try {
-      await uploadSingle(file, (loaded, total, bps) => {
-        const pct = total > 0 ? Math.min(100, Math.round((loaded * 100) / total)) : 0;
-        pBar.style.width = pct + '%';
-        pStat.textContent = pct + '% • ' + fmtBytes(bps) + '/s';
-      });
-    } catch (err) {
-      alert('Failed uploading ' + file.name + ': ' + err);
-    }
+function enqueueFiles(files) {
+  for (const f of files) {
+    uploadQueueItems.push({
+      id: 'q_' + (queueSeq++),
+      file: f,
+      name: f.name,
+      size: f.size,
+      status: 'queued',
+      pct: 0,
+      speedBps: 0,
+      error: '',
+      xhr: null,
+      cancelled: false
+    });
   }
-  wrap.style.display = 'none';
-  isUploading = false;
-  refreshState();
+  renderUploadQueue();
+  processUploadQueue();
 }
 
-function uploadSingle(file, onProgress) {
+async function processUploadQueue() {
+  if (uploadWorkerActive) return;
+  uploadWorkerActive = true;
+  try {
+    while (true) {
+      const next = uploadQueueItems.find(x => x.status === 'queued');
+      if (!next) break;
+      next.status = 'uploading';
+      next.pct = 0;
+      next.speedBps = 0;
+      next.error = '';
+      renderUploadQueue();
+
+      try {
+        await uploadSingle(next);
+        uploadQueueItems = uploadQueueItems.filter(x => x.id !== next.id);
+        renderUploadQueue();
+        await refreshState();
+      } catch (err) {
+        if (next.cancelled) {
+          uploadQueueItems = uploadQueueItems.filter(x => x.id !== next.id);
+        } else {
+          next.status = 'error';
+          next.error = String(err || 'Upload failed');
+        }
+        renderUploadQueue();
+      }
+    }
+  } finally {
+    uploadWorkerActive = false;
+  }
+}
+
+function uploadSingle(item) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    item.xhr = xhr;
     const t0 = Date.now();
-    xhr.open('POST', '/api/upload?name=' + encodeURIComponent(file.name) + '&size=' + file.size, true);
+    let lastUi = 0;
+
+    xhr.open('POST', '/api/upload?name=' + encodeURIComponent(item.name) + '&size=' + item.size, true);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) {
-        const elapsed = Math.max(0.1, (Date.now() - t0) / 1000);
-        onProgress(e.loaded, e.total, e.loaded / elapsed);
+        const now = Date.now();
+        if (now - lastUi >= 120 || e.loaded === e.total) {
+          lastUi = now;
+          const elapsed = Math.max(0.1, (now - t0) / 1000);
+          item.pct = e.total > 0 ? Math.min(100, Math.round((e.loaded * 100) / e.total)) : 0;
+          item.speedBps = Math.round(e.loaded / elapsed);
+          renderUploadQueue();
+        }
       }
     };
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject('HTTP ' + xhr.status);
+      item.xhr = null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        let msg = 'HTTP ' + xhr.status;
+        try {
+          const j = JSON.parse(xhr.responseText);
+          if (j && j.error) msg = j.error;
+        } catch (e) {}
+        reject(msg);
+      }
     };
-    xhr.onerror = () => reject('Network error');
-    xhr.send(file);
+    xhr.onerror = () => {
+      item.xhr = null;
+      reject('Connection lost or phone closed');
+    };
+    xhr.onabort = () => {
+      item.xhr = null;
+      reject('Cancelled');
+    };
+    xhr.send(item.file);
   });
 }
 
 refreshState();
-setInterval(() => { if (!isUploading) refreshState(); }, 2500);
+setInterval(() => { refreshState(); }, 2500);
 </script>
 </body>
 </html>
