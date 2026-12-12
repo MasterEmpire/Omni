@@ -782,31 +782,88 @@ private fun HostScreen(
                     )
                 }
                 items(state.texts, key = { "txt_${it.id}" }) { t ->
+                    var expanded by remember(t.id) { mutableStateOf(false) }
+                    val isLong = remember(t.text) {
+                        t.text.length > 260 || t.text.count { it == '\n' } >= 5
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = Color(0xFF131822),
                         border = BorderStroke(1.dp, Color(0xFF252E42)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
                                     text = "${t.sender} • ${formatTime(t.createdAt)}",
                                     color = if (t.sender == "Desktop") Color(0xFF22C55E) else Color(0xFF60A5FA),
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Spacer(Modifier.height(3.dp))
-                                Text(t.text, color = Color.White, fontSize = 13.sp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF1A2130),
+                                        border = BorderStroke(1.dp, Color(0xFF252E42)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onCopyTextItem(t.text) }
+                                    ) {
+                                        Text(
+                                            text = "Copy",
+                                            color = Color(0xFF60A5FA),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteTextItem(t.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete",
+                                            tint = Color(0xFFEF4444),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
-                            TextButton(onClick = { onCopyTextItem(t.text) }) {
-                                Text("Copy", color = Color(0xFF60A5FA), fontSize = 12.sp)
-                            }
-                            IconButton(onClick = { onDeleteTextItem(t.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+
+                            Text(
+                                text = t.text,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                maxLines = if (expanded) Int.MAX_VALUE else 6,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            if (isLong) {
+                                Text(
+                                    text = if (expanded) "Show less" else "Show more (${t.text.length} chars)",
+                                    color = Color(0xFF60A5FA),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { expanded = !expanded }
+                                        .padding(vertical = 2.dp)
+                                )
                             }
                         }
                     }
