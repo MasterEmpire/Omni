@@ -26,6 +26,10 @@
       bgTop: "#FCF7EE", bgBot: "#F5EDE0", ink: "#24211F",
       accent: "#E09248", ambientType: "paper"
     },
+    melancholy: {
+      bgTop: "#B7C1CB", bgBot: "#7E8996", ink: "#1F2226",
+      accent: "#5D7A96", ambientType: "overcast"
+    },
     warm_dorm: {
       bgTop: "#F2DFC4", bgBot: "#DFC3A0", ink: "#24211F",
       accent: "#E09248", ambientType: "windowRays"
@@ -174,6 +178,10 @@
         </g>
         <path d="M ${f(minX)} ${f(wy + wWave(minX))} Q ${f(minX + spanW * 0.25)} ${f(wy - 8 + wWave(minX + spanW * 0.25))} ${f(minX + spanW * 0.5)} ${f(wy + wWave(minX + spanW * 0.5))} T ${f(maxX)} ${f(wy + wWave(maxX))} L ${f(maxX)} 1200 L ${f(minX)} 1200 Z"
               fill="#11536B" opacity="0.35" />
+      `;
+    } else if (m.ambientType === "overcast") {
+      out += `
+        <ellipse cx="${f(cam?.x ?? 195)}" cy="120" rx="${f(Math.max(280, wSpan * 0.45))}" ry="78" fill="#E3E9EF" opacity="0.18" filter="url(#softWash)" />
       `;
     } else if (m.ambientType === "noirFog") {
       const drift = Math.sin(localT * 0.7) * 28;
