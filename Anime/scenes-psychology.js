@@ -27,9 +27,9 @@
           objects: [
             { id: "bed_1", family: "prop", blueprint: "dorm_bed", preset: "calm", root: { x: 195, y: 444, scale: 0.96 }, z: 1 },
             {
-              id: "student_sleep", family: "character", character: "student", preset: "lying",
+              id: "student_sleep", family: "character", character: "student", preset: "sleeping",
               attachTo: "bed_1", attachSlot: "lying",
-              root: { scale: 0.56 },
+              root: { scale: 0.74 },
               z: 2
             }
           ]
