@@ -593,7 +593,6 @@
 
   function renderMultiObjectSlice(sceneObj, localT, sceneDur, dt, springKeyPrefix, metrics, allowOverlay = true, prog01 = 0) {
     const objectsArr = Array.isArray(sceneObj.objects) ? sceneObj.objects : [];
-    const sorted = objectsArr.map((obj, idx) => ({ obj, idx })).sort((a, b) => (a.obj.z ?? 0) - (b.obj.z ?? 0));
     const fx = C.getFXPlugin();
     let objectsHtml = "";
     let overlayHtml = "";
@@ -607,6 +606,66 @@
     objectsArr.forEach((o, i) => idxById.set(o.id || `obj_${i}`, i));
 
     const cuedList = objectsArr.map((obj) => evaluateObjectCues(obj, localT, resolveSceneItemState));
+
+    // Generic 3D Revolving Orbit Solver (dynamic Z-order, perspective scaling, edge foreshortening, align breakout)
+    const orbit3dOverrides = new Map();
+    for (let i = 0; i < objectsArr.length; i++) {
+      const cuedObj = cuedList[i]?.obj || objectsArr[i];
+      const st = cuedList[i]?.state;
+      const o3 = cuedObj?.orbit3d;
+      if (!o3 || !st) continue;
+
+      let cx = o3.cx ?? 195;
+      let cy = o3.cy ?? 255;
+      if (o3.centerTarget && idxById.has(o3.centerTarget)) {
+        const tSt = cuedList[idxById.get(o3.centerTarget)]?.state;
+        if (tSt?.root) {
+          cx = tSt.root.x + (o3.offsetX ?? 0);
+          cy = tSt.root.y + (o3.offsetY ?? -65);
+        }
+      }
+
+      const ang = (o3.startAngle || 0) * DEG + localT * (o3.speed ?? 0.5);
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const rx = o3.rx ?? 230;
+      const ry = o3.ry ?? 72;
+      const persp = o3.perspective ?? 0.34;
+      const baseScale = st.root?.scale ?? 1;
+
+      let x = cx + cosA * rx;
+      let y = cy + sinA * ry;
+      let scaleMult = 1 + sinA * persp;
+      let scaleX = o3.faceCenter !== false ? Math.max(o3.minScaleX ?? 0.24, Math.abs(sinA)) : 1;
+      let opacityMult = sinA < 0 ? lerp(1, o3.backOpacity ?? 0.72, -sinA) : 1;
+      let effectiveZ = (o3.baseZ ?? (cuedObj.z ?? 3)) + sinA * (o3.zSpan ?? 2.2);
+
+      if (o3.alignAt !== undefined && localT >= o3.alignAt) {
+        const uAl = easeInOutCubic(clamp((localT - o3.alignAt) / Math.max(0.05, o3.alignDuration || 1.5), 0, 1));
+        const tx = o3.alignX ?? cx;
+        const ty = o3.alignY ?? cy;
+        x = lerp(x, tx, uAl);
+        y = lerp(y, ty, uAl);
+        if (o3.alignScale !== undefined) {
+          scaleMult = lerp(scaleMult, o3.alignScale / Math.max(0.05, baseScale), uAl);
+        } else {
+          scaleMult = lerp(scaleMult, 1, uAl);
+        }
+        scaleX = lerp(scaleX, 1, uAl);
+        opacityMult = lerp(opacityMult, 1, uAl);
+        effectiveZ = lerp(effectiveZ, o3.alignZ ?? ((o3.baseZ ?? 3) + 3), uAl);
+      }
+
+      if (!st.root) st.root = {};
+      st.root.x = x;
+      st.root.y = y;
+      st.root.scale = baseScale * scaleMult;
+      orbit3dOverrides.set(i, { x, y, scaleX, opacityMult, effectiveZ });
+    }
+
+    const sorted = objectsArr
+      .map((obj, idx) => ({ obj, idx, zVal: orbit3dOverrides.has(idx) ? orbit3dOverrides.get(idx).effectiveZ : (obj.z ?? 0) }))
+      .sort((a, b) => a.zVal - b.zVal);
 
     // Lifespan culling: skip solving objects strictly outside [from, to] unless referenced by another object
     const referencedIds = new Set();
@@ -761,11 +820,11 @@
           st.face.sweatDrops = isArgue && talking ? 0.6 : 0;
           const backArm = d > 0 ? "armL" : "armR";
           const frontArm = d > 0 ? "armR" : "armL";
-          Object.assign(st[backArm], { mode: "fk", shoulderAngle: 90 + d * 32, elbowAngle: -d * 86, handPose: "hip", zOrder: "back" });
+          Object.assign(st[backArm], { mode: "fk", shoulderAngle: 90 + d * 24, elbowAngle: -d * 78, handPose: "hip", zOrder: "back" });
           if (talking) {
-            Object.assign(st[frontArm], { mode: "fk", shoulderAngle: (d > 0 ? 18 : 162) - d * gest, elbowAngle: -d * (56 - gest * 0.6), handPose: isArgue ? "point" : "open", zOrder: "front" });
+            Object.assign(st[frontArm], { mode: "fk", shoulderAngle: (d > 0 ? 56 : 124) - d * gest * 0.45, elbowAngle: -d * (90 - gest * 0.65), handPose: isArgue ? "point" : "open", zOrder: "front" });
           } else {
-            Object.assign(st[frontArm], { mode: "fk", shoulderAngle: 90 - d * 12, elbowAngle: -d * 24, handPose: "relaxed", zOrder: "front" });
+            Object.assign(st[frontArm], { mode: "fk", shoulderAngle: 90 + d * 6, elbowAngle: -d * 18, handPose: "relaxed", zOrder: "front" });
           }
         };
         applyDebater(sA, dir, aTalk);
@@ -980,6 +1039,15 @@
             rawHtml += targetItem.fam.renderHandGripCap(targetItem.solved, targetItem.animState, targetItem.bp, tc.targetSlot);
           }
         }
+      }
+
+      const o3Info = orbit3dOverrides.get(idx);
+      if (o3Info) {
+        const sxAttr = o3Info.scaleX !== 1
+          ? ` transform="translate(${f(o3Info.x)}, ${f(o3Info.y)}) scale(${f(o3Info.scaleX)}, 1) translate(${f(-o3Info.x)}, ${f(-o3Info.y)})"`
+          : "";
+        const opAttr = o3Info.opacityMult < 0.995 ? ` opacity="${f(o3Info.opacityMult)}"` : "";
+        if (sxAttr || opAttr) rawHtml = `<g${opAttr}${sxAttr}>${rawHtml}</g>`;
       }
 
       const pFactor = item.obj.parallax;
