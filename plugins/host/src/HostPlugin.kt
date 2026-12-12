@@ -1,0 +1,1040 @@
+package com.omni.plugin.host
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.View
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omni.hub.api.HostBridge
+import com.omni.hub.api.PluginEntry
+import com.omni.plugin.host.model.HostUiState
+import com.omni.plugin.host.model.SharedFileItem
+import com.omni.plugin.host.model.SharedTextItem
+import com.omni.plugin.host.server.LocalHostServer
+import com.omni.plugin.host.server.NetworkAddressHelper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+class HostPlugin : PluginEntry() {
+
+    private var appContext: Context? = null
+    private var hostBridge: HostBridge? = null
+    private var server: LocalHostServer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var uiState by mutableStateOf(HostUiState())
+
+    private fun ensureInitialized(context: Context, bridge: HostBridge) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        hostBridge = bridge
+
+        if (server == null) {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedPort = prefs.getInt(KEY_PORT, 7777).coerceIn(1024, 65535)
+            val savedPwEnabled = prefs.getBoolean(KEY_PW_ENABLED, true)
+            var savedPw = prefs.getString(KEY_PASSWORD, null)
+            if (savedPw.isNullOrBlank()) {
+                savedPw = generatePin()
+                prefs.edit().putString(KEY_PASSWORD, savedPw).apply()
+            }
+            val savedAutoCopy = prefs.getBoolean(KEY_AUTO_COPY, true)
+
+            val srv = LocalHostServer(
+                context = ctx,
+                pluginDataDir = File(bridge.getPluginDir()),
+                onTextsChanged = { list ->
+                    savePersistedTexts(bridge, list)
+                    mainHandler.post { uiState = uiState.copy(texts = list) }
+                },
+                onDesktopTextArrived = { txt ->
+                    mainHandler.post {
+                        if (uiState.autoCopyIncomingText) {
+                            hostBridge?.copyToClipboard(txt)
+                        }
+                        hostBridge?.vibrate(40L)
+                        hostBridge?.showToast("Received text from desktop")
+                    }
+                },
+                onReceivedFilesChanged = { list ->
+                    mainHandler.post {
+                        uiState = uiState.copy(receivedFiles = list)
+                        hostBridge?.vibrate(50L)
+                        hostBridge?.showToast("Saved ${list.firstOrNull()?.name ?: "file"} to Downloads/Host")
+                    }
+                },
+                onActiveSessionsChanged = { count ->
+                    mainHandler.post { uiState = uiState.copy(activeSessionsCount = count) }
+                },
+                onTransferProgress = { transfer ->
+                    mainHandler.post { uiState = uiState.copy(activeTransfer = transfer) }
+                },
+                onServerStoppedUnexpectedly = { err ->
+                    mainHandler.post {
+                        hostBridge?.releaseWakeLock()
+                        hostBridge?.stopForegroundTask()
+                        uiState = uiState.copy(isRunning = false, statusError = err)
+                    }
+                }
+            )
+            val loadedTexts = loadPersistedTexts(bridge)
+            srv.texts.addAll(loadedTexts)
+            server = srv
+
+            uiState = uiState.copy(
+                port = savedPort,
+                passwordEnabled = savedPwEnabled,
+                password = savedPw,
+                autoCopyIncomingText = savedAutoCopy,
+                endpoints = NetworkAddressHelper.discoverEndpoints(),
+                texts = loadedTexts
+            )
+        } else {
+            refreshEndpoints()
+        }
+    }
+
+    override fun onCreateView(context: Context, bridge: HostBridge, baseDir: String): View {
+        ensureInitialized(context, bridge)
+        return ComposeView(context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                MaterialTheme(
+                    colorScheme = darkColorScheme(
+                        background = Color(0xFF0A0D12),
+                        surface = Color(0xFF131822),
+                        primary = Color(0xFF3B82F6)
+                    )
+                ) {
+                    HostScreen(
+                        state = uiState,
+                        onToggleServer = { toggleServer(bridge) },
+                        onRefreshNetwork = { refreshEndpoints() },
+                        onCopyLink = { url -> bridge.copyToClipboard(url) },
+                        onCopyPassword = { bridge.copyToClipboard(uiState.password) },
+                        onOpenHotspotSettings = { openHotspotSettings(bridge) },
+                        onDropBrowserSessions = {
+                            server?.dropAllBrowserSessions()
+                            bridge.showToast("All browser sessions locked")
+                        },
+                        onUpdateSettings = { port, pwEnabled, pw, autoCopy ->
+                            updateSettings(bridge, port, pwEnabled, pw, autoCopy)
+                        },
+                        onSendText = { txt -> addPhoneText(bridge, txt) },
+                        onCopyTextItem = { txt -> bridge.copyToClipboard(txt) },
+                        onDeleteTextItem = { id -> deleteTextItem(bridge, id) },
+                        onPickFilesToShare = { pickFilesForDesktop(bridge) },
+                        onRemoveSharedFile = { id -> removeSharedFile(id) },
+                        onClearAll = { clearAllSharedData(bridge) },
+                        onClose = { bridge.close() }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStop(context: Context) {
+        stopServerInternal()
+    }
+
+    override fun onSystemEvent(event: String, payload: Map<String, Any>) {
+        if (event == "FORCE_TEARDOWN") {
+            stopServerInternal()
+        }
+    }
+
+    private fun refreshEndpoints() {
+        uiState = uiState.copy(endpoints = NetworkAddressHelper.discoverEndpoints())
+    }
+
+    private fun toggleServer(bridge: HostBridge) {
+        val srv = server ?: return
+        if (srv.isRunning()) {
+            stopServerInternal()
+            bridge.showToast("Host stopped")
+            return
+        }
+
+        val startBlock = {
+            refreshEndpoints()
+            val res = srv.start(uiState.port, uiState.passwordEnabled, uiState.password)
+            if (res.isSuccess) {
+                bridge.acquireWakeLock("HostServer")
+                val primary = uiState.endpoints.firstOrNull()?.ip ?: "hotspot-ip"
+                bridge.startForegroundTask("Host Active", "http://$primary:${uiState.port}")
+                uiState = uiState.copy(isRunning = true, statusError = null)
+                bridge.vibrate(45L)
+            } else {
+                val msg = res.exceptionOrNull()?.message ?: "Could not start on port ${uiState.port}"
+                uiState = uiState.copy(isRunning = false, statusError = msg)
+                bridge.showToast("Port ${uiState.port} busy: try another port")
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 && !bridge.hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+            bridge.requestPermission(Manifest.permission.POST_NOTIFICATIONS) {
+                startBlock()
+            }
+        } else {
+            startBlock()
+        }
+    }
+
+    private fun stopServerInternal() {
+        server?.stop()
+        hostBridge?.releaseWakeLock()
+        hostBridge?.stopForegroundTask()
+        mainHandler.post {
+            uiState = uiState.copy(isRunning = false, activeTransfer = null)
+        }
+    }
+
+    private fun updateSettings(
+        bridge: HostBridge,
+        newPort: Int,
+        pwEnabled: Boolean,
+        newPw: String,
+        autoCopy: Boolean
+    ) {
+        val ctx = appContext ?: return
+        val cleanPort = newPort.coerceIn(1024, 65535)
+        val cleanPw = newPw.trim().ifEmpty { generatePin() }
+        val portChanged = cleanPort != uiState.port
+        val pwChanged = cleanPw != uiState.password || pwEnabled != uiState.passwordEnabled
+
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_PORT, cleanPort)
+            .putBoolean(KEY_PW_ENABLED, pwEnabled)
+            .putString(KEY_PASSWORD, cleanPw)
+            .putBoolean(KEY_AUTO_COPY, autoCopy)
+            .apply()
+
+        server?.let { srv ->
+            srv.passwordEnabled = pwEnabled
+            srv.password = cleanPw
+            if (pwChanged) {
+                srv.dropAllBrowserSessions()
+            }
+        }
+
+        uiState = uiState.copy(
+            port = cleanPort,
+            passwordEnabled = pwEnabled,
+            password = cleanPw,
+            autoCopyIncomingText = autoCopy
+        )
+
+        if (portChanged && server?.isRunning() == true) {
+            stopServerInternal()
+            toggleServer(bridge)
+        }
+        bridge.showToast("Host settings saved")
+    }
+
+    private fun addPhoneText(bridge: HostBridge, raw: String) {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return
+        val srv = server ?: return
+        val item = SharedTextItem(
+            id = UUID.randomUUID().toString().take(8),
+            text = clean,
+            sender = "Phone",
+            createdAt = System.currentTimeMillis()
+        )
+        srv.texts.add(0, item)
+        val snap = srv.texts.toList()
+        savePersistedTexts(bridge, snap)
+        uiState = uiState.copy(texts = snap)
+    }
+
+    private fun deleteTextItem(bridge: HostBridge, id: String) {
+        val srv = server ?: return
+        srv.texts.removeAll { it.id == id }
+        val snap = srv.texts.toList()
+        savePersistedTexts(bridge, snap)
+        uiState = uiState.copy(texts = snap)
+    }
+
+    private fun pickFilesForDesktop(bridge: HostBridge) {
+        val ctx = appContext ?: return
+        bridge.pickFiles("*/*", allowMultiple = true) { uris ->
+            if (uris.isEmpty()) return@pickFiles
+            val srv = server ?: return@pickFiles
+            for (uri in uris) {
+                try {
+                    ctx.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+
+                val (name, size) = queryUriMeta(ctx, uri)
+                val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
+                val item = SharedFileItem(
+                    id = UUID.randomUUID().toString().take(8),
+                    name = name,
+                    sizeBytes = size,
+                    mimeType = mime,
+                    uriString = uri.toString(),
+                    addedAt = System.currentTimeMillis()
+                )
+                if (srv.sharedFiles.none { it.uriString == item.uriString }) {
+                    srv.sharedFiles.add(0, item)
+                }
+            }
+            uiState = uiState.copy(sharedFiles = srv.sharedFiles.toList())
+            bridge.showToast("Added ${uris.size} file(s) to Host")
+        }
+    }
+
+    private fun removeSharedFile(id: String) {
+        val srv = server ?: return
+        srv.sharedFiles.removeAll { it.id == id }
+        uiState = uiState.copy(sharedFiles = srv.sharedFiles.toList())
+    }
+
+    private fun clearAllSharedData(bridge: HostBridge) {
+        val srv = server ?: return
+        srv.texts.clear()
+        srv.sharedFiles.clear()
+        srv.receivedFiles.clear()
+        savePersistedTexts(bridge, emptyList())
+        uiState = uiState.copy(
+            texts = emptyList(),
+            sharedFiles = emptyList(),
+            receivedFiles = emptyList()
+        )
+        bridge.showToast("Cleared shared files & text")
+    }
+
+    private fun openHotspotSettings(bridge: HostBridge) {
+        val opened = bridge.runIntent(Settings.ACTION_WIRELESS_SETTINGS, null, null)
+        if (!opened) {
+            bridge.runIntent(Settings.ACTION_WIFI_SETTINGS, null, null)
+        }
+    }
+
+    private fun queryUriMeta(ctx: Context, uri: Uri): Pair<String, Long> {
+        var name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        var size = -1L
+        try {
+            ctx.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) {
+                        val n = cursor.getString(nameIdx)
+                        if (!n.isNullOrBlank()) name = n
+                    }
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        size = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return name to size
+    }
+
+    private fun savePersistedTexts(bridge: HostBridge, list: List<SharedTextItem>) {
+        try {
+            val arr = JSONArray()
+            list.take(80).forEach { t ->
+                arr.put(
+                    JSONObject()
+                        .put("id", t.id)
+                        .put("text", t.text)
+                        .put("sender", t.sender)
+                        .put("createdAt", t.createdAt)
+                )
+            }
+            bridge.saveFile(TEXTS_FILE, arr.toString().toByteArray(Charsets.UTF_8))
+        } catch (_: Exception) {}
+    }
+
+    private fun loadPersistedTexts(bridge: HostBridge): List<SharedTextItem> {
+        return try {
+            val bytes = bridge.readFile(TEXTS_FILE) ?: return emptyList()
+            val arr = JSONArray(String(bytes, Charsets.UTF_8))
+            val out = ArrayList<SharedTextItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(
+                    SharedTextItem(
+                        id = o.getString("id"),
+                        text = o.getString("text"),
+                        sender = o.optString("sender", "Phone"),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "omni_host_prefs"
+        private const val KEY_PORT = "host_port"
+        private const val KEY_PW_ENABLED = "host_pw_enabled"
+        private const val KEY_PASSWORD = "host_password"
+        private const val KEY_AUTO_COPY = "host_auto_copy"
+        private const val TEXTS_FILE = "shared_texts.json"
+
+        fun generatePin(): String {
+            val r = SecureRandom()
+            return (1000 + r.nextInt(9000)).toString()
+        }
+    }
+}
+
+@Composable
+private fun HostScreen(
+    state: HostUiState,
+    onToggleServer: () -> Unit,
+    onRefreshNetwork: () -> Unit,
+    onCopyLink: (String) -> Unit,
+    onCopyPassword: () -> Unit,
+    onOpenHotspotSettings: () -> Unit,
+    onDropBrowserSessions: () -> Unit,
+    onUpdateSettings: (port: Int, pwEnabled: Boolean, pw: String, autoCopy: Boolean) -> Unit,
+    onSendText: (String) -> Unit,
+    onCopyTextItem: (String) -> Unit,
+    onDeleteTextItem: (String) -> Unit,
+    onPickFilesToShare: () -> Unit,
+    onRemoveSharedFile: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onClose: () -> Unit
+) {
+    var showSettings by remember { mutableStateOf(false) }
+    var draftText by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0D12))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (state.isRunning) Color(0xFF22C55E) else Color(0xFF64748B))
+                )
+                Text("Host", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF131822),
+                    border = BorderStroke(1.dp, Color(0xFF252E42))
+                ) {
+                    Text(
+                        text = if (state.isRunning) "LIVE :${state.port}" else "OFFLINE",
+                        color = if (state.isRunning) Color(0xFF22C55E) else Color(0xFF94A3B8),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onRefreshNetwork) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Network", tint = Color(0xFF94A3B8))
+                }
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color(0xFF94A3B8))
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Server Control & Consistent Link Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFF131822),
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.isRunning) Color(0xFF22C55E).copy(alpha = 0.45f) else Color(0xFF252E42)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (state.isRunning) "Server Running" else "Ready to Host",
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (state.isRunning) {
+                                        "${state.activeSessionsCount} browser session(s) unlocked"
+                                    } else {
+                                        "Turn on Hotspot, Wi-Fi, or USB Tethering"
+                                    },
+                                    color = Color(0xFF8B9BB4),
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            Button(
+                                onClick = onToggleServer,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (state.isRunning) Color(0xFFEF4444) else Color(0xFF22C55E)
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = if (state.isRunning) "Stop" else "Start Host",
+                                    color = if (state.isRunning) Color.White else Color(0xFF052E16),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (!state.statusError.isNullOrBlank()) {
+                            Text(
+                                text = "Error: ${state.statusError}",
+                                color = Color(0xFFEF4444),
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        if (state.endpoints.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFF59E0A).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFFF59E0A).copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "No Hotspot / Wi-Fi / USB link detected yet.",
+                                        color = Color(0xFFF59E0A),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = onOpenHotspotSettings) {
+                                        Text("Hotspot", color = Color(0xFF3B82F6), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        } else {
+                            state.endpoints.forEach { ep ->
+                                val url = "http://${ep.ip}:${state.port}"
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF1A2130),
+                                    border = BorderStroke(1.dp, Color(0xFF252E42)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onCopyLink(url) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ep.label.uppercase(),
+                                                color = if (ep.isHotspotLikely) Color(0xFF22C55E) else Color(0xFF8B9BB4),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = url,
+                                                color = Color(0xFF60A5FA),
+                                                fontSize = 15.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Text("COPY", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Password & Kick Sessions Bar
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { if (state.passwordEnabled) onCopyPassword() }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = if (state.passwordEnabled) Color(0xFFF59E0B) else Color(0xFF64748B),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (state.passwordEnabled) "Password: ${state.password}" else "Password Lock: OFF",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontFamily = if (state.passwordEnabled) FontFamily.Monospace else FontFamily.Default,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (state.activeSessionsCount > 0) {
+                                    Text(
+                                        text = "Lock Browsers",
+                                        color = Color(0xFFEF4444),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clickable { onDropBrowserSessions() }
+                                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Edit",
+                                    color = Color(0xFF3B82F6),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable { showSettings = true }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Transfer Progress Card
+            state.activeTransfer?.let { tr ->
+                item {
+                    val pct = if (tr.totalBytes > 0L) {
+                        ((tr.bytesTransferred.toDouble() / tr.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                    } else 0
+                    val ratio = if (tr.totalBytes > 0L) {
+                        (tr.bytesTransferred.toFloat() / tr.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF131822),
+                        border = BorderStroke(1.dp, Color(0xFF3B82F6).copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${tr.direction}: ${tr.fileName}",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "$pct% • ${formatBytes(tr.speedBps)}/s",
+                                    color = Color(0xFF22C55E),
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                color = Color(0xFF22C55E),
+                                trackColor = Color(0xFF1A2130),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Instant Text Drop Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF131822),
+                    border = BorderStroke(1.dp, Color(0xFF252E42)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Send Text to Desktop", color = Color(0xFF8B9BB4), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            value = draftText,
+                            onValueChange = { draftText = it },
+                            placeholder = { Text("Paste link, code, or message...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                            maxLines = 4,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF3B82F6),
+                                unfocusedBorderColor = Color(0xFF252E42)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Button(
+                                onClick = {
+                                    onSendText(draftText)
+                                    draftText = ""
+                                },
+                                enabled = draftText.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6)),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Send Text", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Shared Texts History
+            if (state.texts.isNotEmpty()) {
+                item {
+                    Text(
+                        "Text Feed (${state.texts.size})",
+                        color = Color(0xFF8B9BB4),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                items(state.texts, key = { "txt_${it.id}" }) { t ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF131822),
+                        border = BorderStroke(1.dp, Color(0xFF252E42)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${t.sender} • ${formatTime(t.createdAt)}",
+                                    color = if (t.sender == "Desktop") Color(0xFF22C55E) else Color(0xFF60A5FA),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(t.text, color = Color.White, fontSize = 13.sp)
+                            }
+                            TextButton(onClick = { onCopyTextItem(t.text) }) {
+                                Text("Copy", color = Color(0xFF60A5FA), fontSize = 12.sp)
+                            }
+                            IconButton(onClick = { onDeleteTextItem(t.id) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Share Files from Phone -> PC
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Phone → Desktop (${state.sharedFiles.size})",
+                        color = Color(0xFF8B9BB4),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Button(
+                        onClick = onPickFilesToShare,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pick Files", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (state.sharedFiles.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF131822),
+                        border = BorderStroke(1.dp, Color(0xFF252E42)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Tap Pick Files to let your desktop download files directly from your phone.",
+                            color = Color(0xFF64748B),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            } else {
+                items(state.sharedFiles, key = { "sf_${it.id}" }) { f ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF131822),
+                        border = BorderStroke(1.dp, Color(0xFF252E42)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(f.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (f.sizeBytes >= 0) formatBytes(f.sizeBytes) else "Ready", color = Color(0xFF8B9BB4), fontSize = 11.sp)
+                            }
+                            IconButton(onClick = { onRemoveSharedFile(f.id) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Received Files from PC -> Phone
+            if (state.receivedFiles.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Received in Downloads/Host (${state.receivedFiles.size})",
+                            color = Color(0xFF8B9BB4),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Clear List",
+                            color = Color(0xFFEF4444),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onClearAll() }
+                        )
+                    }
+                }
+                items(state.receivedFiles, key = { "rf_${it.id}" }) { rf ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF131822),
+                        border = BorderStroke(1.dp, Color(0xFF22C55E).copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF22C55E), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rf.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${formatBytes(rf.sizeBytes)} • ${rf.displayPath}", color = Color(0xFF8B9BB4), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(20.dp)) }
+        }
+    }
+
+    if (showSettings) {
+        HostSettingsDialog(
+            state = state,
+            onDismiss = { showSettings = false },
+            onSave = { port, pwEnabled, pw, autoCopy ->
+                onUpdateSettings(port, pwEnabled, pw, autoCopy)
+                showSettings = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun HostSettingsDialog(
+    state: HostUiState,
+    onDismiss: () -> Unit,
+    onSave: (port: Int, pwEnabled: Boolean, pw: String, autoCopy: Boolean) -> Unit
+) {
+    var portStr by remember { mutableStateOf(state.port.toString()) }
+    var pwEnabled by remember { mutableStateOf(state.passwordEnabled) }
+    var pwStr by remember { mutableStateOf(state.password) }
+    var autoCopy by remember { mutableStateOf(state.autoCopyIncomingText) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF131822),
+        title = { Text("Host Settings", color = Color.White, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = portStr,
+                    onValueChange = { portStr = it.filter { c -> c.isDigit() }.take(5) },
+                    label = { Text("Fixed Port (1024 - 65535)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Require Password", color = Color.White, fontSize = 14.sp)
+                    Switch(checked = pwEnabled, onCheckedChange = { pwEnabled = it })
+                }
+
+                if (pwEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = pwStr,
+                            onValueChange = { pwStr = it },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { pwStr = HostPlugin.generatePin() }) {
+                            Text("New", color = Color(0xFF3B82F6), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Auto-copy Desktop Text", color = Color.White, fontSize = 14.sp)
+                    Switch(checked = autoCopy, onCheckedChange = { autoCopy = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val p = (portStr.toIntOrNull() ?: 7777).coerceIn(1024, 65535)
+                    onSave(p, pwEnabled, pwStr, autoCopy)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E))
+            ) {
+                Text("Save", color = Color(0xFF052E16), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFF8B9BB4)) }
+        }
+    )
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 0L) return "0 B"
+    return when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+private fun formatTime(ts: Long): String {
+    return SimpleDateFormat("HH:mm", Locale.US).format(Date(ts))
+}
