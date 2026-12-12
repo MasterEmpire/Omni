@@ -21,6 +21,7 @@
   const EXPLAINERS = {
     bubble: { id: "bubble", name: "Speech / Thought Bubble" },
     board: { id: "board", name: "Chalkboard / Info Card" },
+    portal: { id: "portal", name: "Holographic Portal / Door" },
     icon: { id: "icon", name: "Animated Concept Icon" },
     arrow: { id: "arrow", name: "Callout Arrow" },
     formula: { id: "formula", name: "Equation / Flow Card" },
@@ -49,6 +50,8 @@
       arrowDir: "right",
       value: 0.72,
       label: "DOPAMINE",
+      subtitle: "",
+      portalOpen: 0.18,
       accentColor: "#E09248",
       bgColor: "#FFFDF8",
       parts: [
@@ -425,6 +428,38 @@
         <line x1="${f(-w / 2 + 14)}" y1="${f(-h / 2 + 30)}" x2="${f(w / 2 - 14)}" y2="${f(-h / 2 + 30)}" stroke="${textCol}" stroke-width="1.5" opacity="0.45" />
         ${linesSvg}
         ${miniIcon}
+      `;
+    } else if (bp.id === "portal") {
+      const open = clamp(cnt.portalOpen ?? 0.18, 0, 1);
+      const fillOp = clamp(0.88 - open * 0.62, 0.16, 0.92);
+      const pBg = cnt.bgColor && cnt.bgColor !== "#FFFDF8" ? cnt.bgColor : "#102840";
+      const pAcc = cnt.accentColor || "#5CE1E6";
+      const textCol = cnt.textColor || "#EEF8FF";
+      const titleLines = wrapLines(cnt.title || "SCHOOL", 122, "800 13px 'Noto Serif Ethiopic', Georgia, serif", 2);
+      const subText = cnt.subtitle ? esc(cnt.subtitle) : "";
+      const pLines = Array.isArray(cnt.lines) ? cnt.lines.slice(0, 3) : [];
+      const iconHtml = cnt.iconType && cnt.iconType !== "none"
+        ? `<g transform="translate(0, 14) scale(0.82)">${renderIconShape(cnt.iconType, normCycle, wPhase, pAcc, textCol, cnt.color || "")}</g>`
+        : "";
+      const titleSvg = titleLines.map((ln, i) =>
+        `<text x="0" y="${f(-86 + i * 16)}" text-anchor="middle" fill="${pAcc}" font-family="'Noto Serif Ethiopic', Georgia, serif" font-size="12.5" font-weight="800" letter-spacing="0.6">${esc(ln)}</text>`
+      ).join("");
+      const linesSvg = pLines.map((ln, i) =>
+        `<text x="0" y="${f(70 + i * 16)}" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10.5" font-weight="600" opacity="0.9">${esc(ln)}</text>`
+      ).join("");
+      const archOuter = "M -76 124 L -76 -92 Q -76 -124 0 -124 Q 76 -124 76 -92 L 76 124 Z";
+      const archInner = "M -65 118 L -65 -88 Q -65 -113 0 -113 Q 65 -113 65 -88 L 65 118 Z";
+      inner = `
+        <path d="${archOuter}" fill="${pBg}" fill-opacity="${f(fillOp * 0.45)}" stroke="${ink}" stroke-width="3.2" stroke-linejoin="round" />
+        <path d="${archInner}" fill="${pBg}" fill-opacity="${f(fillOp)}" stroke="${pAcc}" stroke-width="3.0" stroke-linejoin="round" />
+        <line x1="-54" y1="-60" x2="54" y2="-60" stroke="${pAcc}" stroke-width="1.4" opacity="0.5" />
+        ${titleSvg}
+        ${subText ? `<text x="0" y="-44" text-anchor="middle" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="10" font-weight="600" opacity="0.78">${subText}</text>` : ""}
+        <g opacity="${f(clamp(1 - open * 0.45, 0.35, 1))}">
+          ${iconHtml}
+          ${linesSvg}
+        </g>
+        <rect x="-78" y="117" width="156" height="8" rx="3" fill="${pAcc}" stroke="${ink}" stroke-width="2.2" />
       `;
     } else if (bp.id === "icon") {
       inner = renderIconShape(cnt.iconType || "lightbulb", normCycle, wPhase, accent, ink, cnt.color || "");
