@@ -1,6 +1,7 @@
 package com.omni.plugin.host
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omni.hub.api.AccessibilityDispatcher
 import com.omni.hub.api.HostBridge
 import com.omni.hub.api.PluginEntry
 import com.omni.plugin.host.model.HostUiState
@@ -49,6 +51,7 @@ import com.omni.plugin.host.model.SharedFileItem
 import com.omni.plugin.host.model.SharedTextItem
 import com.omni.plugin.host.server.LocalHostServer
 import com.omni.plugin.host.server.NetworkAddressHelper
+import com.omni.plugin.host.server.ScreenMirrorEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -63,6 +66,7 @@ class HostPlugin : PluginEntry() {
     private var appContext: Context? = null
     private var hostBridge: HostBridge? = null
     private var server: LocalHostServer? = null
+    private var screenMirror: ScreenMirrorEngine? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var uiState by mutableStateOf(HostUiState())
 
@@ -81,6 +85,37 @@ class HostPlugin : PluginEntry() {
                 prefs.edit().putString(KEY_PASSWORD, savedPw).apply()
             }
             val savedAutoCopy = prefs.getBoolean(KEY_AUTO_COPY, true)
+            val savedScrPwEnabled = prefs.getBoolean(KEY_SCREEN_PW_ENABLED, true)
+            var savedScrPw = prefs.getString(KEY_SCREEN_PW, null)
+            if (savedScrPw.isNullOrBlank()) {
+                savedScrPw = generateScreenPass()
+                prefs.edit().putString(KEY_SCREEN_PW, savedScrPw).apply()
+            }
+            val savedScrCtrl = prefs.getBoolean(KEY_SCREEN_CONTROL, true)
+            val savedFps = prefs.getInt(KEY_SCREEN_FPS, 15).coerceIn(5, 30)
+            val savedQuality = prefs.getInt(KEY_SCREEN_QUALITY, 65).coerceIn(25, 95)
+            val savedMaxW = prefs.getInt(KEY_SCREEN_MAX_WIDTH, 720).coerceIn(360, 1080)
+
+            val mirror = ScreenMirrorEngine(
+                context = ctx,
+                onStopped = {
+                    mainHandler.post {
+                        uiState = uiState.copy(screenMirrorActive = false, screenActualFps = 0, screenViewersCount = 0)
+                        hostBridge?.stopProjectionService()
+                        if (server?.isRunning() == true) {
+                            val primary = uiState.endpoints.firstOrNull()?.ip ?: "hotspot-ip"
+                            hostBridge?.startForegroundTask("Host Active", "http://$primary:${uiState.port}")
+                        }
+                    }
+                },
+                onStats = { actualFps, _, _ ->
+                    mainHandler.post {
+                        uiState = uiState.copy(screenActualFps = actualFps)
+                    }
+                },
+                onLog = { msg -> bridge.log("HOST_SCREEN", msg) }
+            )
+            screenMirror = mirror
 
             val srv = LocalHostServer(
                 context = ctx,
@@ -118,8 +153,23 @@ class HostPlugin : PluginEntry() {
                         uiState = uiState.copy(isRunning = false, statusError = err)
                     }
                 },
-                onLog = { msg -> bridge.log("HOST", msg) }
+                onLog = { msg -> bridge.log("HOST", msg) },
+                screenMirror = mirror,
+                onScreenSettingsFromWeb = { fps, q, maxW ->
+                    mainHandler.post {
+                        saveScreenStreamConfig(fps, q, maxW)
+                    }
+                },
+                onScreenViewersChanged = { cnt ->
+                    mainHandler.post {
+                        uiState = uiState.copy(screenViewersCount = cnt)
+                    }
+                }
             )
+            srv.screenPasswordEnabled = savedScrPwEnabled
+            srv.screenPassword = savedScrPw
+            srv.screenControlEnabled = savedScrCtrl
+
             val loadedTexts = loadPersistedTexts(bridge)
             srv.texts.addAll(loadedTexts)
             server = srv
@@ -130,7 +180,14 @@ class HostPlugin : PluginEntry() {
                 password = savedPw,
                 autoCopyIncomingText = savedAutoCopy,
                 endpoints = NetworkAddressHelper.discoverEndpoints(),
-                texts = loadedTexts
+                texts = loadedTexts,
+                screenPasswordEnabled = savedScrPwEnabled,
+                screenPassword = savedScrPw,
+                screenControlEnabled = savedScrCtrl,
+                screenFps = savedFps,
+                screenQuality = savedQuality,
+                screenMaxWidth = savedMaxW,
+                accessibilityActive = AccessibilityDispatcher.isServiceActive(ctx)
             )
         } else {
             refreshEndpoints()
@@ -155,13 +212,22 @@ class HostPlugin : PluginEntry() {
                         onRefreshNetwork = { refreshEndpoints() },
                         onCopyLink = { url -> bridge.copyToClipboard(url) },
                         onCopyPassword = { bridge.copyToClipboard(uiState.password) },
+                        onCopyScreenPassword = { bridge.copyToClipboard(uiState.screenPassword) },
+                        onToggleScreenMirror = { toggleScreenMirror(bridge) },
+                        onLockScreenViewers = {
+                            server?.dropScreenSessions()
+                            bridge.showToast("Screen viewers locked")
+                        },
+                        onOpenAccessibilitySettings = {
+                            AccessibilityDispatcher.openAccessibilitySettings(context)
+                        },
                         onOpenHotspotSettings = { openHotspotSettings(bridge) },
                         onDropBrowserSessions = {
                             server?.dropAllBrowserSessions()
                             bridge.showToast("All browser sessions locked")
                         },
-                        onUpdateSettings = { port, pwEnabled, pw, autoCopy ->
-                            updateSettings(bridge, port, pwEnabled, pw, autoCopy)
+                        onUpdateSettings = { port, pwEnabled, pw, autoCopy, scrPwEn, scrPw, scrCtrl, fps, qual, maxW ->
+                            updateSettings(bridge, port, pwEnabled, pw, autoCopy, scrPwEn, scrPw, scrCtrl, fps, qual, maxW)
                         },
                         onSendText = { title, txt -> addPhoneText(bridge, title, txt) },
                         onCopyTextItem = { txt -> bridge.copyToClipboard(txt) },
@@ -177,17 +243,118 @@ class HostPlugin : PluginEntry() {
     }
 
     override fun onStop(context: Context) {
+        stopScreenMirrorInternal()
         stopServerInternal()
     }
 
     override fun onSystemEvent(event: String, payload: Map<String, Any>) {
         if (event == "FORCE_TEARDOWN") {
+            stopScreenMirrorInternal()
             stopServerInternal()
         }
     }
 
     private fun refreshEndpoints() {
-        uiState = uiState.copy(endpoints = NetworkAddressHelper.discoverEndpoints())
+        val ctx = appContext
+        uiState = uiState.copy(
+            endpoints = NetworkAddressHelper.discoverEndpoints(),
+            accessibilityActive = AccessibilityDispatcher.isServiceActive(ctx)
+        )
+    }
+
+    private fun toggleScreenMirror(bridge: HostBridge) {
+        if (screenMirror?.isRunning() == true) {
+            stopScreenMirrorInternal()
+            bridge.showToast("Screen mirror stopped")
+            return
+        }
+
+        val launchMirror = {
+            bridge.requestMediaProjection { resultCode, data ->
+                if (resultCode != Activity.RESULT_OK || data == null) {
+                    bridge.showToast("Screen share permission cancelled")
+                    return@requestMediaProjection
+                }
+
+                // Auto-start HTTP server if offline so browser can connect right away
+                val srv = server
+                if (srv != null && !srv.isRunning()) {
+                    refreshEndpoints()
+                    val res = srv.start(uiState.port, uiState.passwordEnabled, uiState.password)
+                    if (res.isSuccess) {
+                        bridge.acquireWakeLock("HostServer")
+                        uiState = uiState.copy(isRunning = true, statusError = null)
+                    } else {
+                        bridge.showToast("Could not start Host on port ${uiState.port}")
+                        return@requestMediaProjection
+                    }
+                }
+
+                val primary = uiState.endpoints.firstOrNull()?.ip ?: "hotspot-ip"
+                bridge.startProjectionService(
+                    resultCode = resultCode,
+                    data = data,
+                    title = "Host Screen Mirror",
+                    message = "Streaming locally at http://$primary:${uiState.port}"
+                ) { projection ->
+                    if (projection == null) {
+                        bridge.showToast("Failed starting screen capture service")
+                        return@startProjectionService
+                    }
+                    screenMirror?.start(
+                        mediaProjection = projection,
+                        fps = uiState.screenFps,
+                        quality = uiState.screenQuality,
+                        maxW = uiState.screenMaxWidth
+                    )
+                    uiState = uiState.copy(
+                        screenMirrorActive = true,
+                        accessibilityActive = AccessibilityDispatcher.isServiceActive(appContext)
+                    )
+                    bridge.vibrate(45L)
+                    bridge.showToast("Screen Mirror live in Phone Screen tab!")
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 && !bridge.hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+            bridge.requestPermission(Manifest.permission.POST_NOTIFICATIONS) {
+                launchMirror()
+            }
+        } else {
+            launchMirror()
+        }
+    }
+
+    private fun stopScreenMirrorInternal() {
+        screenMirror?.stop()
+        server?.dropScreenSessions()
+        hostBridge?.stopProjectionService()
+        if (server?.isRunning() == true) {
+            val primary = uiState.endpoints.firstOrNull()?.ip ?: "hotspot-ip"
+            hostBridge?.startForegroundTask("Host Active", "http://$primary:${uiState.port}")
+        }
+        mainHandler.post {
+            uiState = uiState.copy(screenMirrorActive = false, screenActualFps = 0, screenViewersCount = 0)
+        }
+    }
+
+    private fun saveScreenStreamConfig(fps: Int, quality: Int, maxW: Int) {
+        val ctx = appContext ?: return
+        val cleanFps = fps.coerceIn(5, 30)
+        val cleanQual = quality.coerceIn(25, 95)
+        val cleanMaxW = maxW.coerceIn(360, 1080)
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_SCREEN_FPS, cleanFps)
+            .putInt(KEY_SCREEN_QUALITY, cleanQual)
+            .putInt(KEY_SCREEN_MAX_WIDTH, cleanMaxW)
+            .apply()
+        screenMirror?.updateConfig(cleanFps, cleanQual, cleanMaxW)
+        uiState = uiState.copy(
+            screenFps = cleanFps,
+            screenQuality = cleanQual,
+            screenMaxWidth = cleanMaxW
+        )
     }
 
     private fun toggleServer(bridge: HostBridge) {
@@ -224,6 +391,7 @@ class HostPlugin : PluginEntry() {
     }
 
     private fun stopServerInternal() {
+        stopScreenMirrorInternal()
         server?.stop()
         hostBridge?.releaseWakeLock()
         hostBridge?.stopForegroundTask()
@@ -237,34 +405,61 @@ class HostPlugin : PluginEntry() {
         newPort: Int,
         pwEnabled: Boolean,
         newPw: String,
-        autoCopy: Boolean
+        autoCopy: Boolean,
+        scrPwEnabled: Boolean,
+        newScrPw: String,
+        scrControl: Boolean,
+        fps: Int,
+        quality: Int,
+        maxW: Int
     ) {
         val ctx = appContext ?: return
         val cleanPort = newPort.coerceIn(1024, 65535)
         val cleanPw = newPw.trim().ifEmpty { generatePin() }
+        val cleanScrPw = newScrPw.trim().ifEmpty { generateScreenPass() }
+        val cleanFps = fps.coerceIn(5, 30)
+        val cleanQual = quality.coerceIn(25, 95)
+        val cleanMaxW = maxW.coerceIn(360, 1080)
+
         val portChanged = cleanPort != uiState.port
         val pwChanged = cleanPw != uiState.password || pwEnabled != uiState.passwordEnabled
+        val scrPwChanged = cleanScrPw != uiState.screenPassword || scrPwEnabled != uiState.screenPasswordEnabled
 
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putInt(KEY_PORT, cleanPort)
             .putBoolean(KEY_PW_ENABLED, pwEnabled)
             .putString(KEY_PASSWORD, cleanPw)
             .putBoolean(KEY_AUTO_COPY, autoCopy)
+            .putBoolean(KEY_SCREEN_PW_ENABLED, scrPwEnabled)
+            .putString(KEY_SCREEN_PW, cleanScrPw)
+            .putBoolean(KEY_SCREEN_CONTROL, scrControl)
+            .putInt(KEY_SCREEN_FPS, cleanFps)
+            .putInt(KEY_SCREEN_QUALITY, cleanQual)
+            .putInt(KEY_SCREEN_MAX_WIDTH, cleanMaxW)
             .apply()
 
         server?.let { srv ->
             srv.passwordEnabled = pwEnabled
             srv.password = cleanPw
-            if (pwChanged) {
-                srv.dropAllBrowserSessions()
-            }
+            srv.screenPasswordEnabled = scrPwEnabled
+            srv.screenPassword = cleanScrPw
+            srv.screenControlEnabled = scrControl
+            if (pwChanged) srv.dropAllBrowserSessions()
+            else if (scrPwChanged) srv.dropScreenSessions()
         }
+        screenMirror?.updateConfig(cleanFps, cleanQual, cleanMaxW)
 
         uiState = uiState.copy(
             port = cleanPort,
             passwordEnabled = pwEnabled,
             password = cleanPw,
-            autoCopyIncomingText = autoCopy
+            autoCopyIncomingText = autoCopy,
+            screenPasswordEnabled = scrPwEnabled,
+            screenPassword = cleanScrPw,
+            screenControlEnabled = scrControl,
+            screenFps = cleanFps,
+            screenQuality = cleanQual,
+            screenMaxWidth = cleanMaxW
         )
 
         if (portChanged && server?.isRunning() == true) {
@@ -426,11 +621,23 @@ class HostPlugin : PluginEntry() {
         private const val KEY_PW_ENABLED = "host_pw_enabled"
         private const val KEY_PASSWORD = "host_password"
         private const val KEY_AUTO_COPY = "host_auto_copy"
+        private const val KEY_SCREEN_PW_ENABLED = "host_screen_pw_enabled"
+        private const val KEY_SCREEN_PW = "host_screen_pw"
+        private const val KEY_SCREEN_CONTROL = "host_screen_control"
+        private const val KEY_SCREEN_FPS = "host_screen_fps"
+        private const val KEY_SCREEN_QUALITY = "host_screen_quality"
+        private const val KEY_SCREEN_MAX_WIDTH = "host_screen_max_width"
         private const val TEXTS_FILE = "shared_texts.json"
 
         fun generatePin(): String {
             val r = SecureRandom()
             return (1000 + r.nextInt(9000)).toString()
+        }
+
+        fun generateScreenPass(): String {
+            val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val r = SecureRandom()
+            return (1..6).map { chars[r.nextInt(chars.length)] }.joinToString("")
         }
     }
 }
@@ -442,9 +649,13 @@ private fun HostScreen(
     onRefreshNetwork: () -> Unit,
     onCopyLink: (String) -> Unit,
     onCopyPassword: () -> Unit,
+    onCopyScreenPassword: () -> Unit,
+    onToggleScreenMirror: () -> Unit,
+    onLockScreenViewers: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onOpenHotspotSettings: () -> Unit,
     onDropBrowserSessions: () -> Unit,
-    onUpdateSettings: (port: Int, pwEnabled: Boolean, pw: String, autoCopy: Boolean) -> Unit,
+    onUpdateSettings: (port: Int, pwEnabled: Boolean, pw: String, autoCopy: Boolean, scrPwEn: Boolean, scrPw: String, scrCtrl: Boolean, fps: Int, qual: Int, maxW: Int) -> Unit,
     onSendText: (String, String) -> Unit,
     onCopyTextItem: (String) -> Unit,
     onDeleteTextItem: (String) -> Unit,
@@ -682,6 +893,127 @@ private fun HostScreen(
                                         .clickable { showSettings = true }
                                         .padding(horizontal = 4.dp, vertical = 4.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sleek Phone Screen Mirror & Remote Control Deck
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xFF131822),
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.screenMirrorActive) Color(0xFF3B82F6).copy(alpha = 0.55f) else Color(0xFF252E42)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (state.screenMirrorActive) "📱 Screen Mirror Live" else "📱 Phone Screen Mirror",
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (state.screenMirrorActive) {
+                                        "${state.screenFps} FPS cap • ${state.screenActualFps} FPS live • ${state.screenViewersCount} viewer(s)"
+                                    } else {
+                                        "${state.screenFps} FPS • ${state.screenMaxWidth}p • Separate Password"
+                                    },
+                                    color = if (state.screenMirrorActive) Color(0xFF60A5FA) else Color(0xFF8B9BB4),
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Button(
+                                onClick = onToggleScreenMirror,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (state.screenMirrorActive) Color(0xFFEF4444) else Color(0xFF3B82F6)
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = if (state.screenMirrorActive) "Stop" else "Start Mirror",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { if (state.screenPasswordEnabled) onCopyScreenPassword() }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = if (state.screenPasswordEnabled) Color(0xFF3B82F6) else Color(0xFF64748B),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (state.screenPasswordEnabled) "Screen Key: ${state.screenPassword}" else "Screen Key: OFF",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontFamily = if (state.screenPasswordEnabled) FontFamily.Monospace else FontFamily.Default,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            if (state.screenMirrorActive) {
+                                Text(
+                                    text = "Lock Viewers",
+                                    color = Color(0xFFEF4444),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable { onLockScreenViewers() }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        if (state.screenControlEnabled && !state.accessibilityActive) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFF59E0A).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFFF59E0A).copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onOpenAccessibilitySettings() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Enable Omni Accessibility for remote clicks/swipes",
+                                        color = Color(0xFFF59E0A),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text("Enable", color = Color(0xFF60A5FA), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -1030,8 +1362,8 @@ private fun HostScreen(
         HostSettingsDialog(
             state = state,
             onDismiss = { showSettings = false },
-            onSave = { port, pwEnabled, pw, autoCopy ->
-                onUpdateSettings(port, pwEnabled, pw, autoCopy)
+            onSave = { port, pwEnabled, pw, autoCopy, scrPwEn, scrPw, scrCtrl, fps, qual, maxW ->
+                onUpdateSettings(port, pwEnabled, pw, autoCopy, scrPwEn, scrPw, scrCtrl, fps, qual, maxW)
                 showSettings = false
             }
         )
@@ -1042,64 +1374,188 @@ private fun HostScreen(
 private fun HostSettingsDialog(
     state: HostUiState,
     onDismiss: () -> Unit,
-    onSave: (port: Int, pwEnabled: Boolean, pw: String, autoCopy: Boolean) -> Unit
+    onSave: (port: Int, pwEnabled: Boolean, pw: String, autoCopy: Boolean, scrPwEn: Boolean, scrPw: String, scrCtrl: Boolean, fps: Int, qual: Int, maxW: Int) -> Unit
 ) {
     var portStr by remember { mutableStateOf(state.port.toString()) }
     var pwEnabled by remember { mutableStateOf(state.passwordEnabled) }
     var pwStr by remember { mutableStateOf(state.password) }
     var autoCopy by remember { mutableStateOf(state.autoCopyIncomingText) }
+    var scrPwEnabled by remember { mutableStateOf(state.screenPasswordEnabled) }
+    var scrPwStr by remember { mutableStateOf(state.screenPassword) }
+    var scrControl by remember { mutableStateOf(state.screenControlEnabled) }
+    var fpsVal by remember { mutableIntStateOf(state.screenFps) }
+    var qualVal by remember { mutableIntStateOf(state.screenQuality) }
+    var maxWVal by remember { mutableIntStateOf(state.screenMaxWidth) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF131822),
         title = { Text("Host Settings", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = portStr,
-                    onValueChange = { portStr = it.filter { c -> c.isDigit() }.take(5) },
-                    label = { Text("Fixed Port (1024 - 65535)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
-                )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    OutlinedTextField(
+                        value = portStr,
+                        onValueChange = { portStr = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text("Fixed Port (1024 - 65535)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                    )
+                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Require Password", color = Color.White, fontSize = 14.sp)
-                    Switch(checked = pwEnabled, onCheckedChange = { pwEnabled = it })
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Require Host Password", color = Color.White, fontSize = 14.sp)
+                        Switch(checked = pwEnabled, onCheckedChange = { pwEnabled = it })
+                    }
                 }
 
                 if (pwEnabled) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = pwStr,
-                            onValueChange = { pwStr = it },
-                            label = { Text("Password") },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { pwStr = HostPlugin.generatePin() }) {
-                            Text("New", color = Color(0xFF3B82F6), fontWeight = FontWeight.Bold)
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = pwStr,
+                                onValueChange = { pwStr = it },
+                                label = { Text("Host Password") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { pwStr = HostPlugin.generatePin() }) {
+                                Text("New", color = Color(0xFF3B82F6), fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Auto-copy Desktop Text", color = Color.White, fontSize = 14.sp)
-                    Switch(checked = autoCopy, onCheckedChange = { autoCopy = it })
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Auto-copy Desktop Text", color = Color.White, fontSize = 14.sp)
+                        Switch(checked = autoCopy, onCheckedChange = { autoCopy = it })
+                    }
+                }
+
+                item { HorizontalDivider(color = Color(0xFF252E42)) }
+
+                item {
+                    Text("Screen Mirror & Control", color = Color(0xFF60A5FA), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Separate Screen Password", color = Color.White, fontSize = 14.sp)
+                        Switch(checked = scrPwEnabled, onCheckedChange = { scrPwEnabled = it })
+                    }
+                }
+
+                if (scrPwEnabled) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = scrPwStr,
+                                onValueChange = { scrPwStr = it },
+                                label = { Text("Unique Screen Key") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { scrPwStr = HostPlugin.generateScreenPass() }) {
+                                Text("New", color = Color(0xFF3B82F6), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Allow Remote Touch & Keys", color = Color.White, fontSize = 14.sp)
+                        Switch(checked = scrControl, onCheckedChange = { scrControl = it })
+                    }
+                }
+
+                item {
+                    Text("Target Frame Rate (FPS)", color = Color(0xFF8B9BB4), fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(5, 10, 15, 20, 30).forEach { f ->
+                            val sel = fpsVal == f
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) Color(0xFF3B82F6) else Color(0xFF1A2130),
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { fpsVal = f }
+                            ) {
+                                Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                    Text("$f", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Text("Stream Quality", color = Color(0xFF8B9BB4), fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(40 to "Fast", 65 to "Balanced", 85 to "Crisp").forEach { (q, lbl) ->
+                            val sel = qualVal == q
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) Color(0xFF3B82F6) else Color(0xFF1A2130),
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { qualVal = q }
+                            ) {
+                                Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                    Text(lbl, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Text("Resolution Width", color = Color(0xFF8B9BB4), fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(480 to "480p", 720 to "720p", 960 to "960p").forEach { (w, lbl) ->
+                            val sel = maxWVal == w
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) Color(0xFF3B82F6) else Color(0xFF1A2130),
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { maxWVal = w }
+                            ) {
+                                Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                    Text(lbl, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -1107,7 +1563,7 @@ private fun HostSettingsDialog(
             Button(
                 onClick = {
                     val p = (portStr.toIntOrNull() ?: 7777).coerceIn(1024, 65535)
-                    onSave(p, pwEnabled, pwStr, autoCopy)
+                    onSave(p, pwEnabled, pwStr, autoCopy, scrPwEnabled, scrPwStr, scrControl, fpsVal, qualVal, maxWVal)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E))
             ) {
