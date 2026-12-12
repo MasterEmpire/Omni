@@ -649,27 +649,88 @@
         { id: "cafe_bg", family: "prop", blueprint: "cafe", preset: "calm", root: { x: 76, y: 444, scale: 0.80 }, z: 0 },
         {
           id: "partner_left", family: "character", character: "student", preset: "idle",
-          root: { x: 92, y: 314, scale: 0.86 },
-          torso: { lean: 4, turn: 0.56 },
-          head: { tilt: -2, turn: 0.58 },
-          armL: { shoulderAngle: 106, elbowAngle: -4, handPose: "relaxed", zOrder: "back" },
-          armR: { handPose: "shake", zOrder: "front" },
-          legL: { fadeBottom: false }, legR: { fadeBottom: false },
-          face: { gazeX: 0.52, mouthOpen: 0.12, mouthCurve: 0.75, browAnger: -0.15 },
-          animation: { mode: "handshake", speed: 1.0, intensity: 1.0 },
-          z: 2
+          interaction: { type: "handshake", partner: "partner_right" },
+          root: { x: 102, y: 314, scale: 0.86 }, z: 2
         },
         {
           id: "partner_right", family: "character", character: "detective", preset: "idle",
-          root: { x: 294, y: 312, scale: 0.86 },
-          torso: { lean: -4, turn: -0.56 },
-          head: { tilt: 2, turn: -0.58 },
-          armL: { shoulderAngle: 88, elbowAngle: 12, handPose: "relaxed", zOrder: "back" },
-          armR: { grab: { target: "partner_left", slot: "handR", handPose: "shake" }, zOrder: "front" },
-          legL: { fadeBottom: false }, legR: { fadeBottom: false },
-          face: { gazeX: -0.52, mouthOpen: 0.08, mouthCurve: 0.65, browAnger: -0.1 },
-          animation: { mode: "handshake", speed: 1.0, intensity: 1.0 },
-          z: 3
+          root: { x: 286, y: 312, scale: 0.86 }, z: 3
+        }
+      ]
+    }
+  });
+
+  C.registerScenePreset("hugDemo", {
+    name: "Scene: Warm Hug",
+    state: {
+      mood: "sunrise",
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 276, zoom: 0.92 } },
+      objects: [
+        {
+          id: "hug_left", family: "character", character: "student", preset: "idle",
+          interaction: { type: "hug", partner: "hug_right" },
+          root: { x: 152, y: 314, scale: 0.86 }, z: 2
+        },
+        {
+          id: "hug_right", family: "character", character: "artist", preset: "idle",
+          root: { x: 238, y: 314, scale: 0.86 }, z: 3
+        }
+      ]
+    }
+  });
+
+  C.registerScenePreset("debateDemo", {
+    name: "Scene: Heated Debate",
+    state: {
+      mood: "paper",
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 274, zoom: 0.90 } },
+      objects: [
+        {
+          id: "debater_a", family: "character", character: "professor", preset: "idle",
+          interaction: { type: "argue", partner: "debater_b" },
+          root: { x: 112, y: 314, scale: 0.85 }, z: 2
+        },
+        {
+          id: "debater_b", family: "character", character: "student", preset: "idle",
+          root: { x: 278, y: 314, scale: 0.85 }, z: 3
+        }
+      ]
+    }
+  });
+
+  C.registerScenePreset("nagDemo", {
+    name: "Scene: Endless Nagging",
+    state: {
+      mood: "warm_dorm",
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 274, zoom: 0.90 } },
+      objects: [
+        {
+          id: "nagger", family: "character", character: "artist", preset: "idle",
+          interaction: { type: "nag", partner: "victim" },
+          root: { x: 118, y: 314, scale: 0.85 }, z: 2
+        },
+        {
+          id: "victim", family: "character", character: "student", preset: "idle",
+          root: { x: 272, y: 314, scale: 0.85 }, z: 3
+        }
+      ]
+    }
+  });
+
+  C.registerScenePreset("fightDemo", {
+    name: "Scene: Staged Action Fight",
+    state: {
+      mood: "tension",
+      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 274, zoom: 0.90 } },
+      objects: [
+        {
+          id: "fighter_a", family: "character", character: "student", preset: "boxing",
+          interaction: { type: "punch", partner: "fighter_b" },
+          root: { x: 122, y: 314, scale: 0.86 }, z: 2
+        },
+        {
+          id: "fighter_b", family: "character", character: "detective", preset: "boxing",
+          root: { x: 266, y: 312, scale: 0.86 }, z: 3
         }
       ]
     }
