@@ -1940,6 +1940,7 @@
 
     const headParts = renderHeadAndExpression(rig, state, char, uid);
     const silOp = isSil ? (state.silhouetteOpacity ?? 0.78) : 1;
+    const finalOp = clamp((state.opacity ?? 1) * silOp, 0, 1);
 
     let clipDef = "", clipAttr = "";
     if (typeof state.clipBottomY === "number") {
@@ -1949,7 +1950,7 @@
     }
 
     return `
-      <g class="actor-character" opacity="${f(silOp)}"${clipAttr}>
+      <g class="actor-character" opacity="${f(finalOp)}"${clipAttr}>
         ${clipDef}
         ${fadeMaskHtml}
         ${backArmsHtml}
