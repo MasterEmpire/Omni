@@ -18,7 +18,7 @@
       name: "Beret Artist",
       proportions: {
         spineLen: 84, neckLen: 22, shoulderW: 33, hipW: 30,
-        upperArmL: 96, foreArmL: 56, upperArmR: 68, foreArmR: 56,
+        upperArmL: 76, foreArmL: 56, upperArmR: 76, foreArmR: 56,
         thighLen: 64, shinLen: 58, armRadius: 17.5, legRadius: 19, headScale: 1.0
       },
       palette: {
@@ -41,7 +41,7 @@
       name: "Campus Student",
       proportions: {
         spineLen: 80, neckLen: 20, shoulderW: 31, hipW: 28,
-        upperArmL: 82, foreArmL: 56, upperArmR: 78, foreArmR: 56,
+        upperArmL: 80, foreArmL: 56, upperArmR: 80, foreArmR: 56,
         thighLen: 64, shinLen: 58, armRadius: 15.5, legRadius: 17, headScale: 0.98
       },
       palette: {
@@ -64,7 +64,7 @@
       name: "Thinker Professor",
       proportions: {
         spineLen: 86, neckLen: 22, shoulderW: 35, hipW: 31,
-        upperArmL: 84, foreArmL: 58, upperArmR: 78, foreArmR: 58,
+        upperArmL: 80, foreArmL: 58, upperArmR: 80, foreArmR: 58,
         thighLen: 66, shinLen: 60, armRadius: 16.5, legRadius: 18, headScale: 0.98
       },
       palette: {
@@ -87,7 +87,7 @@
       name: "Noir Detective",
       proportions: {
         spineLen: 90, neckLen: 24, shoulderW: 36, hipW: 29,
-        upperArmL: 84, foreArmL: 62, upperArmR: 78, foreArmR: 62,
+        upperArmL: 80, foreArmL: 62, upperArmR: 80, foreArmR: 62,
         thighLen: 70, shinLen: 64, armRadius: 16, legRadius: 17.5, headScale: 0.96
       },
       palette: {
@@ -156,84 +156,84 @@
   // =========================================================================
   const BASE_STATE = {
     family: "character",
-    character: "artist",
+    character: "student",
     characterOverrides: {},
     silhouette: false,
     silhouetteColor: "#191B24",
     clipBottomY: null,
-    root: { x: 196, y: 345, rotation: 0, scale: 1 },
-    torso: { lean: -2, squash: 1, turn: 0 },
-    head: { tilt: -3, turn: 0.14, pitch: 0 },
+    root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
+    torso: { lean: 0, squash: 1, turn: 0 },
+    head: { tilt: 0, turn: 0, pitch: 0 },
     armL: {
-      mode: "fk", shoulderAngle: 142, elbowAngle: -98,
+      mode: "fk", shoulderAngle: 104, elbowAngle: -12,
       targetX: 122, targetY: 344, flipElbow: true,
-      handPose: "hip", zOrder: "front", prop: "none"
+      handPose: "relaxed", zOrder: "front", prop: "none"
     },
     armR: {
-      mode: "fk", shoulderAngle: -38, elbowAngle: -6,
+      mode: "fk", shoulderAngle: 76, elbowAngle: 12,
       targetX: 322, targetY: 161, flipElbow: false,
-      handPose: "fist", zOrder: "back", prop: "none"
+      handPose: "relaxed", zOrder: "front", prop: "none"
     },
     legL: {
-      mode: "fk", hipAngle: 108, kneeAngle: 6, footAngle: 14,
-      targetX: 120, targetY: 482, flipKnee: false, fadeBottom: true
+      mode: "fk", hipAngle: 95, kneeAngle: 2, footAngle: 0,
+      targetX: 120, targetY: 482, flipKnee: false, fadeBottom: false
     },
     legR: {
-      mode: "fk", hipAngle: 70, kneeAngle: -2, footAngle: -10,
-      targetX: 277, targetY: 482, flipKnee: false, fadeBottom: true
+      mode: "fk", hipAngle: 85, kneeAngle: -2, footAngle: 0,
+      targetX: 277, targetY: 482, flipKnee: false, fadeBottom: false
     },
     face: {
-      browAnger: 1.0, browHeight: 0,
-      eyeOpenL: 1.05, eyeOpenR: 1.05, eyeSquint: 0.08,
-      gazeX: 0.35, gazeY: -0.2,
-      mouthOpen: 0.92, mouthCurve: -0.68, mouthWidth: 1.0,
-      tongueOut: 0.85, noseBlush: 1.0, eyeBags: 1.0, sweatDrops: 1.0
+      browAnger: 0, browHeight: 0.05,
+      eyeOpenL: 1.0, eyeOpenR: 1.0, eyeSquint: 0.05,
+      gazeX: 0, gazeY: 0,
+      mouthOpen: 0.03, mouthCurve: 0.35, mouthWidth: 1.0,
+      tongueOut: 0, noseBlush: 0.25, eyeBags: 0.35, sweatDrops: 0
     },
     cloth: {
       apronBillow: 0, apronLift: 0, hairWildness: 1.0, beretLift: 0, beretTilt: 0
     },
     animation: {
-      mode: "none", speed: 1.0, intensity: 1.0, transitionMs: 420, keyframes: []
+      mode: "breathe", speed: 0.85, intensity: 0.7, transitionMs: 420, keyframes: []
     },
     scene: {
-      showGroundLine: true, groundY: 397, motionLines: "rightSwoosh",
-      camera: { x: 195, y: 250, zoom: 1.0 }
+      showGroundLine: true, groundY: 444, motionLines: "none",
+      camera: { x: 195, y: 266, zoom: 0.94 }
     }
   };
 
   const PRESETS = {
-    angry: deepClone(BASE_STATE),
-    idle: deepMerge(BASE_STATE, {
-      root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
-      torso: { lean: 1, squash: 1, turn: 0.16 },
-      head: { tilt: 2, turn: 0.12, pitch: 0 },
-      armL: { shoulderAngle: 108, elbowAngle: -16, handPose: "relaxed", zOrder: "front" },
-      armR: { shoulderAngle: 72, elbowAngle: 14, handPose: "relaxed", zOrder: "back" },
-      legL: { hipAngle: 96, kneeAngle: 2, footAngle: 0, fadeBottom: false },
-      legR: { hipAngle: 84, kneeAngle: -2, footAngle: 0, fadeBottom: false },
+    idle: deepClone(BASE_STATE),
+    angry: deepMerge(BASE_STATE, {
+      root: { x: 196, y: 345, rotation: 0, scale: 1 },
+      torso: { lean: -2, squash: 1, turn: 0.14 },
+      head: { tilt: -3, turn: 0.18, pitch: 0 },
+      armL: { shoulderAngle: 142, elbowAngle: -98, handPose: "hip", zOrder: "front" },
+      armR: { shoulderAngle: -38, elbowAngle: -6, handPose: "fist", zOrder: "back" },
+      legL: { hipAngle: 108, kneeAngle: 6, footAngle: 14, fadeBottom: true },
+      legR: { hipAngle: 70, kneeAngle: -2, footAngle: -10, fadeBottom: true },
       face: {
-        browAnger: -0.05, browHeight: 0.1, eyeOpenL: 1.0, eyeOpenR: 1.0, eyeSquint: 0.05,
-        gazeX: 0.12, gazeY: 0, mouthOpen: 0.03, mouthCurve: 0.38, tongueOut: 0,
-        noseBlush: 0.28, eyeBags: 0.45, sweatDrops: 0
+        browAnger: 1.0, browHeight: 0, eyeOpenL: 1.05, eyeOpenR: 1.05, eyeSquint: 0.08,
+        gazeX: 0.35, gazeY: -0.2, mouthOpen: 0.92, mouthCurve: -0.68, mouthWidth: 1.0,
+        tongueOut: 0.85, noseBlush: 1.0, eyeBags: 1.0, sweatDrops: 1.0
       },
-      animation: { mode: "breathe", speed: 0.85, intensity: 0.7, transitionMs: 460 },
-      scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
+      animation: { mode: "none", speed: 1.0, intensity: 1.0, transitionMs: 420 },
+      scene: { showGroundLine: true, groundY: 397, motionLines: "rightSwoosh", camera: { x: 195, y: 250, zoom: 1.0 } }
     }),
     laughing: deepMerge(BASE_STATE, {
-      torso: { lean: -8, squash: 1.02 },
-      head: { tilt: -14, turn: 0.08 },
+      torso: { lean: -6, squash: 1.02, turn: 0 },
+      head: { tilt: -10, turn: 0 },
       armL: { shoulderAngle: 128, elbowAngle: -88, handPose: "hip", zOrder: "front" },
       armR: { shoulderAngle: 25, elbowAngle: -115, handPose: "open", zOrder: "front" },
-      legL: { hipAngle: 103, kneeAngle: 5, fadeBottom: true },
-      legR: { hipAngle: 75, kneeAngle: -4, fadeBottom: true },
+      legL: { hipAngle: 100, kneeAngle: 4, fadeBottom: false },
+      legR: { hipAngle: 80, kneeAngle: -4, fadeBottom: false },
       face: {
         browAnger: -0.25, browHeight: 0.55, eyeOpenL: 0.4, eyeOpenR: 0.4, eyeSquint: 0.9,
-        gazeX: 0.1, gazeY: -0.1, mouthOpen: 0.95, mouthCurve: 1.0, mouthWidth: 1.15,
-        tongueOut: 0.7, noseBlush: 1.15, eyeBags: 0.35, sweatDrops: 0.3
+        gazeX: 0, gazeY: -0.1, mouthOpen: 0.95, mouthCurve: 1.0, mouthWidth: 1.15,
+        tongueOut: 0.7, noseBlush: 1.0, eyeBags: 0.35, sweatDrops: 0.25
       },
       cloth: { beretLift: 0.12, beretTilt: -6, hairWildness: 1.08 },
       animation: { mode: "laugh", speed: 1.2, intensity: 1.0, transitionMs: 400 },
-      scene: { motionLines: "none", camera: { x: 195, y: 250, zoom: 1.0 } }
+      scene: { motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
     }),
     walking: deepMerge(BASE_STATE, {
       root: { x: 195, y: 304, rotation: 0, scale: 0.92 },
@@ -318,15 +318,15 @@
     }),
     waving: deepMerge(BASE_STATE, {
       root: { x: 195, y: 312, rotation: 0, scale: 0.94 },
-      torso: { lean: -3, squash: 1.01, turn: 0.14 },
-      head: { tilt: -5, turn: 0.12, pitch: 0.04 },
+      torso: { lean: -2, squash: 1.01, turn: 0 },
+      head: { tilt: -4, turn: 0, pitch: 0.04 },
       armL: { shoulderAngle: 122, elbowAngle: -78, handPose: "hip", zOrder: "front" },
       armR: { shoulderAngle: -18, elbowAngle: -58, handPose: "open", zOrder: "front" },
-      legL: { hipAngle: 97, kneeAngle: 3, footAngle: 0, fadeBottom: false },
-      legR: { hipAngle: 83, kneeAngle: -3, footAngle: 0, fadeBottom: false },
+      legL: { hipAngle: 96, kneeAngle: 2, footAngle: 0, fadeBottom: false },
+      legR: { hipAngle: 84, kneeAngle: -2, footAngle: 0, fadeBottom: false },
       face: {
         browAnger: -0.25, browHeight: 0.35, eyeOpenL: 1.05, eyeOpenR: 1.05, eyeSquint: 0.22,
-        gazeX: 0.18, gazeY: -0.05, mouthOpen: 0.42, mouthCurve: 0.85, tongueOut: 0.3,
+        gazeX: 0, gazeY: -0.05, mouthOpen: 0.42, mouthCurve: 0.85, tongueOut: 0.3,
         noseBlush: 0.45, eyeBags: 0.35, sweatDrops: 0
       },
       animation: { mode: "wave", speed: 1.0, intensity: 1.0, transitionMs: 420 },
@@ -350,15 +350,15 @@
     }),
     anxious: deepMerge(BASE_STATE, {
       root: { x: 195, y: 316, rotation: 0, scale: 0.93 },
-      torso: { lean: 9, squash: 0.95, turn: 0.12 },
-      head: { tilt: 6, turn: 0.08, pitch: -0.14 },
+      torso: { lean: 6, squash: 0.95, turn: 0 },
+      head: { tilt: 4, turn: 0, pitch: -0.14 },
       armL: { shoulderAngle: 118, elbowAngle: -124, handPose: "fist", zOrder: "front" },
       armR: { shoulderAngle: 62, elbowAngle: 124, handPose: "fist", zOrder: "front" },
       legL: { hipAngle: 95, kneeAngle: 8, footAngle: 0, fadeBottom: false },
       legR: { hipAngle: 85, kneeAngle: -8, footAngle: 0, fadeBottom: false },
       face: {
         browAnger: -0.5, browHeight: 0.75, eyeOpenL: 1.2, eyeOpenR: 1.2, eyeSquint: 0,
-        gazeX: -0.25, gazeY: 0.1, mouthOpen: 0.35, mouthCurve: -0.85, mouthWidth: 0.85,
+        gazeX: 0, gazeY: 0.1, mouthOpen: 0.35, mouthCurve: -0.85, mouthWidth: 0.85,
         tongueOut: 0, noseBlush: 0.4, eyeBags: 1.0, sweatDrops: 1.0
       },
       animation: { mode: "rageShake", speed: 1.35, intensity: 0.35, transitionMs: 300 },
@@ -397,13 +397,13 @@
       scene: { showGroundLine: true, groundY: 444, motionLines: "none", camera: { x: 195, y: 266, zoom: 0.94 } }
     }),
     shocked: deepMerge(BASE_STATE, {
-      root: { x: 196, y: 332, rotation: 0, scale: 1 },
-      torso: { lean: -10, squash: 1.07 },
-      head: { tilt: -6, turn: -0.05 },
+      root: { x: 195, y: 312, rotation: 0, scale: 0.95 },
+      torso: { lean: -8, squash: 1.07, turn: 0 },
+      head: { tilt: -4, turn: 0 },
       armL: { shoulderAngle: -160, elbowAngle: 55, handPose: "open", zOrder: "front" },
       armR: { shoulderAngle: -20, elbowAngle: -55, handPose: "open", zOrder: "front" },
-      legL: { hipAngle: 114, kneeAngle: 8, fadeBottom: true },
-      legR: { hipAngle: 64, kneeAngle: -8, fadeBottom: true },
+      legL: { hipAngle: 102, kneeAngle: 6, fadeBottom: false },
+      legR: { hipAngle: 78, kneeAngle: -6, fadeBottom: false },
       face: {
         browAnger: -0.45, browHeight: 1.0, eyeOpenL: 1.3, eyeOpenR: 1.3, eyeSquint: 0,
         gazeX: 0, gazeY: 0, mouthOpen: 1.0, mouthCurve: -0.25, mouthWidth: 0.85,
@@ -411,7 +411,7 @@
       },
       cloth: { beretLift: 0.85, beretTilt: -10, hairWildness: 1.45, apronLift: 0.25 },
       animation: { mode: "rageShake", speed: 1.2, intensity: 0.4, transitionMs: 260 },
-      scene: { motionLines: "actionBurst", camera: { x: 195, y: 245, zoom: 0.98 } }
+      scene: { motionLines: "actionBurst", camera: { x: 195, y: 262, zoom: 0.94 } }
     }),
     thinking: deepMerge(BASE_STATE, {
       torso: { lean: 3, squash: 1, turn: 0.08 },
@@ -1060,7 +1060,7 @@
     `;
   }
 
-  function renderLeg(legSolved, legCfg, scale, char, bootDir, fadeMaskId, isRearBoot = false) {
+  function renderLeg(legSolved, legCfg, scale, char, bootDir, fadeMaskId, isRearBoot = false, isFrontBoot = false) {
     const { hip, knee, ankle, footAngle } = legSolved;
     const rBase = char.proportions.legRadius * scale;
     const pal = char.palette;
@@ -1081,13 +1081,20 @@
         <path d="M -15 14 L 15 14" stroke="#857E75" stroke-width="2.2" stroke-linecap="round" opacity="0.7" />
         <line x1="0" y1="-5" x2="0" y2="13" stroke="${pal.ink}" stroke-width="1.6" opacity="0.45" />
       </g>
+    ` : (isFrontBoot ? `
+      <g transform="translate(${f(ankle.x)}, ${f(ankle.y)}) rotate(${f(footAngle)}) scale(${f(scale)}, ${f(scale)})" filter="url(#inkBleed)">
+        <path d="M -13 -6 L 13 -6 C 17 2, 19 11, 16 19 L -16 19 C -19 11, -17 2, -13 -6 Z"
+              fill="${pal.boot}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
+        <path d="M -12 8 Q 0 3 12 8" fill="none" stroke="${pal.ink}" stroke-width="1.7" stroke-linecap="round" opacity="0.55" />
+        <path d="M -16 15 L 16 15" stroke="#857E75" stroke-width="2.2" stroke-linecap="round" opacity="0.7" />
+      </g>
     ` : `
       <g transform="translate(${f(ankle.x)}, ${f(ankle.y)}) rotate(${f(footAngle)}) scale(${f(scale * bootDir)}, ${f(scale)})" filter="url(#inkBleed)">
         <path d="M -12 -6 L 10 -6 C 14 1, 26 5, 31 12 C 33 17, 29 20, 20 20 L -14 19 C -17 14, -16 3, -12 -6 Z"
               fill="${pal.boot}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
         <path d="M -14 15 L 29 16" stroke="#857E75" stroke-width="2.1" stroke-linecap="round" opacity="0.68" />
       </g>
-    `) : "";
+    `)) : "";
 
     return `<g ${maskAttr}>${limbSvg}${bootSvg}</g>`;
   }
@@ -1133,7 +1140,7 @@
       if (isHeadBack) {
         backCrownHairSvg = `
           <g filter="url(#inkBleed)">
-            <path d="M -44 -20 C -48 -8, -45 3, -42 13 C -39 24, -40 34, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z"
+            <path d="M -44 -16 C -48 2, -45 24, -38 40 C -30 55, -16 62, 0 62 C 16 62, 30 55, 38 40 C 45 24, 48 2, 44 -16 C 39 -40, 22 -57, 0 -57 C -22 -57, -39 -40, -44 -16 Z"
                   fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.9" stroke-linejoin="round" />
             <path d="M -26 42 Q -12 52 0 44 Q 14 52 28 40 M -18 14 Q -4 20 12 12" fill="none" stroke="${pal.hairShadow}" stroke-width="2.1" stroke-linecap="round" opacity="0.6" />
           </g>
@@ -1141,7 +1148,7 @@
       } else {
         bangsSvg = `
           <g filter="url(#inkBleed)">
-            <path d="M ${f(-27 + visTurn * 3)} -43 C ${f(-21 + visTurn * 3)} -38, ${f(-13 + visTurn * 3)} -39, ${f(-9 + visTurn * 3)} -44 C ${f(-5 + visTurn * 3)} -40, ${f(3 + visTurn * 3)} -41, ${f(7 + visTurn * 3)} -49 C ${f(12 + visTurn * 3)} -44, ${f(20 + visTurn * 3)} -47, ${f(21 + visTurn * 3)} -57 L ${f(-27 + visTurn * 3)} -50 Z"
+            <path d="M ${f(-26 + visTurn * 4)} -45 C ${f(-18 + visTurn * 4)} -38, ${f(-10 + visTurn * 4)} -39, ${f(-6 + visTurn * 4)} -45 C ${f(-1 + visTurn * 4)} -40, ${f(5 + visTurn * 4)} -40, ${f(10 + visTurn * 4)} -46 C ${f(15 + visTurn * 4)} -41, ${f(22 + visTurn * 4)} -44, ${f(26 + visTurn * 4)} -52 C ${f(12 + visTurn * 4)} -58, ${f(-12 + visTurn * 4)} -58, ${f(-26 + visTurn * 4)} -45 Z"
                   fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.4" stroke-linejoin="round" />
           </g>
         `;
@@ -1149,7 +1156,7 @@
     } else if (st.hairStyle === "messy") {
       backHairInner = `
         <g transform="translate(${f(-visTurn * 6 + hLagLocalX * 0.4)}, ${f(hLagLocalY * 0.4)})" filter="url(#inkBleed)">
-          <path d="M -49 -12 C -58 -36, -42 -66, -10 -74 C 12 -80, 38 -68, 48 -42 C 56 -24, 52 2, 40 16 L -42 18 Z"
+          <path d="M -46 -12 C -54 -38, -36 -68, 0 -72 C 36 -68, 54 -38, 46 -12 C 48 2, 44 12, 38 18 L -38 18 C -44 12, -48 2, -46 -12 Z"
                 fill="${pal.hair}" stroke="${pal.ink}" stroke-width="${inkW}" stroke-linejoin="round" />
         </g>
       `;
@@ -1164,7 +1171,7 @@
       } else {
         bangsSvg = `
           <g filter="url(#inkBleed)">
-            <path d="M -42 -26 C -34 -54, -8 -66, 20 -56 C 34 -50, 42 -36, 40 -22 C 28 -36, 16 -40, 6 -30 C -4 -42, -20 -44, -28 -26 C -34 -34, -40 -32, -42 -26 Z"
+            <path d="M -44 -20 C -36 -52, -16 -64, 0 -62 C 16 -64, 36 -52, 44 -20 C 34 -35, 22 -38, 12 -27 C 4 -37, -4 -37, -12 -27 C -22 -38, -34 -35, -44 -20 Z"
                   fill="${pal.hair}" stroke="${pal.ink}" stroke-width="2.6" stroke-linejoin="round" />
           </g>
         `;
@@ -1207,8 +1214,8 @@
     } else if (st.hairStyle === "antenna") {
       bangsSvg = `
         <g filter="url(#inkBleed)">
-          <line x1="-2" y1="-55" x2="-4" y2="-92" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
-          <circle cx="-4" cy="-96" r="7" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="2.5" />
+          <line x1="0" y1="-56" x2="0" y2="-94" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
+          <circle cx="0" cy="-98" r="7" fill="${pal.outfitAccent}" stroke="${pal.ink}" stroke-width="2.5" />
         </g>
       `;
     }
@@ -1312,26 +1319,30 @@
       `;
     };
 
-    const eyeLX = turnPx - 15 * leftPersp, eyeLY = -8 * vertPersp + pitchPx;
-    const eyeRX = turnPx + 22 * rightPersp, eyeRY = -16 * vertPersp + pitchPx;
+    const eyeLX = turnPx - 18 * leftPersp, eyeLY = -11 * vertPersp + pitchPx;
+    const eyeRX = turnPx + 18 * rightPersp, eyeRY = -11 * vertPersp + pitchPx;
     const anger = clamp(fc.browAnger, -1, 1);
     const bHeight = clamp(fc.browHeight, -1, 1) * -10 + pitchPx;
-    const bLInnerY = -22 + anger * 6 + bHeight;
-    const bLOuterY = -30 - anger * 2 + bHeight;
-    const bRInnerY = -23 + anger * 6 + bHeight;
-    const bROuterY = -39 - anger * 3 + bHeight;
+    const bLInnerY = -24 + anger * 6 + bHeight;
+    const bLOuterY = -30 - anger * 3 + bHeight;
+    const bRInnerY = bLInnerY;
+    const bROuterY = bLOuterY;
 
-    const noseBaseX = turnPx + 12 * rightPersp;
-    const noseDir = turn >= -0.15 ? 1 : -1;
+    const noseBaseX = turnPx + turn * 10;
     const nY = pitchPx * 0.92;
+    const nReach = turn * 18;
     let noseSvg = "";
     if (!isSil) {
       if (st.noseStyle === "pointed") {
-        noseSvg = `<path d="M ${f(noseBaseX)} ${f(-14 + nY)} L ${f(noseBaseX + 25 * noseDir)} ${f(nY - pitch * 4)} L ${f(noseBaseX - 1)} ${f(8 + nY)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
+        noseSvg = Math.abs(turn) < 0.14
+          ? `<path d="M ${f(noseBaseX)} ${f(-12 + nY)} L ${f(noseBaseX - 3)} ${f(6 + nY)} Q ${f(noseBaseX)} ${f(9 + nY)} ${f(noseBaseX + 3)} ${f(6 + nY)}" fill="none" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />`
+          : `<path d="M ${f(noseBaseX)} ${f(-14 + nY)} L ${f(noseBaseX + nReach * 1.25)} ${f(nY - pitch * 4)} L ${f(noseBaseX)} ${f(8 + nY)}" fill="${pal.skin}" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />`;
       } else if (st.noseStyle === "plate") {
-        noseSvg = `<polygon points="${f(noseBaseX - 2)},${f(-8 + nY)} ${f(noseBaseX + 10)},${f(-8 + nY)} ${f(noseBaseX + 13)},${f(6 + nY)} ${f(noseBaseX - 4)},${f(6 + nY)}" fill="#6F7E87" stroke="${pal.ink}" stroke-width="2.2" />`;
+        noseSvg = `<polygon points="${f(noseBaseX - 6)},${f(-8 + nY)} ${f(noseBaseX + 6)},${f(-8 + nY)} ${f(noseBaseX + 8)},${f(6 + nY)} ${f(noseBaseX - 8)},${f(6 + nY)}" fill="#6F7E87" stroke="${pal.ink}" stroke-width="2.2" />`;
       } else {
-        noseSvg = `<path d="M ${f(noseBaseX + 5)} ${f(-11 + nY)} C ${f(noseBaseX + 14)} ${f(-11 + nY)}, ${f(noseBaseX + 20)} ${f(-7 + nY)}, ${f(noseBaseX + 20)} ${f(-1 + nY)} C ${f(noseBaseX + 20)} ${f(5 + nY)}, ${f(noseBaseX + 12)} ${f(9 + nY)}, ${f(noseBaseX + 3)} ${f(8 + nY)}" fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" />`;
+        noseSvg = Math.abs(turn) < 0.14
+          ? `<path d="M ${f(noseBaseX - 5)} ${f(1 + nY)} C ${f(noseBaseX - 6)} ${f(8 + nY)}, ${f(noseBaseX + 6)} ${f(8 + nY)}, ${f(noseBaseX + 5)} ${f(1 + nY)}" fill="none" stroke="${pal.ink}" stroke-width="2.6" stroke-linecap="round" />`
+          : `<path d="M ${f(noseBaseX)} ${f(-10 + nY)} C ${f(noseBaseX + nReach * 0.6)} ${f(-10 + nY)}, ${f(noseBaseX + nReach)} ${f(-6 + nY)}, ${f(noseBaseX + nReach)} ${f(nY)} C ${f(noseBaseX + nReach)} ${f(6 + nY)}, ${f(noseBaseX + nReach * 0.5)} ${f(9 + nY)}, ${f(noseBaseX)} ${f(8 + nY)}" fill="none" stroke="${pal.ink}" stroke-width="2.7" stroke-linecap="round" />`;
       }
     }
 
@@ -1352,14 +1363,14 @@
       }
     }
 
-    const mCenterX = turnPx + 6 * rightPersp, mCenterY = 30 + pitchPx * 0.85;
-    const mW = 24 * (fc.mouthWidth ?? 1);
+    const mCenterX = turnPx, mCenterY = 29 + pitchPx * 0.85;
+    const mW = 23 * (fc.mouthWidth ?? 1);
     const mOpen = clamp(fc.mouthOpen, 0, 1);
     const mCurve = clamp(fc.mouthCurve, -1, 1);
     const cornerDrop = -mCurve * 7;
     const mLeftX = mCenterX - mW * leftPersp, mRightX = mCenterX + mW * rightPersp;
-    const mLeftY = mCenterY + cornerDrop * 0.7;
-    const mRightY = mCenterY - 3 + cornerDrop * 0.5;
+    const mLeftY = mCenterY + cornerDrop * 0.65;
+    const mRightY = mCenterY + cornerDrop * 0.65;
 
     let mouthSvg = "";
     if (!isSil) {
@@ -1392,22 +1403,22 @@
 
     let earOpacityL = clamp(1 - Math.max(0, -turn - 0.2) * 1.5, 0, 1);
     let earOpacityR = clamp(1 - Math.max(0, turn - 0.2) * 1.5, 0, 1);
-    let earX = -49 + turn * 11;
+    let earX = -46 + turn * 11;
     let earXR = 46 + turn * 11;
     if (headBackBlend > 0) {
       if (rawTurn >= 0) {
-        earX = lerp(-38, 46, headBackBlend);
+        earX = lerp(-35, 46, headBackBlend);
         earOpacityL = 1;
-        earXR = -49;
+        earXR = -46;
         earOpacityR = clamp((headBackBlend - 0.15) / 0.45, 0, 1);
       } else {
-        earXR = lerp(35, -49, headBackBlend);
+        earXR = lerp(35, -46, headBackBlend);
         earOpacityR = 1;
         earX = 46;
         earOpacityL = clamp((headBackBlend - 0.15) / 0.45, 0, 1);
       }
     }
-    const earY = 23 + pitch * 9;
+    const earY = 18 + pitch * 9;
     const sweatAlpha = isSil ? 0 : clamp(fc.sweatDrops ?? 0, 0, 1);
     const sweatSvg = sweatAlpha > 0.05 ? `
       <g opacity="${f(sweatAlpha)}" filter="url(#inkBleed)" fill="#FCF7EE" stroke="${pal.ink}" stroke-width="2.1" stroke-linejoin="round">
@@ -1425,11 +1436,11 @@
 
     const filterTooth = st.pencilTexture ? `filter="url(#pencilTooth)"` : "";
     const headShape = isVisor
-      ? `<rect x="-46" y="-56" width="90" height="114" rx="22" fill="${pal.skin}" />`
-      : `<path d="M -44 -20 C -48 -8, -45 3, -42 13 C -39 24, -40 34, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z" fill="${pal.skin}" />`;
+      ? `<rect x="-45" y="-56" width="90" height="114" rx="22" fill="${pal.skin}" />`
+      : `<path d="M -44 -16 C -48 2, -45 24, -38 40 C -30 55, -16 62, 0 62 C 16 62, 30 55, 38 40 C 45 24, 48 2, 44 -16 C 39 -40, 22 -57, 0 -57 C -22 -57, -39 -40, -44 -16 Z" fill="${pal.skin}" />`;
     const headOutline = isVisor
-      ? `<rect x="-46" y="-56" width="90" height="114" rx="22" fill="none" stroke="${pal.ink}" stroke-width="3.0" />`
-      : `<path d="M -44 -20 C -48 -8, -45 3, -42 13 C -39 24, -40 34, -39 36 C -33 50, -20 61, -1 62 C 20 63, 36 52, 43 34 C 49 19, 47 -1, 39 -20 C 33 -36, 24 -51, 10 -56 C -15 -58, -36 -40, -44 -20 Z" fill="none" stroke="${pal.ink}" stroke-width="2.9" stroke-linejoin="round" />`;
+      ? `<rect x="-45" y="-56" width="90" height="114" rx="22" fill="none" stroke="${pal.ink}" stroke-width="3.0" />`
+      : `<path d="M -44 -16 C -48 2, -45 24, -38 40 C -30 55, -16 62, 0 62 C 16 62, 30 55, 38 40 C 45 24, 48 2, 44 -16 C 39 -40, 22 -57, 0 -57 C -22 -57, -39 -40, -44 -16 Z" fill="none" stroke="${pal.ink}" stroke-width="2.9" stroke-linejoin="round" />`;
 
     const botBackPlateSvg = isVisor && !isSil ? `
       <rect x="-32" y="-36" width="64" height="74" rx="8" fill="#8E9BA3" stroke="${pal.ink}" stroke-width="2.3" />
@@ -1455,7 +1466,7 @@
         ${headShape}
         ${!isHeadBack && !isSil && !isVisor ? `
           <g ${filterTooth}>
-            <ellipse cx="${f(turnPx + 12 * rightPersp)}" cy="${f(-3 + pitchPx * 0.7)}" rx="20" ry="16" fill="url(#noseBlush)" opacity="${f(clamp(fc.noseBlush, 0, 1.5))}" />
+            <ellipse cx="${f(noseBaseX)}" cy="${f(-1 + pitchPx * 0.7)}" rx="20" ry="16" fill="url(#noseBlush)" opacity="${f(clamp(fc.noseBlush, 0, 1.5))}" />
           </g>
         ` : ""}
         <g filter="url(#inkBleed)">
@@ -1466,8 +1477,8 @@
             ${!isSil ? makeEye(eyeRX, eyeRY, fc.eyeOpenR, fc.eyeSquint, rightPersp) : ""}
             ${noseSvg}
             ${!isSil && !isVisor ? `
-              <path d="M ${f(eyeLX - 24 * leftPersp)} ${f(bLOuterY)} C ${f(eyeLX - 14 * leftPersp)} ${f(bLOuterY - 6)}, ${f(eyeLX - 3 * leftPersp)} ${f(bLOuterY - 2)}, ${f(eyeLX + 11 * leftPersp)} ${f(bLInnerY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
-              <path d="M ${f(eyeRX - 17 * rightPersp)} ${f(bRInnerY)} C ${f(eyeRX - 11 * rightPersp)} ${f(bROuterY + 9)}, ${f(eyeRX - 2 * rightPersp)} ${f(bROuterY - 2)}, ${f(eyeRX + 9 * rightPersp)} ${f(bROuterY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
+              <path d="M ${f(eyeLX - 14 * leftPersp)} ${f(bLOuterY)} C ${f(eyeLX - 6 * leftPersp)} ${f(bLOuterY - 4)}, ${f(eyeLX + 4 * leftPersp)} ${f(bLOuterY - 1)}, ${f(eyeLX + 11 * leftPersp)} ${f(bLInnerY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
+              <path d="M ${f(eyeRX - 11 * rightPersp)} ${f(bRInnerY)} C ${f(eyeRX - 4 * rightPersp)} ${f(bROuterY - 1)}, ${f(eyeRX + 6 * rightPersp)} ${f(bROuterY - 4)}, ${f(eyeRX + 14 * rightPersp)} ${f(bROuterY)}" fill="none" stroke="${pal.ink}" stroke-width="3.2" stroke-linecap="round" />
             ` : ""}
             ${mouthSvg}
             ${extrasSvg}
@@ -1674,15 +1685,16 @@
 
     const rawTTurn = rig.tTurn ?? normalizeTurn(state.torso.turn ?? 0, state.torso.yaw);
     const torsoBackBlend = rig.torsoBackBlend ?? clamp(Math.abs(rawTTurn) - 1, 0, 1);
+    const tTurn = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 2 - rawTTurn : -2 - rawTTurn) : rawTTurn;
+    const absFT = Math.abs(tTurn);
     const isRearBoot = torsoBackBlend > 0.45;
+    const isFrontBoot = !isRearBoot && absFT <= 0.25;
     const bootDir = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 1 : -1) : (rawTTurn < -0.25 ? -1 : 1);
-    const legsHtml = renderLeg(rig.legL, state.legL, s, char, bootDir, fadeMaskId, isRearBoot) +
-                     renderLeg(rig.legR, state.legR, s, char, bootDir, fadeMaskId, isRearBoot);
+    const legsHtml = renderLeg(rig.legL, state.legL, s, char, bootDir, fadeMaskId, isRearBoot, isFrontBoot) +
+                     renderLeg(rig.legR, state.legR, s, char, bootDir, fadeMaskId, isRearBoot, isFrontBoot);
 
     const torsoAngleDeg = rig.rootRot + rig.torsoAngle;
     const neckPos = rig.headPivot;
-    const tTurn = torsoBackBlend > 0 ? (rawTTurn >= 0 ? 2 - rawTTurn : -2 - rawTTurn) : rawTTurn;
-    const absFT = Math.abs(tTurn);
     const tN = 1 - absFT * 0.36;
     const hipScaleW = 1 - absFT * 0.78;
     const hipPad = 14 * (1 - absFT * 0.72) * s;
@@ -1918,8 +1930,8 @@
   C.registerFamily("character", {
     label: "Characters (Bipeds)",
     blueprintKey: "character",
-    defaultBlueprint: "artist",
-    defaultPreset: "angry",
+    defaultBlueprint: "student",
+    defaultPreset: "idle",
     defaultState: BASE_STATE,
     blueprints: CHARACTERS,
     presets: PRESETS,
