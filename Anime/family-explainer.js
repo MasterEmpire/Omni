@@ -120,7 +120,7 @@
   // =========================================================================
   // 2. FULL CONCEPT ICON VAULT (23 ICONS)
   // =========================================================================
-  function renderIconShape(iconType, normCycle, wPhase, accent, ink) {
+  function renderIconShape(iconType, normCycle, wPhase, accent, ink, customColor = "") {
     const spinDeg = normCycle * 360;
 
     if (iconType === "lightbulb") {
@@ -170,7 +170,7 @@
     }
     if (iconType === "brain") {
       const spark = 0.5 + 0.5 * Math.sin(wPhase * 2);
-      const bCol = cnt.color || cnt.accentColor || "#F2A4B4";
+      const bCol = customColor || "#F2A4B4";
       return `
         <circle cx="0" cy="-2" r="42" fill="${bCol}" opacity="${f(spark * 0.32)}" filter="url(#softWash)" />
         <path d="M -2 -26 C -22 -30, -36 -14, -32 4 C -36 18, -22 28, -4 24 L -2 24 Z" fill="${bCol}" stroke="${ink}" stroke-width="2.7" stroke-linejoin="round" />
@@ -183,7 +183,7 @@
     }
     if (iconType === "psi") {
       const glow = 0.65 + Math.sin(wPhase * 2) * 0.35;
-      const pCol = cnt.color || cnt.accentColor || "#FFFFFF";
+      const pCol = customColor || "#FFFFFF";
       return `
         <circle cx="0" cy="-4" r="38" fill="${pCol}" opacity="${f(glow * 0.35)}" filter="url(#softWash)" />
         <line x1="0" y1="-38" x2="0" y2="34" stroke="${pCol}" stroke-width="7" stroke-linecap="round" />
@@ -413,7 +413,7 @@
       const lines = Array.isArray(cnt.lines) ? cnt.lines.slice(0, 4) : wrapLines(cnt.text || "", 150, "600 12px 'Noto Sans Ethiopic', Inter, sans-serif", 4);
       const w = 210, h = 136;
       const miniIcon = cnt.iconType && cnt.iconType !== "none"
-        ? `<g transform="translate(70, 22) scale(0.42)">${renderIconShape(cnt.iconType, normCycle, wPhase, accent, isChalk ? "#F4EFE4" : ink)}</g>`
+        ? `<g transform="translate(70, 22) scale(0.42)">${renderIconShape(cnt.iconType, normCycle, wPhase, accent, isChalk ? "#F4EFE4" : ink, cnt.color || "")}</g>`
         : "";
       const linesSvg = lines.map((ln, i) =>
         `<text x="-88" y="${f(-10 + i * 22)}" fill="${textCol}" font-family="'Noto Sans Ethiopic', Inter, sans-serif" font-size="12" font-weight="600">• ${esc(ln)}</text>`
@@ -427,7 +427,7 @@
         ${miniIcon}
       `;
     } else if (bp.id === "icon") {
-      inner = renderIconShape(cnt.iconType || "lightbulb", normCycle, wPhase, accent, ink);
+      inner = renderIconShape(cnt.iconType || "lightbulb", normCycle, wPhase, accent, ink, cnt.color || "");
     } else if (bp.id === "arrow") {
       const dir = cnt.arrowDir || "right";
       const rot = dir === "left" ? 180 : (dir === "up" ? -90 : (dir === "down" ? 90 : 0));
