@@ -634,7 +634,22 @@
         }
       }
 
-      const ang = (o3.startAngle || 0) * DEG + localT * (o3.speed ?? 0.5);
+      let orbitT = localT;
+      if (o3.stopAt !== undefined) {
+        const decel = Math.max(0, o3.stopEase || 0);
+        const startDecel = o3.stopAt - decel;
+        if (decel > 0 && localT > startDecel) {
+          if (localT >= o3.stopAt) {
+            orbitT = startDecel + decel * 0.5;
+          } else {
+            const u = (localT - startDecel) / decel;
+            orbitT = startDecel + decel * (u - 0.5 * u * u);
+          }
+        } else {
+          orbitT = Math.min(localT, o3.stopAt);
+        }
+      }
+      const ang = (o3.startAngle || 0) * DEG + orbitT * (o3.speed ?? 0.5);
       const cosA = Math.cos(ang);
       const sinA = Math.sin(ang);
       const rx = o3.rx ?? 230;
