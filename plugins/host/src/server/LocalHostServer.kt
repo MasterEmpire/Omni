@@ -1,7 +1,6 @@
 package com.omni.plugin.host.server
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityService
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -66,7 +65,6 @@ class LocalHostServer(
     private val activeSessionTokens = ConcurrentHashMap.newKeySet<String>()
     private val activeScreenTokens = ConcurrentHashMap.newKeySet<String>()
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
-    private val activeScreenSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val activeScreenSockets = ConcurrentHashMap.newKeySet<Socket>()
 
     val texts = CopyOnWriteArrayList<SharedTextItem>()
@@ -406,7 +404,6 @@ class LocalHostServer(
         val token = parseCookies(head.headers["cookie"])["host_session"] ?: return false
         return activeSessionTokens.contains(token)
     }
-
     private fun isScreenAuthenticated(head: HttpRequestHead): Boolean {
         if (!isAuthenticated(head)) return false
         if (!screenPasswordEnabled) return true
@@ -565,166 +562,6 @@ class LocalHostServer(
         val ok = if (text.isNotEmpty()) AccessibilityDispatcher.typeTextIntoTarget(null, text, submit) else false
         writeJsonResponse(rawOut, 200, "OK", JSONObject().put("ok", ok).toString())
     }
-
-    private fun isScreenAuthenticated(head: HttpRequestHead): Boolean {
-        if (!isAuthenticated(head)) return false
-        if (!screenPasswordEnabled) return true
-        val token = parseCookies(head.headers["cookie"])["host_screen_session"] ?: return false
-        return activeScreenTokens.contains(token)
-    }
-
-    private fun buildScreenStatusJson(head: HttpRequestHead): JSONObject {
-        val mirror = screenMirror
-        return JSONObject()
-            .put("active", mirror?.isRunning() == true)
-            .put("authenticated", isScreenAuthenticated(head))
-            .put("passwordRequired", screenPasswordEnabled)
-            .put("controlEnabled", screenControlEnabled)
-            .put("accessibilityActive", AccessibilityDispatcher.isServiceActive(context))
-            .put("fps", mirror?.targetFps ?: 15)
-            .put("quality", mirror?.jpegQuality ?: 65)
-            .put("maxWidth", mirror?.maxWidth ?: 720)
-            .put("screenWidth", mirror?.realScreenWidth ?: 1080)
-            .put("screenHeight", mirror?.realScreenHeight ?: 2400)
-    }
-
-    private fun streamMjpeg(socket: Socket, rawOut: BufferedOutputStream) {
-        val mirror = screenMirror
-        if (mirror == null || !mirror.isRunning()) {
-            writeJsonResponse(rawOut, 503, "Service Unavailable", JSONObject().put("error", "Screen mirror not active").toString())
-            return
-        }
-
-        try { socket.soTimeout = 0 } catch (_: Exception) {}
-        activeScreenSockets.add(socket)
-        onScreenViewersChanged(mirror.addViewer())
-
-        try {
-            val head = "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: multipart/x-mixed-replace; boundary=omniframe\r\n" +
-                "Cache-Control: no-store, no-cache, must-revalidate\r\n" +
-                "Pragma: no-cache\r\n" +
-                "Connection: close\r\n\r\n"
-            rawOut.write(head.toByteArray(Charsets.ISO_8859_1))
-            rawOut.flush()
-
-            var lastSeq = -1L
-            while (running.get() && mirror.isRunning() && !socket.isClosed) {
-                val (seq, bytes) = if (lastSeq < 0L) {
-                    val cur = mirror.getLatestFrame()
-                    if (cur.second != null) cur else mirror.waitForNextFrame(cur.first, 1000L)
-                } else {
-                    mirror.waitForNextFrame(lastSeq, 1000L)
-                }
-
-                if (!running.get() || !mirror.isRunning()) break
-                if (bytes == null) continue
-
-                lastSeq = seq
-                val partHead = "--omniframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\n\r\n"
-                rawOut.write(partHead.toByteArray(Charsets.ISO_8859_1))
-                rawOut.write(bytes)
-                rawOut.write("\r\n".toByteArray(Charsets.ISO_8859_1))
-                rawOut.flush()
-            }
-        } catch (_: Exception) {
-        } finally {
-            activeScreenSockets.remove(socket)
-            onScreenViewersChanged(mirror.removeViewer())
-        }
-    }
-
-    private fun handleRemoteTouch(
-        rawIn: InputStream,
-        rawOut: BufferedOutputStream,
-        prefix: ByteArray,
-        contentLength: Long
-    ) {
-        if (!screenControlEnabled) {
-            writeJsonResponse(rawOut, 403, "Forbidden", JSONObject().put("ok", false).put("error", "Remote control disabled on phone").toString())
-            return
-        }
-        if (!AccessibilityDispatcher.isServiceActive(context)) {
-            writeJsonResponse(rawOut, 412, "Precondition Failed", JSONObject().put("ok", false).put("needsAccessibility", true).put("error", "Enable Omni Accessibility on phone").toString())
-            return
-        }
-        val bodyBytes = readExactBody(rawIn, prefix, contentLength.coerceAtMost(4096L))
-        val obj = try { JSONObject(String(bodyBytes, Charsets.UTF_8)) } catch (_: Exception) {
-            writeJsonResponse(rawOut, 400, "Bad Request", JSONObject().put("ok", false).toString())
-            return
-        }
-
-        val w = (screenMirror?.realScreenWidth ?: 1080).toFloat()
-        val h = (screenMirror?.realScreenHeight ?: 2400).toFloat()
-        val type = obj.optString("type", "tap")
-        val x1 = (obj.optDouble("x1", 0.5).toFloat().coerceIn(0f, 1f)) * w
-        val y1 = (obj.optDouble("y1", 0.5).toFloat().coerceIn(0f, 1f)) * h
-
-        val ok = when (type) {
-            "long_press" -> AccessibilityDispatcher.dispatchLongPress(x1, y1, 700L)
-            "swipe" -> {
-                val x2 = (obj.optDouble("x2", 0.5).toFloat().coerceIn(0f, 1f)) * w
-                val y2 = (obj.optDouble("y2", 0.5).toFloat().coerceIn(0f, 1f)) * h
-                val dur = obj.optLong("durationMs", 280L).coerceIn(90L, 1200L)
-                AccessibilityDispatcher.dispatchSwipe(x1, y1, x2, y2, dur)
-            }
-            else -> AccessibilityDispatcher.dispatchTap(x1, y1, 65L)
-        }
-        writeJsonResponse(rawOut, 200, "OK", JSONObject().put("ok", ok).toString())
-    }
-
-    private fun handleRemoteNav(
-        rawIn: InputStream,
-        rawOut: BufferedOutputStream,
-        prefix: ByteArray,
-        contentLength: Long
-    ) {
-        if (!screenControlEnabled) {
-            writeJsonResponse(rawOut, 403, "Forbidden", JSONObject().put("ok", false).put("error", "Remote control disabled on phone").toString())
-            return
-        }
-        if (!AccessibilityDispatcher.isServiceActive(context)) {
-            writeJsonResponse(rawOut, 412, "Precondition Failed", JSONObject().put("ok", false).put("needsAccessibility", true).put("error", "Enable Omni Accessibility on phone").toString())
-            return
-        }
-        val bodyBytes = readExactBody(rawIn, prefix, contentLength.coerceAtMost(2048L))
-        val actionName = try {
-            JSONObject(String(bodyBytes, Charsets.UTF_8)).optString("action", "")
-        } catch (_: Exception) { "" }
-
-        val globalAction = when (actionName) {
-            "back" -> AccessibilityService.GLOBAL_ACTION_BACK
-            "home" -> AccessibilityService.GLOBAL_ACTION_HOME
-            "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
-            "notifications" -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
-            else -> -1
-        }
-        val ok = if (globalAction >= 0) AccessibilityDispatcher.performGlobalAction(globalAction) else false
-        writeJsonResponse(rawOut, 200, "OK", JSONObject().put("ok", ok).toString())
-    }
-
-    private fun handleRemoteType(
-        rawIn: InputStream,
-        rawOut: BufferedOutputStream,
-        prefix: ByteArray,
-        contentLength: Long
-    ) {
-        if (!screenControlEnabled) {
-            writeJsonResponse(rawOut, 403, "Forbidden", JSONObject().put("ok", false).put("error", "Remote control disabled on phone").toString())
-            return
-        }
-        if (!AccessibilityDispatcher.isServiceActive(context)) {
-            writeJsonResponse(rawOut, 412, "Precondition Failed", JSONObject().put("ok", false).put("needsAccessibility", true).put("error", "Enable Omni Accessibility on phone").toString())
-            return
-        }
-        val bodyBytes = readExactBody(rawIn, prefix, contentLength.coerceAtMost(32768L))
-        val obj = try { JSONObject(String(bodyBytes, Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
-        val text = obj.optString("text", "")
-        val submit = obj.optBoolean("submit", false)
-        val ok = if (text.isNotEmpty()) AccessibilityDispatcher.typeTextIntoTarget(null, text, submit) else false
-        writeJsonResponse(rawOut, 200, "OK", JSONObject().put("ok", ok).toString())
-    }
-
     private fun handleStreamingUpload(
         rawIn: InputStream,
         rawOut: BufferedOutputStream,
