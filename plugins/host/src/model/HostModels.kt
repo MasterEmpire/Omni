@@ -64,5 +64,7 @@ data class HostUiState(
     val screenMaxWidth: Int = 720,
     val screenViewersCount: Int = 0,
     val screenActualFps: Int = 0,
-    val accessibilityActive: Boolean = false
+    val accessibilityActive: Boolean = false,
+    val keepScreenAwake: Boolean = true,
+    val canDrawOverlays: Boolean = false
 )
