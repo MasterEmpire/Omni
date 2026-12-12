@@ -251,10 +251,30 @@
     return { aspect: "classic", width: 390, height: 500, defaultCamX: 195, defaultCamY: 250, exportW: 780, exportH: 1000 };
   }
 
-  function evaluateCamera(camCfg, progress01, localT, metrics) {
+  function evaluateCamera(camCfg, progress01, localT, metrics, solvedById = null) {
+    const resolveFollowPt = (src, fallbackX, fallbackY) => {
+      let x = src?.x ?? fallbackX;
+      let y = src?.y ?? fallbackY;
+      if (src?.follow && solvedById) {
+        const fId = typeof src.follow === "string" ? src.follow : src.follow.target;
+        const offX = typeof src.follow === "object" ? (src.follow.offsetX ?? 0) : (src.offsetX ?? 0);
+        const offY = typeof src.follow === "object" ? (src.follow.offsetY ?? -45) : (src.offsetY ?? -45);
+        const fX = typeof src.follow === "object" ? (src.follow.followX !== false) : true;
+        const fY = typeof src.follow === "object" ? (src.follow.followY !== false) : true;
+        const tSolved = solvedById[fId];
+        const pt = tSolved?.rootPos || tSolved?.chestPos;
+        if (pt) {
+          if (fX) x = pt.x + offX;
+          if (fY) y = pt.y + offY;
+        }
+      }
+      return { x, y };
+    };
+
+    const topPt = resolveFollowPt(camCfg, metrics.defaultCamX, metrics.defaultCamY);
     const base = {
-      x: camCfg?.x ?? metrics.defaultCamX,
-      y: camCfg?.y ?? metrics.defaultCamY,
+      x: topPt.x,
+      y: topPt.y,
       zoom: camCfg?.zoom ?? 1,
       rotation: camCfg?.rotation ?? 0,
       shake: camCfg?.shake ?? 0
@@ -263,18 +283,26 @@
     if (Array.isArray(camCfg?.keyframes) && camCfg.keyframes.length >= 1) {
       const kfs = [...camCfg.keyframes].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
       if (progress01 <= (kfs[0].at ?? 0)) {
-        Object.assign(base, kfs[0]);
+        const p0 = resolveFollowPt(kfs[0], base.x, base.y);
+        Object.assign(base, kfs[0], p0);
       } else if (progress01 >= (kfs[kfs.length - 1].at ?? 1)) {
-        Object.assign(base, kfs[kfs.length - 1]);
+        const pLast = resolveFollowPt(kfs[kfs.length - 1], base.x, base.y);
+        Object.assign(base, kfs[kfs.length - 1], pLast);
       } else {
         for (let i = 0; i < kfs.length - 1; i++) {
           const k0 = kfs[i], k1 = kfs[i + 1];
           const t0 = k0.at ?? 0, t1 = k1.at ?? 1;
           if (progress01 >= t0 && progress01 <= t1) {
             const u = applyEase((progress01 - t0) / Math.max(0.0001, t1 - t0), k1.ease || "easeInOut");
-            base.x = lerp(k0.x ?? base.x, k1.x ?? base.x, u);
-            base.y = lerp(k0.y ?? base.y, k1.y ?? base.y, u);
-            base.zoom = lerp(k0.zoom ?? base.zoom, k1.zoom ?? base.zoom, u);
+            const p0 = resolveFollowPt(k0, base.x, base.y);
+            const p1 = resolveFollowPt(k1, base.x, base.y);
+            base.x = lerp(p0.x, p1.x, u);
+            base.y = lerp(p0.y, p1.y, u);
+            const z0 = k0.zoom ?? base.zoom;
+            const z1 = k1.zoom ?? base.zoom;
+            base.zoom = (!k1.linearZoom && z0 > 0.01 && z1 > 0.01)
+              ? Math.exp(lerp(Math.log(z0), Math.log(z1), u))
+              : lerp(z0, z1, u);
             base.rotation = lerp(k0.rotation ?? 0, k1.rotation ?? 0, u);
             base.shake = lerp(k0.shake ?? 0, k1.shake ?? 0, u);
             break;
@@ -355,19 +383,30 @@
   // =========================================================================
   // SCENE BACKDROP RENDERER (PAPER GROUND + MOTION LINES)
   // =========================================================================
-  function renderSceneBackdrop(scene, focusObjectSolved, isSingleMode, moodInk = "#24211F") {
+  function renderSceneBackdrop(scene, focusObjectSolved, isSingleMode, moodInk = "#24211F", cam = null, metrics = null) {
     let html = "";
     const ink = scene?.inkColor || moodInk || "#24211F";
     if (scene?.showGroundLine) {
       const gy = scene.groundY ?? 444;
+      const wHalf = ((metrics?.width || 390) / Math.max(0.12, cam?.zoom || 1)) * 0.8 + 900;
+      const minX = (cam?.x ?? 195) - wHalf;
+      const maxX = (cam?.x ?? 195) + wHalf;
       const singleFade = isSingleMode && focusObjectSolved?.fadeBottom && focusObjectSolved?.rootPos;
       if (singleFade) {
         html += `
-          <path d="M -300 ${f(gy)} L ${f(focusObjectSolved.rootPos.x - 94)} ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
-          <path d="M ${f(focusObjectSolved.rootPos.x + 88)} ${f(gy)} L 720 ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M ${f(minX)} ${f(gy)} L ${f(focusObjectSolved.rootPos.x - 94)} ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M ${f(focusObjectSolved.rootPos.x + 88)} ${f(gy)} L ${f(maxX)} ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />
         `;
       } else {
-        html += `<path d="M -350 ${f(gy)} L 750 ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />`;
+        html += `<path d="M ${f(minX)} ${f(gy)} L ${f(maxX)} ${f(gy)}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" />`;
+        if (scene?.showGroundMarks) {
+          const step = 120;
+          const startMark = Math.floor(minX / step) * step;
+          for (let gx = startMark; gx <= maxX; gx += step) {
+            html += `<line x1="${f(gx)}" y1="${f(gy + 10)}" x2="${f(gx + 16)}" y2="${f(gy + 10)}" stroke="${ink}" stroke-width="1.6" stroke-linecap="round" opacity="0.32" />`;
+            html += `<circle cx="${f(gx + 54)}" cy="${f(gy + 16)}" r="1.8" fill="${ink}" opacity="0.24" />`;
+          }
+        }
       }
       if (scene.prop === "stool" && focusObjectSolved?.pelvisPos) {
         const s = focusObjectSolved.scale || 1;
@@ -807,6 +846,14 @@
         ]
       },
       fxCapabilities: fxCap,
+      oneTakeCinema: {
+        cameraFollow: "Set camera.follow: 'charId' (or { target, offsetX, offsetY }) at scene camera level or inside camera.keyframes for tracking shots.",
+        exponentialZoom: "Camera zoom interpolates exponentially by default for smooth macro-to-wide pull-backs (e.g. zoom 5.4 -> 0.85).",
+        parallax: "Set parallax: 0.45 (background) or 1.25 (foreground) on any object for 2.5D depth during camera pans.",
+        lifespans: "Set from: seconds, to: seconds on objects so items enter and exit cleanly mid-take without slowing mobile playback.",
+        moodCues: "Set moodCues: [{ at: 6.0, mood: 'noir', tween: 1.5 }] on a scene to morph sky & ink mid-take.",
+        interactions: "Set interaction: { type: 'handshake|highFive|hug|debate|argue|nag|punch', partner: 'charB' } on any character."
+      },
       gripBridge: {
         carryMode: "Set attachTo: 'charId', attachSlot: 'handR' or 'handL' on any object, plus optional grip: { x, y, angle } for its handle offset.",
         reachMode: "Set armR: { grab: { target: 'objId', slot: 'wheel|grip|collar|head', handPose: 'fist|open' } } on any character."
@@ -909,7 +956,7 @@
 
   window.AnimeCore = {
     DEG, clamp, lerp, smoothstep, easeInOutCubic, easeOutCubic, easeInCubic, applyEase, f,
-    deepClone, deepMerge, lerpState,
+    deepClone, deepMerge, lerpState, lerpColor,
     vecAdd, vecSub, vecScale, vecNorm, rotatePt,
     solveTwoBoneIK, makeCapsulePath, renderLimbTwoSegment,
     registerFamily, getFamily, listFamilies,
