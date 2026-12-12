@@ -501,7 +501,8 @@
         const baseR = b.r ?? 58;
         const pulse = 1 + Math.sin(localT * (b.speed ?? 3.5)) * 0.14;
         const gOp = clamp((b.intensity ?? 0.65) * (0.75 + Math.sin(localT * 3.5) * 0.25), 0.1, 0.95);
-        preUnderHtml += `<circle cx="${f(center.x)}" cy="${f(center.y)}" r="${f(baseR * pulse)}" fill="${col}" opacity="${f(gOp)}" filter="url(#softWash)" />`;
+        const gId = `pg_${String(objCfg?.id || "o").replace(/[^a-zA-Z0-9_-]/g, "")}_${col.replace(/[^a-zA-Z0-9]/g, "")}`;
+        preUnderHtml += `<defs><radialGradient id="${gId}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${col}" stop-opacity="0.92" /><stop offset="45%" stop-color="${col}" stop-opacity="0.42" /><stop offset="100%" stop-color="${col}" stop-opacity="0" /></radialGradient></defs><circle cx="${f(center.x)}" cy="${f(center.y)}" r="${f(baseR * 1.35 * pulse)}" fill="url(#${gId})" opacity="${f(gOp)}" />`;
       } else if (b.type === "orbit") {
         const cx = b.cx ?? 195;
         const cy = b.cy ?? 250;
