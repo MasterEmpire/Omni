@@ -1008,7 +1008,9 @@
       // Finger-Wrap Layering (Carry Mode): draw curled fingers & thumb over held object's handle
       if (item.obj.attachTo && (item.obj.attachSlot === "handL" || item.obj.attachSlot === "handR") && item.obj.fingerWrap !== false) {
         const parentItem = preparedById[item.obj.attachTo];
-        if (parentItem?.fam.renderHandGripCap) {
+        const parentOp = parentItem?.animState?.opacity ?? 1;
+        const selfOp = item.animState?.opacity ?? item.obj?.opacity ?? 1;
+        if (parentItem?.fam.renderHandGripCap && parentOp > 0.05 && selfOp > 0.05) {
           rawHtml += parentItem.fam.renderHandGripCap(parentItem.solved, parentItem.animState, parentItem.bp, item.obj.attachSlot);
         }
       }
