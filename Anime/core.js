@@ -305,6 +305,8 @@
       if (localT < cueAt) break;
 
       const nextObj = deepMerge(curObj, cue.patch || {});
+      if (curObj.opacity === undefined && nextObj.opacity !== undefined) curObj.opacity = 1;
+      if (nextObj.opacity === undefined && curObj.opacity !== undefined) nextObj.opacity = 1;
       const nextState = resolveFn(nextObj);
 
       if (localT < cueAt + tweenDur && cue.tween > 0) {
