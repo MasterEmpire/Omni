@@ -117,7 +117,8 @@ class HostPlugin : PluginEntry() {
                         hostBridge?.stopForegroundTask()
                         uiState = uiState.copy(isRunning = false, statusError = err)
                     }
-                }
+                },
+                onLog = { msg -> bridge.log("HOST", msg) }
             )
             val loadedTexts = loadPersistedTexts(bridge)
             srv.texts.addAll(loadedTexts)
@@ -162,7 +163,7 @@ class HostPlugin : PluginEntry() {
                         onUpdateSettings = { port, pwEnabled, pw, autoCopy ->
                             updateSettings(bridge, port, pwEnabled, pw, autoCopy)
                         },
-                        onSendText = { txt -> addPhoneText(bridge, txt) },
+                        onSendText = { title, txt -> addPhoneText(bridge, title, txt) },
                         onCopyTextItem = { txt -> bridge.copyToClipboard(txt) },
                         onDeleteTextItem = { id -> deleteTextItem(bridge, id) },
                         onPickFilesToShare = { pickFilesForDesktop(bridge) },
@@ -273,13 +274,15 @@ class HostPlugin : PluginEntry() {
         bridge.showToast("Host settings saved")
     }
 
-    private fun addPhoneText(bridge: HostBridge, raw: String) {
-        val clean = raw.trim()
-        if (clean.isEmpty()) return
+    private fun addPhoneText(bridge: HostBridge, rawTitle: String, rawBody: String) {
+        val cleanTitle = rawTitle.trim()
+        val cleanBody = rawBody.trim()
+        if (cleanTitle.isEmpty() && cleanBody.isEmpty()) return
         val srv = server ?: return
         val item = SharedTextItem(
             id = UUID.randomUUID().toString().take(8),
-            text = clean,
+            title = cleanTitle,
+            text = cleanBody,
             sender = "Phone",
             createdAt = System.currentTimeMillis()
         )
@@ -384,6 +387,7 @@ class HostPlugin : PluginEntry() {
                 arr.put(
                     JSONObject()
                         .put("id", t.id)
+                        .put("title", t.title)
                         .put("text", t.text)
                         .put("sender", t.sender)
                         .put("createdAt", t.createdAt)
@@ -403,7 +407,8 @@ class HostPlugin : PluginEntry() {
                 out.add(
                     SharedTextItem(
                         id = o.getString("id"),
-                        text = o.getString("text"),
+                        title = o.optString("title", ""),
+                        text = o.optString("text", ""),
                         sender = o.optString("sender", "Phone"),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
                     )
@@ -440,7 +445,7 @@ private fun HostScreen(
     onOpenHotspotSettings: () -> Unit,
     onDropBrowserSessions: () -> Unit,
     onUpdateSettings: (port: Int, pwEnabled: Boolean, pw: String, autoCopy: Boolean) -> Unit,
-    onSendText: (String) -> Unit,
+    onSendText: (String, String) -> Unit,
     onCopyTextItem: (String) -> Unit,
     onDeleteTextItem: (String) -> Unit,
     onPickFilesToShare: () -> Unit,
@@ -449,6 +454,7 @@ private fun HostScreen(
     onClose: () -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
+    var draftTitle by remember { mutableStateOf("") }
     var draftText by remember { mutableStateOf("") }
 
     Column(
@@ -742,6 +748,19 @@ private fun HostScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Send Text to Desktop", color = Color(0xFF8B9BB4), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(
+                            value = draftTitle,
+                            onValueChange = { draftTitle = it },
+                            placeholder = { Text("Title (optional)", color = Color(0xFF64748B), fontSize = 13.sp) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF3B82F6),
+                                unfocusedBorderColor = Color(0xFF252E42)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
                             value = draftText,
                             onValueChange = { draftText = it },
                             placeholder = { Text("Paste link, code, or message...", color = Color(0xFF64748B), fontSize = 13.sp) },
@@ -757,10 +776,11 @@ private fun HostScreen(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             Button(
                                 onClick = {
-                                    onSendText(draftText)
+                                    onSendText(draftTitle, draftText)
+                                    draftTitle = ""
                                     draftText = ""
                                 },
-                                enabled = draftText.isNotBlank(),
+                                enabled = draftText.isNotBlank() || draftTitle.isNotBlank(),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6)),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
@@ -820,7 +840,7 @@ private fun HostScreen(
                                         border = BorderStroke(1.dp, Color(0xFF252E42)),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .clickable { onCopyTextItem(t.text) }
+                                            .clickable { onCopyTextItem(t.text.ifBlank { t.title }) }
                                     ) {
                                         Text(
                                             text = "Copy",
@@ -844,14 +864,24 @@ private fun HostScreen(
                                 }
                             }
 
-                            Text(
-                                text = t.text,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                maxLines = if (expanded) Int.MAX_VALUE else 6,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (t.title.isNotBlank()) {
+                                Text(
+                                    text = t.title,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (t.text.isNotBlank()) {
+                                Text(
+                                    text = t.text,
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    maxLines = if (expanded) Int.MAX_VALUE else 6,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
                             if (isLong) {
                                 Text(
@@ -927,9 +957,17 @@ private fun HostScreen(
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(10.dp))
+                            val isSendingNow = state.activeTransfer?.direction == "Sending" && state.activeTransfer.fileName == f.name
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(f.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (f.sizeBytes >= 0) formatBytes(f.sizeBytes) else "Ready", color = Color(0xFF8B9BB4), fontSize = 11.sp)
+                                val sizeLabel = if (f.sizeBytes >= 0) formatBytes(f.sizeBytes) else "Ready"
+                                Text(
+                                    text = if (isSendingNow) "$sizeLabel • Sending to desktop..." else "$sizeLabel • Ready for desktop to download",
+                                    color = if (isSendingNow) Color(0xFF22C55E) else Color(0xFF8B9BB4),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             IconButton(onClick = { onRemoveSharedFile(f.id) }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
