@@ -478,9 +478,26 @@
     });
   }
 
+  function showStageErrorToast(msg) {
+    const wrap = svgEl?.closest(".canvas-wrap");
+    if (!wrap) return;
+    let toast = document.getElementById("stageErrorToast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "stageErrorToast";
+      toast.style.cssText = "position:absolute;bottom:12px;left:12px;right:12px;z-index:50;background:rgba(32,14,14,0.94);border:1px solid #e26a6a;color:#ffd8d8;border-radius:8px;padding:10px 12px;font-size:11.5px;font-family:monospace;white-space:pre-wrap;word-break:break-word;max-height:170px;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.65);";
+      wrap.appendChild(toast);
+    }
+    toast.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;font-family:Inter,sans-serif;font-weight:700;color:#ff8a8a;"><span>Detailed Error</span><button id="btnCloseStageErr" style="padding:2px 7px;font-size:10.5px;">Dismiss</button></div><div>${String(msg).replace(/&/g,"\x26amp;").replace(/</g,"\x26lt;")}</div>`;
+    toast.style.display = "block";
+    const closeBtn = document.getElementById("btnCloseStageErr");
+    if (closeBtn) closeBtn.onclick = () => { toast.style.display = "none"; };
+  }
+
   function setStatus(msg, isErr = false) {
     jsonStatus.textContent = msg;
     jsonStatus.className = "json-status" + (isErr ? " error" : "");
+    if (isErr) showStageErrorToast(msg);
   }
 
   function syncTextareaFromConfig(cfg) {
@@ -1652,7 +1669,9 @@
       setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
       setStatus(`Saved ${a.download} (${(gifBlob.size / 1024).toFixed(0)} KB)!`);
     } catch (err) {
-      setStatus("GIF Export Error: " + err.message, true);
+      console.error("GIF Export Error:", err);
+      const stackTop = err?.stack ? "\n" + String(err.stack).split("\n").slice(0, 4).join("\n") : "";
+      setStatus(`GIF Export Error — ${err?.name || "Error"}: ${err?.message || String(err)}${stackTop}`, true);
     } finally {
       isExporting = false;
       animPaused = wasPaused;
@@ -1745,7 +1764,9 @@
       setTimeout(() => URL.revokeObjectURL(zipUrl), 5000);
       setStatus(`Saved ${a.download} (${zipEntries.length} GIFs)!`);
     } catch (err) {
-      setStatus("Bulk GIF Error: " + err.message, true);
+      console.error("Bulk GIF Error:", err);
+      const stackTop = err?.stack ? "\n" + String(err.stack).split("\n").slice(0, 4).join("\n") : "";
+      setStatus(`Bulk GIF Error — ${err?.name || "Error"}: ${err?.message || String(err)}${stackTop}`, true);
     } finally {
       if (pool) pool.dispose();
       springBank.clear();
