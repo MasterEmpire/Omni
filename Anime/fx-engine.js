@@ -117,27 +117,29 @@
       }
       extra = lines;
     } else if (m.ambientType === "cosmos") {
+      const twT = Math.floor(localT * 10) / 10;
       let stars = "";
-      for (let i = 0; i < 36; i++) {
+      for (let i = 0; i < 28; i++) {
         const sx = hash01(i * 3.1) * W;
         const sy = hash01(i * 7.7) * H;
         const r = 0.8 + hash01(i * 11.3) * 1.8;
-        const tw = 0.25 + 0.65 * Math.abs(Math.sin(localT * (1.2 + hash01(i) * 2) + i));
+        const tw = 0.25 + 0.65 * Math.abs(Math.sin(twT * (1.2 + hash01(i) * 2) + i));
         stars += `<circle cx="${f(sx)}" cy="${f(sy)}" r="${f(r)}" fill="#EFE9FF" opacity="${f(tw)}" />`;
       }
       extra = `
-        <circle cx="${f(W * 0.5)}" cy="${f(H * 0.36)}" r="150" fill="#5D3FD3" opacity="0.22" filter="url(#softWash)" />
+        <circle cx="${f(W * 0.5)}" cy="${f(H * 0.36)}" r="165" fill="#5D3FD3" opacity="0.12" />
+        <circle cx="${f(W * 0.5)}" cy="${f(H * 0.36)}" r="105" fill="#5D3FD3" opacity="0.14" />
         ${stars}
       `;
     } else if (m.ambientType === "sunburst") {
       const sy = H * 0.34;
       extra = `
-        <circle cx="${f(W * 0.5)}" cy="${f(sy)}" r="135" fill="#FFF7D6" opacity="0.72" filter="url(#softWash)" />
+        <circle cx="${f(W * 0.5)}" cy="${f(sy)}" r="145" fill="#FFF7D6" opacity="0.35" />
         <circle cx="${f(W * 0.5)}" cy="${f(sy)}" r="72" fill="#FFFDF0" opacity="0.85" />
       `;
     } else if (m.ambientType === "tension") {
-      const pulse = 0.18 + Math.sin(localT * 5.2) * 0.08;
-      extra = `<circle cx="${f(W * 0.5)}" cy="${f(H * 0.42)}" r="190" fill="#D93838" opacity="${f(pulse)}" filter="url(#softWash)" />`;
+      const pulse = 0.18 + Math.sin((Math.floor(localT * 10) / 10) * 5.2) * 0.08;
+      extra = `<circle cx="${f(W * 0.5)}" cy="${f(H * 0.42)}" r="190" fill="#D93838" opacity="${f(pulse)}" />`;
     }
 
     return `
