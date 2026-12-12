@@ -1277,11 +1277,11 @@
     } else if (activeDragHandle === "head" && targetConfig.head) {
       if (e.shiftKey) targetConfig.head.tilt = Math.round(clamp(dragStart.headTilt + dxScreen * 0.45, -40, 40));
       else {
-        targetConfig.head.turn = Number(clamp(dragStart.headTurn + dxScreen * 0.015, -1, 1).toFixed(2));
+        targetConfig.head.turn = Number(clamp(dragStart.headTurn + dxScreen * 0.015, -2, 2).toFixed(2));
         targetConfig.head.pitch = Number(clamp(dragStart.headPitch - dyScreen * 0.015, -1, 1).toFixed(2));
       }
     } else if (activeDragHandle === "torso" && targetConfig.torso) {
-      targetConfig.torso.turn = Number(clamp(dragStart.torsoTurn + dxScreen * 0.014, -1, 1).toFixed(2));
+      targetConfig.torso.turn = Number(clamp(dragStart.torsoTurn + dxScreen * 0.014, -2, 2).toFixed(2));
       targetConfig.torso.lean = Math.round(clamp(dragStart.torsoLean + dxScreen * 0.25 - dyScreen * 0.2, -45, 45));
     } else if (activeDragHandle === "root") {
       const pt = clientToWorld(e.clientX, e.clientY);
