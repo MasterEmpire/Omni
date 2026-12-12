@@ -676,7 +676,7 @@
       st.root.x = x;
       st.root.y = y;
       st.root.scale = baseScale * scaleMult;
-      orbit3dOverrides.set(i, { x, y, scaleX, opacityMult, effectiveZ });
+      orbit3dOverrides.set(i, { x, y, scaleX, opacityMult, effectiveZ, sinA, nearFade: o3.nearFade });
     }
 
     const sorted = objectsArr
@@ -1002,6 +1002,19 @@
     for (const { idx } of sorted) {
       const item = prepared[idx];
       if (!item) continue;
+      const o3Info = orbit3dOverrides.get(idx);
+      let o3Op = o3Info ? o3Info.opacityMult : 1;
+      if (o3Info?.nearFade) {
+        const nf = typeof o3Info.nearFade === "object" ? o3Info.nearFade : {};
+        const z0 = nf.startZoom ?? 0.78;
+        const z1 = nf.fullZoom ?? 1.02;
+        const s0 = nf.sinStart ?? -0.08;
+        const s1 = nf.sinEnd ?? 0.22;
+        const camIn = clamp((cam.zoom - z0) / Math.max(0.05, z1 - z0), 0, 1);
+        const sinFade = clamp((o3Info.sinA - s0) / Math.max(0.05, s1 - s0), 0, 1);
+        o3Op *= clamp(1 - camIn * sinFade, 0, 1);
+      }
+      if (o3Op <= 0.01) continue;
       let rawHtml = item.fam.render(item.animState, item.solved, item.bp, { uid: `${springKeyPrefix}_${item.uid}` });
 
       if (fx?.wrapObjectWithFX) {
@@ -1059,12 +1072,11 @@
         }
       }
 
-      const o3Info = orbit3dOverrides.get(idx);
       if (o3Info) {
         const sxAttr = o3Info.scaleX !== 1
           ? ` transform="translate(${f(o3Info.x)}, ${f(o3Info.y)}) scale(${f(o3Info.scaleX)}, 1) translate(${f(-o3Info.x)}, ${f(-o3Info.y)})"`
           : "";
-        const opAttr = o3Info.opacityMult < 0.995 ? ` opacity="${f(o3Info.opacityMult)}"` : "";
+        const opAttr = o3Op < 0.995 ? ` opacity="${f(o3Op)}"` : "";
         if (sxAttr || opAttr) rawHtml = `<g${opAttr}${sxAttr}>${rawHtml}</g>`;
       }
 
@@ -1089,7 +1101,7 @@
     objectsHtml += interactionFxHtml;
 
     const moodInk = fx?.getMoodInk ? fx.getMoodInk(sceneObj, localT) : "#24211F";
-    const sceneBackdropHtml = renderSceneBackdrop(sceneObj.scene || {}, null, false, moodInk, cam, metrics);
+    const sceneBackdropHtml = renderSceneBackdrop(sceneObj.scene || {}, null, false, moodInk, cam, metrics, localT);
     return { objectsHtml, overlayHtml, sceneBackdropHtml, count: sorted.length, cam };
   }
 
