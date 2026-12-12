@@ -163,8 +163,6 @@ object HostWebUi {
     <div id="filesSection">
     <div class="grid">
       <!-- Send Files (PC -> Phone) -->
-    <div class="grid">
-      <!-- Send Files (PC -> Phone) -->
       <div class="card">
         <h2>
           <span>Send Files to Phone</span>
