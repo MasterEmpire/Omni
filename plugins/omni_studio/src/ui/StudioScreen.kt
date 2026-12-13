@@ -75,12 +75,29 @@ fun StudioScreen(
         val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
         File(docs, ".omni_runtime/soundfonts").apply { mkdirs() }
     }
+    val instDir = remember {
+        val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        File(docs, ".omni_runtime/instruments").apply { mkdirs() }
+    }
     var availableSf2 by remember { mutableStateOf<List<File>>(emptyList()) }
     var activeSf2Name by remember { mutableStateOf<String?>(engine.soundFont?.fileName) }
     var isDownloadingSf2 by remember { mutableStateOf(false) }
 
+    var customInstruments by remember { mutableStateOf(engine.getInstrumentList()) }
+    var samplerName by remember { mutableStateOf("MySound") }
+    var samplerStartSec by remember { mutableFloatStateOf(0.5f) }
+    var samplerLenSec by remember { mutableFloatStateOf(1.2f) }
+    var stripRumble by remember { mutableStateOf(true) }
+    var isSamplingInst by remember { mutableStateOf(false) }
+
     fun refreshSoundFonts() {
         availableSf2 = sfDir.listFiles()?.filter { it.extension.equals("sf2", true) }?.sortedBy { it.name } ?: emptyList()
+    }
+
+    fun refreshInstruments() {
+        val loaded = AudioToCodeConverter.loadSavedInstruments(instDir)
+        engine.setInstrumentBank(loaded)
+        customInstruments = engine.getInstrumentList()
     }
 
     fun loadSf2File(file: File) {
@@ -98,6 +115,7 @@ fun StudioScreen(
 
     LaunchedEffect(Unit) {
         refreshSoundFonts()
+        refreshInstruments()
         val first = availableSf2.firstOrNull()
         if (first != null && engine.soundFont == null) {
             loadSf2File(first)
@@ -246,7 +264,7 @@ fun StudioScreen(
                 containerColor = Color(0xFF131822),
                 contentColor = Color(0xFFA78BFA)
             ) {
-                listOf("Mixer", "Convert", "AI Code", "SoundFonts").forEachIndexed { idx, title ->
+                listOf("Mixer", "Convert", "AI Code", "Sounds").forEachIndexed { idx, title ->
                     Tab(
                         selected = activeTab == idx,
                         onClick = { activeTab = idx },
@@ -263,16 +281,17 @@ fun StudioScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(
                                     onClick = {
                                         stopAllAudio()
                                         engine.setSliceBank(emptyMap())
                                         currentSong = StudioSong.velvetBreezePreset()
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                                 ) {
-                                    Text("Velvet Breeze (15s)", fontSize = 11.sp)
+                                    Text("Velvet", fontSize = 11.sp)
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -280,9 +299,21 @@ fun StudioScreen(
                                         engine.setSliceBank(emptyMap())
                                         currentSong = StudioSong.celestialDriftPreset()
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                                 ) {
-                                    Text("Celestial Drift (30s)", fontSize = 11.sp)
+                                    Text("Celestial", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        stopAllAudio()
+                                        engine.setSliceBank(emptyMap())
+                                        currentSong = StudioSong.silkWhisperPreset()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Silk Whisper", fontSize = 11.sp)
                                 }
                             }
                         }
@@ -302,8 +333,15 @@ fun StudioScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(track.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            val trackSoundLabel = when {
+                                                track.role == "sampler" && track.samplerId != null ->
+                                                    "Sampled: ${customInstruments.find { it.id == track.samplerId }?.name ?: track.samplerId}"
+                                                track.role == "synth" || track.synth != null ->
+                                                    "AI Synth (${track.synth?.waveform ?: "warm"})"
+                                                else -> GmInstruments.nameFor(track.gmProgram, track.channel)
+                                            }
                                             Text(
-                                                "${GmInstruments.nameFor(track.gmProgram, track.channel)} · ${track.events.size} events",
+                                                "$trackSoundLabel · ${track.events.size} events",
                                                 color = Color(0xFF94A3B8),
                                                 fontSize = 11.sp,
                                                 modifier = Modifier.clickable {
@@ -313,12 +351,34 @@ fun StudioScreen(
                                             DropdownMenu(expanded = showPresetMenu, onDismissRequest = { showPresetMenu = false }) {
                                                 GmInstruments.presets.forEach { (prog, label) ->
                                                     DropdownMenuItem(
-                                                        text = { Text("$prog: $label", fontSize = 12.sp) },
+                                                        text = { Text("SF2 #$prog: $label", fontSize = 12.sp) },
                                                         onClick = {
                                                             showPresetMenu = false
                                                             currentSong = currentSong.copy(
                                                                 tracks = currentSong.tracks.map {
-                                                                    if (it.id == track.id) it.copy(gmProgram = prog) else it
+                                                                    if (it.id == track.id) it.copy(
+                                                                        role = if (it.role == "synth" || it.role == "sampler") "melody" else it.role,
+                                                                        gmProgram = prog,
+                                                                        synth = null,
+                                                                        samplerId = null
+                                                                    ) else it
+                                                                }
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                                customInstruments.forEach { ci ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("Sampled: ${ci.name} (Root ${ci.rootMidi})", fontSize = 12.sp, color = Color(0xFFA78BFA)) },
+                                                        onClick = {
+                                                            showPresetMenu = false
+                                                            currentSong = currentSong.copy(
+                                                                tracks = currentSong.tracks.map {
+                                                                    if (it.id == track.id) it.copy(
+                                                                        role = "sampler",
+                                                                        samplerId = ci.id,
+                                                                        synth = null
+                                                                    ) else it
                                                                 }
                                                             )
                                                         }
@@ -596,107 +656,219 @@ fun StudioScreen(
                     }
                 }
 
-                // TAB 3: SOUNDFONTS (.sf2)
+                // TAB 3: SOUNDS (CUSTOM SOUND SAMPLER + SOUNDFONTS .sf2)
                 3 -> {
-                    Column(
+                    LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            "Load a real General MIDI SoundFont (.sf2) for studio acoustic pianos, Rhodes, flutes, basses, and drum kits. Saved in Documents/.omni_runtime/soundfonts/.",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 12.sp
-                        )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    if (isDownloadingSf2) return@Button
-                                    isDownloadingSf2 = true
-                                    scope.launch {
-                                        try {
-                                            val target = File(sfDir, "TimGM6mb.sf2")
-                                            withContext(Dispatchers.IO) {
-                                                val req = Request.Builder()
-                                                    .url("https://raw.githubusercontent.com/craffel/pretty-midi/main/pretty_midi/TimGM6mb.sf2")
-                                                    .build()
-                                                val resp = sfHttpClient.newCall(req).execute()
-                                                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                                                val bytes = resp.body?.bytes() ?: error("Empty download")
-                                                target.writeBytes(bytes)
-                                            }
-                                            refreshSoundFonts()
-                                            loadSf2File(target)
-                                        } catch (e: Exception) {
-                                            bridge.showToast("Download failed: ${e.message}")
-                                        } finally {
-                                            isDownloadingSf2 = false
-                                        }
-                                    }
-                                },
-                                enabled = !isDownloadingSf2,
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF131822)),
+                                border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.4f))
                             ) {
-                                if (isDownloadingSf2) {
-                                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Downloading 6MB...", fontSize = 12.sp)
-                                } else {
-                                    Text("Download TimGM6mb.sf2 (6MB)", fontSize = 11.sp)
-                                }
-                            }
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Sample Any Sound → Playable Instrument", color = Color(0xFFA78BFA), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(
+                                        "Pick any audio clip, capture a clean 0.4s–2.0s moment you love, and play new AI melodies with that exact sound.",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 11.sp
+                                    )
+                                    OutlinedTextField(
+                                        value = samplerName,
+                                        onValueChange = { samplerName = it },
+                                        label = { Text("Instrument Name", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text("Start At: ${"%.1f".format(samplerStartSec)}s · Length: ${"%.1f".format(samplerLenSec)}s", color = Color.White, fontSize = 11.sp)
+                                    Slider(value = samplerStartSec, onValueChange = { samplerStartSec = it }, valueRange = 0f..14f)
+                                    Slider(value = samplerLenSec, onValueChange = { samplerLenSec = it }, valueRange = 0.4f..2.2f)
 
-                            OutlinedButton(
-                                onClick = {
-                                    bridge.pickFiles("*/*", false) { uris ->
-                                        val uri = uris.firstOrNull() ?: return@pickFiles
-                                        scope.launch {
-                                            try {
-                                                val dest = File(sfDir, "custom_${System.currentTimeMillis()}.sf2")
-                                                withContext(Dispatchers.IO) {
-                                                    context.contentResolver.openInputStream(uri)?.use { inp ->
-                                                        dest.outputStream().use { out -> inp.copyTo(out) }
-                                                    } ?: error("Cannot read selected file")
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Strip low kick/bass rumble (<180Hz)", color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                                        Switch(checked = stripRumble, onCheckedChange = { stripRumble = it })
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            bridge.pickFiles("audio/*", false) { uris ->
+                                                val uri = uris.firstOrNull() ?: return@pickFiles
+                                                isSamplingInst = true
+                                                scope.launch {
+                                                    try {
+                                                        val inst = AudioToCodeConverter.captureInstrumentSnippet(
+                                                            context = context,
+                                                            uri = uri,
+                                                            name = samplerName.ifBlank { "CustomSound" },
+                                                            startSec = samplerStartSec,
+                                                            lengthSec = samplerLenSec,
+                                                            stripLowRumble = stripRumble,
+                                                            outDir = instDir
+                                                        )
+                                                        engine.putInstrument(inst)
+                                                        refreshInstruments()
+                                                        bridge.showToast("Saved '${inst.name}' (Pitch MIDI ${inst.rootMidi})!")
+                                                        engine.previewInstrument(scope, inst)
+                                                    } catch (e: Exception) {
+                                                        bridge.showToast("Sample failed: ${e.message}")
+                                                    } finally {
+                                                        isSamplingInst = false
+                                                    }
                                                 }
-                                                refreshSoundFonts()
-                                                loadSf2File(dest)
-                                            } catch (e: Exception) {
-                                                bridge.showToast("Import failed: ${e.message}")
                                             }
-                                        }
+                                        },
+                                        enabled = !isSamplingInst,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                                    ) {
+                                        Text(if (isSamplingInst) "Capturing..." else "Pick Audio & Save Instrument")
                                     }
                                 }
-                            ) {
-                                Text("Import .sf2", fontSize = 11.sp)
                             }
                         }
 
-                        HorizontalDivider(color = Color(0xFF1E293B))
-
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(availableSf2, key = { it.absolutePath }) { file ->
-                                val isActive = activeSf2Name == file.name
+                        if (customInstruments.isNotEmpty()) {
+                            item {
+                                Text("Saved Custom Instruments (${customInstruments.size})", color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            items(customInstruments, key = { it.id }) { inst ->
                                 Card(
                                     shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color(0xFF131822)),
-                                    border = BorderStroke(1.dp, if (isActive) Color(0xFF3FB950) else Color.White.copy(alpha = 0.08f)),
-                                    modifier = Modifier.fillMaxWidth().clickable { loadSf2File(file) }
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(12.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
-                                            Text(file.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                            Text("${file.length() / (1024 * 1024)} MB", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(inst.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                            Text("id: ${inst.id} · Root MIDI ${inst.rootMidi}", color = Color(0xFF94A3B8), fontSize = 11.sp)
                                         }
-                                        if (isActive) {
-                                            Text("ACTIVE", color = Color(0xFF3FB950), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                        } else {
-                                            Icon(Icons.Default.Refresh, contentDescription = "Load", tint = Color(0xFF58A6FF))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Button(
+                                                onClick = { engine.previewInstrument(scope, inst) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text("Test", fontSize = 11.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    File(instDir, "${inst.id}.wav").delete()
+                                                    File(instDir, "${inst.id}.json").delete()
+                                                    refreshInstruments()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text("Del", fontSize = 11.sp, color = Color(0xFFF87171))
+                                            }
                                         }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            HorizontalDivider(color = Color(0xFF1E293B))
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "SoundFonts (.sf2) — Studio Pianos, Rhodes, Strings, Drums",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (isDownloadingSf2) return@Button
+                                        isDownloadingSf2 = true
+                                        scope.launch {
+                                            try {
+                                                val target = File(sfDir, "TimGM6mb.sf2")
+                                                withContext(Dispatchers.IO) {
+                                                    val req = Request.Builder()
+                                                        .url("https://raw.githubusercontent.com/craffel/pretty-midi/main/pretty_midi/TimGM6mb.sf2")
+                                                        .build()
+                                                    val resp = sfHttpClient.newCall(req).execute()
+                                                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                                                    val bytes = resp.body?.bytes() ?: error("Empty download")
+                                                    target.writeBytes(bytes)
+                                                }
+                                                refreshSoundFonts()
+                                                loadSf2File(target)
+                                            } catch (e: Exception) {
+                                                bridge.showToast("Download failed: ${e.message}")
+                                            } finally {
+                                                isDownloadingSf2 = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !isDownloadingSf2,
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB))
+                                ) {
+                                    if (isDownloadingSf2) {
+                                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Downloading...", fontSize = 12.sp)
+                                    } else {
+                                        Text("Download TimGM6mb.sf2", fontSize = 11.sp)
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        bridge.pickFiles("*/*", false) { uris ->
+                                            val uri = uris.firstOrNull() ?: return@pickFiles
+                                            scope.launch {
+                                                try {
+                                                    val dest = File(sfDir, "custom_${System.currentTimeMillis()}.sf2")
+                                                    withContext(Dispatchers.IO) {
+                                                        context.contentResolver.openInputStream(uri)?.use { inp ->
+                                                            dest.outputStream().use { out -> inp.copyTo(out) }
+                                                        } ?: error("Cannot read selected file")
+                                                    }
+                                                    refreshSoundFonts()
+                                                    loadSf2File(dest)
+                                                } catch (e: Exception) {
+                                                    bridge.showToast("Import failed: ${e.message}")
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text("Import .sf2", fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        items(availableSf2, key = { it.absolutePath }) { file ->
+                            val isActive = activeSf2Name == file.name
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF131822)),
+                                border = BorderStroke(1.dp, if (isActive) Color(0xFF3FB950) else Color.White.copy(alpha = 0.08f)),
+                                modifier = Modifier.fillMaxWidth().clickable { loadSf2File(file) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(file.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text("${file.length() / (1024 * 1024)} MB", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                    }
+                                    if (isActive) {
+                                        Text("ACTIVE", color = Color(0xFF3FB950), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    } else {
+                                        Icon(Icons.Default.Refresh, contentDescription = "Load", tint = Color(0xFF58A6FF))
                                     }
                                 }
                             }
