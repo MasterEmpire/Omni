@@ -663,6 +663,11 @@
             '  * **NO** farewells, channel plugs, or outros (no "በቀጣይ ቪዲዮ እንገናኝ", "ላይክ ሼር አድርጉ").',
             '  * Jump directly into the core dilemma/concept on line one, deliver the lesson, and end on a crisp, powerful summary statement.',
             '* **100% Audio Independence:** The voiceover must make complete, standalone sense as pure audio. **NEVER** refer to visuals, diagrams, positions, or screens (never use phrases like "በስክሪኑ ላይ እንደምታዩት", "በግራ በኩል ያለው", "ይህ ምስል እንደሚያሳየው"). Animation will be synced to the audio later; the script must never narrate the animation.',
+            '* **Strict TTS Safety (Clean Speakable Prose Only):** Every line after the `< Section Title >` header is fed directly into a Text-to-Speech engine, so write 100% clean, natural, speakable paragraphs only:',
+            '  * **NO** brackets or parentheses of any kind (`()`, `[]`, `{}`) inside the script body—weave clarifications naturally into sentences using commas.',
+            '  * **NO** markdown formatting inside the script body (`*`, `**`, `_`, `#`, `~`, backticks, bullet points, or numbered list syntax).',
+            '  * **NO** symbols, shorthand, or emojis (`&`, `/`, `\\`, `+`, `=`, `%`, `@`, `->`, `•`, `—`, emojis). Always write words out naturally as spoken (for example, write `percent` or `በመቶ` instead of `%`, `and` or `እና` instead of `&`, `or` or `versus` instead of `/`).',
+            '  * Use only standard sentence punctuation (`።`, `፣`, `፤`, `.`, `,`, `?`, `!`) so the voiceover paces and pauses cleanly.',
             '',
             '---',
             '',
@@ -772,7 +777,7 @@
             thinkingLevel: 'High',
             tempChat: false,
             temperature: 'Default',
-            sysTitle: 'Addis Scriptwriter v1',
+            sysTitle: 'Addis Scriptwriter v2',
             sysPrompt: DEFAULT_SYS_PROMPT,
             turn1Prompt: DEFAULT_TURN1_PROMPT,
             turn2Prompt: DEFAULT_TURN2_PROMPT,
@@ -816,8 +821,17 @@
                     }
                 }
             } catch(_) {}
-            if (!state.sysPrompt) state.sysPrompt = DEFAULT_SYS_PROMPT;
-            else state.sysPrompt = state.sysPrompt.replace('እንደሚያየው', 'እንደሚያሳየው');
+            if (!state.sysPrompt) {
+                state.sysPrompt = DEFAULT_SYS_PROMPT;
+            } else {
+                state.sysPrompt = state.sysPrompt.replace('እንደሚያየው', 'እንደሚያሳየው');
+                if (state.sysPrompt.startsWith('You are an elite educational scriptwriter') && !state.sysPrompt.includes('Strict TTS Safety')) {
+                    state.sysPrompt = DEFAULT_SYS_PROMPT;
+                    if (!state.sysTitle || state.sysTitle === 'Addis Scriptwriter v1') {
+                        state.sysTitle = 'Addis Scriptwriter v2';
+                    }
+                }
+            }
             if (!state.turn1Prompt) state.turn1Prompt = DEFAULT_TURN1_PROMPT;
             if (!state.turn2Prompt) state.turn2Prompt = DEFAULT_TURN2_PROMPT;
             if (!Array.isArray(state.courses) || state.courses.length === 0) {
@@ -848,7 +862,7 @@
             document.getElementById('select-thinking').value = state.thinkingLevel || 'High';
             document.getElementById('select-temp-chat').value = String(state.tempChat === true);
             document.getElementById('input-temperature').value = state.temperature !== undefined ? String(state.temperature) : 'Default';
-            document.getElementById('input-sys-title').value = state.sysTitle || 'Addis Scriptwriter v1';
+            document.getElementById('input-sys-title').value = state.sysTitle || 'Addis Scriptwriter v2';
             document.getElementById('input-sys-prompt').value = state.sysPrompt || DEFAULT_SYS_PROMPT;
             document.getElementById('input-turn1-prompt').value = state.turn1Prompt || DEFAULT_TURN1_PROMPT;
             document.getElementById('input-turn2-prompt').value = state.turn2Prompt || DEFAULT_TURN2_PROMPT;
@@ -1008,7 +1022,7 @@
         document.getElementById('input-turn2-prompt').oninput = function() { state.turn2Prompt = this.value; saveState(); };
 
         document.getElementById('btn-reset-default-prompts').onclick = function() {
-            state.sysTitle = 'Addis Scriptwriter v1';
+            state.sysTitle = 'Addis Scriptwriter v2';
             state.sysPrompt = DEFAULT_SYS_PROMPT;
             state.turn1Prompt = DEFAULT_TURN1_PROMPT;
             state.turn2Prompt = DEFAULT_TURN2_PROMPT;
@@ -1995,7 +2009,7 @@
                 workerUI.prog.innerText = 'Initializing session...';
             }
 
-            const resolvedSysTitle = (state.sysTitle || '').trim() || 'Addis Scriptwriter v1';
+            const resolvedSysTitle = (state.sysTitle || '').trim() || 'Addis Scriptwriter v2';
             let session = warmMap[profileId] || null;
 
             async function ensureFreshSession(forceNew, reasonLabel, targetModel) {
