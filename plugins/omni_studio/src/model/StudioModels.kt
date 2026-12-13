@@ -3,6 +3,59 @@ package com.omni.plugin.studio.model
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class SynthPatch(
+    val waveform: String = "warm", // "warm", "sine", "saw", "pluck", "bell", "fm_rhodes", "organ"
+    val brightnessHz: Float = 3200f,
+    val attackSec: Float = 0.04f,
+    val decaySec: Float = 0.45f,
+    val sustain: Float = 0.72f,
+    val releaseSec: Float = 0.38f,
+    val airMix: Float = 0.0f,
+    val airFreqHz: Float = 1750f,
+    val chorusCents: Float = 6.0f,
+    val vibratoHz: Float = 4.8f,
+    val vibratoDepth: Float = 0.0035f,
+    val glideSec: Float = 0.09f,
+    val octaveBlend: Float = 0.0f
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("waveform", waveform)
+        put("brightnessHz", brightnessHz.toDouble())
+        put("attackSec", attackSec.toDouble())
+        put("decaySec", decaySec.toDouble())
+        put("sustain", sustain.toDouble())
+        put("releaseSec", releaseSec.toDouble())
+        put("airMix", airMix.toDouble())
+        put("airFreqHz", airFreqHz.toDouble())
+        put("chorusCents", chorusCents.toDouble())
+        put("vibratoHz", vibratoHz.toDouble())
+        put("vibratoDepth", vibratoDepth.toDouble())
+        put("glideSec", glideSec.toDouble())
+        put("octaveBlend", octaveBlend.toDouble())
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): SynthPatch? {
+            if (obj == null) return null
+            return SynthPatch(
+                waveform = obj.optString("waveform", "warm"),
+                brightnessHz = obj.optDouble("brightnessHz", 3200.0).toFloat().coerceIn(120f, 16000f),
+                attackSec = obj.optDouble("attackSec", 0.04).toFloat().coerceIn(0.002f, 4.0f),
+                decaySec = obj.optDouble("decaySec", 0.45).toFloat().coerceIn(0.02f, 6.0f),
+                sustain = obj.optDouble("sustain", 0.72).toFloat().coerceIn(0.01f, 1.0f),
+                releaseSec = obj.optDouble("releaseSec", 0.38).toFloat().coerceIn(0.03f, 5.0f),
+                airMix = obj.optDouble("airMix", 0.0).toFloat().coerceIn(0f, 0.75f),
+                airFreqHz = obj.optDouble("airFreqHz", 1750.0).toFloat().coerceIn(350f, 7000f),
+                chorusCents = obj.optDouble("chorusCents", 6.0).toFloat().coerceIn(0f, 30f),
+                vibratoHz = obj.optDouble("vibratoHz", 4.8).toFloat().coerceIn(0.5f, 12f),
+                vibratoDepth = obj.optDouble("vibratoDepth", 0.0035).toFloat().coerceIn(0f, 0.03f),
+                glideSec = obj.optDouble("glideSec", 0.09).toFloat().coerceIn(0.005f, 0.6f),
+                octaveBlend = obj.optDouble("octaveBlend", 0.0).toFloat().coerceIn(0f, 0.6f)
+            )
+        }
+    }
+}
+
 data class StudioNoteEvent(
     val startSec: Double,
     val durSec: Double,
@@ -18,13 +71,15 @@ data class StudioNoteEvent(
 data class StudioTrack(
     val id: String,
     val name: String,
-    val role: String, // "chords", "melody", "bass", "drums", "pad", "audio_slice"
+    val role: String, // "chords", "melody", "bass", "drums", "pad", "synth", "sampler", "audio_slice"
     val gmProgram: Int = 0, // 0=Grand Piano, 4=Rhodes, 33=Finger Bass, 73=Flute, 89=Warm Pad
     val channel: Int = 0,   // 9 = General MIDI Percussion
     val volume: Float = 0.85f,
     val pan: Float = 0f,
     val muted: Boolean = false,
     val solo: Boolean = false,
+    val synth: SynthPatch? = null,
+    val samplerId: String? = null,
     val events: List<StudioNoteEvent> = emptyList()
 )
 
@@ -59,6 +114,8 @@ data class StudioSong(
                         put("pan", tr.pan.toDouble())
                         put("muted", tr.muted)
                         put("solo", tr.solo)
+                        if (tr.synth != null) put("synth", tr.synth.toJson())
+                        if (tr.samplerId != null) put("samplerId", tr.samplerId)
                         put("events", JSONArray().apply {
                             tr.events.forEach { ev ->
                                 put(JSONObject().apply {
@@ -117,6 +174,8 @@ data class StudioSong(
                         pan = t.optDouble("pan", 0.0).toFloat().coerceIn(-1f, 1f),
                         muted = t.optBoolean("muted", false),
                         solo = t.optBoolean("solo", false),
+                        synth = SynthPatch.fromJson(t.optJSONObject("synth")),
+                        samplerId = if (t.has("samplerId") && !t.isNull("samplerId")) t.optString("samplerId") else null,
                         events = events
                     )
                 )
@@ -272,6 +331,113 @@ data class StudioSong(
                     StudioTrack("pad", "Nebula Strings", "pad", gmProgram = 89, channel = 1, volume = 0.72f, events = padEvents),
                     StudioTrack("lead", "Celestial Flute", "melody", gmProgram = 73, channel = 2, volume = 0.88f, events = fluteLead),
                     StudioTrack("bass", "Warm Sub Bass", "bass", gmProgram = 32, channel = 3, volume = 0.84f, events = bassEvents)
+                )
+            )
+        }
+        fun silkWhisperPreset(): StudioSong {
+            val beat = 0.88235
+            val drumEvents = mutableListOf<StudioNoteEvent>()
+            for (b in 0 until 8) {
+                val bs = b * (beat * 4.0)
+                drumEvents += StudioNoteEvent(bs, 0.22, 36, 98)
+                drumEvents += StudioNoteEvent(bs + beat, 0.16, 37, 78)
+                drumEvents += StudioNoteEvent(bs + beat * 1.5, 0.06, 42, 48)
+                drumEvents += StudioNoteEvent(bs + beat * 2.0, 0.22, 36, 90)
+                drumEvents += StudioNoteEvent(bs + beat * 2.5, 0.06, 42, 44)
+                drumEvents += StudioNoteEvent(bs + beat * 3.0, 0.18, 38, 84)
+                drumEvents += StudioNoteEvent(bs + beat * 3.5, 0.08, 42, 56)
+            }
+
+            fun chord(notes: List<Int>, start: Double, dur: Double): List<StudioNoteEvent> =
+                notes.mapIndexed { idx, m -> StudioNoteEvent(start + idx * 0.018, dur, m, 74) }
+
+            val rhodesEvents = mutableListOf<StudioNoteEvent>().apply {
+                for (rep in 0 until 2) {
+                    val off = rep * 14.118
+                    addAll(chord(listOf(53, 58, 60, 65, 68), off + 0.0, 3.3))
+                    addAll(chord(listOf(56, 60, 63, 67, 70), off + 3.529, 3.3))
+                    addAll(chord(listOf(53, 60, 63, 68), off + 7.059, 1.65))
+                    addAll(chord(listOf(51, 55, 58, 62), off + 8.824, 1.65))
+                    addAll(chord(listOf(48, 55, 58, 63), off + 10.588, 1.65))
+                    addAll(chord(listOf(53, 56, 58, 65), off + 12.353, 1.65))
+                }
+            }
+
+            val bassEvents = mutableListOf<StudioNoteEvent>().apply {
+                for (rep in 0 until 2) {
+                    val off = rep * 14.118
+                    add(StudioNoteEvent(off + 0.0, 1.65, 34, 94))
+                    add(StudioNoteEvent(off + 1.765, 1.65, 34, 88))
+                    add(StudioNoteEvent(off + 3.529, 1.65, 44, 96))
+                    add(StudioNoteEvent(off + 5.294, 1.65, 44, 90))
+                    add(StudioNoteEvent(off + 7.059, 1.65, 41, 96))
+                    add(StudioNoteEvent(off + 8.824, 1.65, 39, 94))
+                    add(StudioNoteEvent(off + 10.588, 1.65, 36, 98))
+                    add(StudioNoteEvent(off + 12.353, 1.65, 34, 92))
+                }
+            }
+
+            val whisperPatch = SynthPatch(
+                waveform = "warm",
+                brightnessHz = 2150f,
+                attackSec = 0.095f,
+                decaySec = 0.55f,
+                sustain = 0.68f,
+                releaseSec = 0.52f,
+                airMix = 0.24f,
+                airFreqHz = 1650f,
+                chorusCents = 8.5f,
+                vibratoHz = 4.6f,
+                vibratoDepth = 0.0038f,
+                glideSec = 0.11f,
+                octaveBlend = 0.10f
+            )
+
+            val whisperLead = listOf(
+                StudioNoteEvent(0.441, 0.90, 65, 86),
+                StudioNoteEvent(1.380, 1.05, 72, 92, 65),
+                StudioNoteEvent(2.500, 0.90, 68, 86, 72),
+                StudioNoteEvent(3.750, 0.95, 75, 94, 68),
+                StudioNoteEvent(4.853, 1.15, 80, 98, 75),
+                StudioNoteEvent(6.176, 0.85, 79, 92, 80),
+                StudioNoteEvent(7.279, 0.90, 77, 94),
+                StudioNoteEvent(8.235, 0.85, 72, 88, 77),
+                StudioNoteEvent(9.118, 0.80, 79, 94, 72),
+                StudioNoteEvent(9.926, 0.70, 82, 98, 79),
+                StudioNoteEvent(10.809, 0.90, 75, 94, 82),
+                StudioNoteEvent(11.765, 0.85, 72, 88),
+                StudioNoteEvent(12.647, 0.85, 65, 82, 72),
+                StudioNoteEvent(13.529, 0.65, 70, 86, 65),
+
+                StudioNoteEvent(14.559, 0.75, 65, 86),
+                StudioNoteEvent(15.441, 1.05, 77, 96, 65),
+                StudioNoteEvent(16.544, 0.55, 75, 90),
+                StudioNoteEvent(17.132, 0.55, 72, 86),
+                StudioNoteEvent(17.868, 0.95, 80, 96, 72),
+                StudioNoteEvent(18.971, 1.15, 84, 100, 80),
+                StudioNoteEvent(20.147, 0.55, 82, 94),
+                StudioNoteEvent(20.735, 0.55, 75, 88, 82),
+                StudioNoteEvent(21.397, 0.85, 77, 94),
+                StudioNoteEvent(22.279, 0.85, 80, 96, 77),
+                StudioNoteEvent(23.162, 0.80, 79, 92),
+                StudioNoteEvent(24.044, 0.75, 70, 84, 79),
+                StudioNoteEvent(24.926, 0.90, 75, 88, 70),
+                StudioNoteEvent(25.950, 1.10, 68, 80, 75),
+                StudioNoteEvent(27.100, 1.45, 65, 70, 68)
+            )
+
+            return StudioSong(
+                title = "Silk Whisper (AI Synth Recipe)",
+                bpm = 68,
+                swing = 0.45f,
+                durationSec = 30.0,
+                reverbMix = 0.44f,
+                delayMix = 0.28f,
+                tracks = listOf(
+                    StudioTrack("drums", "Soft Pocket Drums", "drums", gmProgram = 0, channel = 9, volume = 0.82f, events = drumEvents),
+                    StudioTrack("rhodes", "Warm Rhodes Chords", "chords", gmProgram = 4, channel = 0, volume = 0.78f, pan = -0.1f, events = rhodesEvents),
+                    StudioTrack("bass", "Sub Fingered Bass", "bass", gmProgram = 33, channel = 1, volume = 0.88f, events = bassEvents),
+                    StudioTrack("silk_whisper", "AI Silk Whisper Lead", "synth", gmProgram = 73, channel = 2, volume = 0.94f, pan = 0.05f, synth = whisperPatch, events = whisperLead)
                 )
             )
         }
