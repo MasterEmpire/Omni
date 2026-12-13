@@ -162,6 +162,21 @@
                 </button>
             </div>
 
+            <!-- Course Bulk Controls -->
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#0D1117] border border-gray-800 rounded-xl text-xs">
+                <div class="flex flex-wrap items-center gap-4">
+                    <label class="flex items-center gap-1.5 cursor-pointer text-gray-200 font-semibold">
+                        <input type="checkbox" id="check-all-courses-active" class="accent-sky-500" checked />
+                        <span>Enable All / Cross All</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 cursor-pointer text-emerald-300 font-semibold">
+                        <input type="checkbox" id="check-all-courses-done" class="accent-emerald-500" />
+                        <span>Mark All Complete</span>
+                    </label>
+                </div>
+                <span id="course-queue-summary" class="text-[11px] font-mono text-gray-400">0 active • 0 done</span>
+            </div>
+
             <!-- Courses List -->
             <div id="course-queue-container" class="space-y-2 pt-1"></div>
         </div>
@@ -1243,9 +1258,46 @@
         }
 
         // 6. Course Queue & .md Chapter Scanner
+        function syncCourseBulkControls() {
+            const allActiveCb = document.getElementById('check-all-courses-active');
+            const allDoneCb = document.getElementById('check-all-courses-done');
+            const summaryEl = document.getElementById('course-queue-summary');
+            const courses = state.courses || [];
+            const total = courses.length;
+            const activeCount = courses.filter(c => c.enabled !== false).length;
+            const doneCount = courses.filter(c => !!c.completed).length;
+
+            if (summaryEl) {
+                summaryEl.innerText = activeCount + ' active • ' + doneCount + ' done / ' + total;
+            }
+            if (allActiveCb) {
+                allActiveCb.checked = total > 0 && activeCount === total;
+                allActiveCb.indeterminate = activeCount > 0 && activeCount < total;
+            }
+            if (allDoneCb) {
+                allDoneCb.checked = total > 0 && doneCount === total;
+                allDoneCb.indeterminate = doneCount > 0 && doneCount < total;
+            }
+        }
+
+        document.getElementById('check-all-courses-active').onchange = function() {
+            const enableAll = this.checked;
+            (state.courses || []).forEach(c => { c.enabled = enableAll; });
+            saveState();
+            renderCourseQueue();
+        };
+
+        document.getElementById('check-all-courses-done').onchange = function() {
+            const markDone = this.checked;
+            (state.courses || []).forEach(c => { c.completed = markDone; });
+            saveState();
+            renderCourseQueue();
+        };
+
         function renderCourseQueue() {
             const container = document.getElementById('course-queue-container');
             container.innerHTML = '';
+            syncCourseBulkControls();
 
             if (!state.courses || state.courses.length === 0) {
                 container.innerHTML = '<div class="text-xs text-gray-500 p-2">No courses added. Add one above.</div>';
@@ -1287,12 +1339,29 @@
                 const right = document.createElement('div');
                 right.className = 'flex items-center gap-2';
 
+                const completeLabel = document.createElement('label');
+                completeLabel.className = 'flex items-center gap-1.5 cursor-pointer text-emerald-300 text-[11px]';
+                const completeCb = document.createElement('input');
+                completeCb.type = 'checkbox';
+                completeCb.className = 'accent-emerald-500';
+                completeCb.checked = !!course.completed;
+                completeCb.onclick = function(e) { e.stopPropagation(); };
+                completeCb.onchange = function(e) {
+                    e.stopPropagation();
+                    course.completed = this.checked;
+                    saveState();
+                    renderCourseQueue();
+                };
+                completeLabel.appendChild(completeCb);
+                completeLabel.appendChild(document.createTextNode('Done'));
+
                 const toggleLabel = document.createElement('label');
                 toggleLabel.className = 'flex items-center gap-1.5 cursor-pointer text-gray-300 text-[11px]';
                 const toggle = document.createElement('input');
                 toggle.type = 'checkbox';
                 toggle.className = 'accent-sky-500';
                 toggle.checked = course.enabled !== false;
+                toggle.onclick = function(e) { e.stopPropagation(); };
                 toggle.onchange = function(e) {
                     e.stopPropagation();
                     course.enabled = this.checked;
@@ -1366,6 +1435,7 @@
                 };
 
                 right.appendChild(reorderBox);
+                right.appendChild(completeLabel);
                 right.appendChild(toggleLabel);
                 right.appendChild(btnView);
                 right.appendChild(btnDel);
@@ -2413,11 +2483,11 @@
 
             const enabledCourses = state.courses.filter(c => c.enabled !== false && !c.completed);
             const targetCourses = state.multiCourseEnabled
-                ? (enabledCourses.length > 0 ? enabledCourses : state.courses.filter(c => c.enabled !== false))
+                ? enabledCourses
                 : state.courses.filter(c => c.code === state.selectedCourseCode);
 
             if (targetCourses.length === 0) {
-                Omni.toast('No active courses in queue! Add or enable courses in Courses tab.');
+                Omni.toast('No uncompleted active courses in queue! Enable or unmark Done in Courses tab.');
                 switchDeck('pipeline');
                 return;
             }
