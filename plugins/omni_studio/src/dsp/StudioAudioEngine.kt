@@ -16,8 +16,9 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
@@ -47,6 +48,11 @@ class StudioAudioEngine {
 
     private fun midiToFreq(midi: Double): Double = 440.0 * 2.0.pow((midi - 69.0) / 12.0)
 
+    private fun sliceIndex(id: String?): Int? {
+        if (id == null || !id.startsWith("slice_")) return null
+        return id.removePrefix("slice_").toIntOrNull()
+    }
+
     /**
      * Renders the entire StudioSong into stereo interleaved 16-bit PCM floats [-1, 1]
      * using SoundFont2 samples (when loaded), extracted hybrid audio slices, and
@@ -69,7 +75,8 @@ class StudioAudioEngine {
             val isDrum = track.channel == 9 || track.role == "drums"
             val trackGain = track.volume * 0.55f
 
-            for (ev in track.events) {
+            for (evIdx in track.events.indices) {
+                val ev = track.events[evIdx]
                 val startFrame = (ev.startSec * SAMPLE_RATE).toInt().coerceAtLeast(0)
                 if (startFrame >= totalFrames) continue
 
@@ -78,19 +85,78 @@ class StudioAudioEngine {
                 val panL = kotlin.math.sqrt(((1f - pan) * 0.5f).toDouble()).toFloat()
                 val panR = kotlin.math.sqrt(((1f + pan) * 0.5f).toDouble()).toFloat()
 
-                // 1. Check Hybrid Extracted Audio Slice first (100% original timbre preservation)
+                // 1. Hybrid Stereo Audio Slice (100% unity stereo playback when unedited, rate-scalable for AI edits)
                 val slice = ev.sliceId?.let { sliceBank[it] }
-                if (slice != null && slice.isNotEmpty()) {
-                    val durFrames = minOf(slice.size, totalFrames - startFrame)
-                    val fadeFrames = minOf(220, durFrames / 4)
-                    for (i in 0 until durFrames) {
-                        var env = 1f
-                        if (i < fadeFrames) env = i.toFloat() / fadeFrames
-                        else if (i > durFrames - fadeFrames) env = (durFrames - i).toFloat() / fadeFrames
-                        val s = (slice[i] / 32768f) * velGain * env * 1.45f
-                        val idx = startFrame + i
-                        dryL[idx] += s * panL
-                        dryR[idx] += s * panR
+                if (slice != null && slice.size >= 2) {
+                    val sliceFrames = slice.size / 2
+                    val rate = ev.rate.coerceIn(0.25f, 3.0f)
+                    val requestedOutFrames = (ev.durSec * SAMPLE_RATE).toInt().coerceAtLeast(1)
+                    val maxSrcOutFrames = ((sliceFrames - 1) / rate).toInt().coerceAtLeast(1)
+                    val durFrames = minOf(requestedOutFrames, maxSrcOutFrames, totalFrames - startFrame)
+
+                    val curIdx = sliceIndex(ev.sliceId)
+                    val prevEv = if (evIdx > 0) track.events[evIdx - 1] else null
+                    val prevIdx = sliceIndex(prevEv?.sliceId)
+                    val nextEv = if (evIdx + 1 < track.events.size) track.events[evIdx + 1] else null
+                    val nextIdx = sliceIndex(nextEv?.sliceId)
+
+                    val isContigPrev = curIdx != null && prevIdx != null && curIdx == prevIdx + 1 &&
+                        rate == 1.0f && prevEv!!.rate == 1.0f &&
+                        abs((prevEv.startSec + prevEv.durSec) - ev.startSec) < 0.005
+                    val isContigNext = curIdx != null && nextIdx != null && nextIdx == curIdx + 1 &&
+                        rate == 1.0f && nextEv!!.rate == 1.0f &&
+                        abs((ev.startSec + ev.durSec) - nextEv.startSec) < 0.005
+
+                    val fadeInFrames = if (isContigPrev) 0 else minOf(176, durFrames / 4)
+                    val fadeOutFrames = if (isContigNext) 0 else minOf(176, durFrames / 4)
+
+                    val unityGain = track.volume * (ev.velocity / 127f)
+                    val sGainL = unityGain * min(1f, 1f - pan)
+                    val sGainR = unityGain * min(1f, 1f + pan)
+                    val revSendAmt = if (song.reverbMix > 0.01f) 0.35f else 0f
+
+                    if (rate == 1.0f) {
+                        for (i in 0 until durFrames) {
+                            var env = 1f
+                            if (fadeInFrames > 0 && i < fadeInFrames) env = i.toFloat() / fadeInFrames
+                            else if (fadeOutFrames > 0 && i > durFrames - fadeOutFrames) env = (durFrames - i).toFloat() / fadeOutFrames
+
+                            val sL = (slice[i * 2] / 32768f) * sGainL * env
+                            val sR = (slice[i * 2 + 1] / 32768f) * sGainR * env
+                            val idx = startFrame + i
+                            dryL[idx] += sL
+                            dryR[idx] += sR
+                            if (revSendAmt > 0f) {
+                                wetSendL[idx] += sL * revSendAmt
+                                wetSendR[idx] += sR * revSendAmt
+                            }
+                        }
+                    } else {
+                        for (i in 0 until durFrames) {
+                            var env = 1f
+                            if (fadeInFrames > 0 && i < fadeInFrames) env = i.toFloat() / fadeInFrames
+                            else if (fadeOutFrames > 0 && i > durFrames - fadeOutFrames) env = (durFrames - i).toFloat() / fadeOutFrames
+
+                            val srcPos = i * rate.toDouble()
+                            val f0 = srcPos.toInt().coerceIn(0, sliceFrames - 1)
+                            val f1 = (f0 + 1).coerceAtMost(sliceFrames - 1)
+                            val frac = (srcPos - f0).toFloat()
+
+                            val l0 = slice[f0 * 2].toFloat()
+                            val l1 = slice[f1 * 2].toFloat()
+                            val r0 = slice[f0 * 2 + 1].toFloat()
+                            val r1 = slice[f1 * 2 + 1].toFloat()
+
+                            val sL = ((l0 + (l1 - l0) * frac) / 32768f) * sGainL * env
+                            val sR = ((r0 + (r1 - r0) * frac) / 32768f) * sGainR * env
+                            val idx = startFrame + i
+                            dryL[idx] += sL
+                            dryR[idx] += sR
+                            if (revSendAmt > 0f) {
+                                wetSendL[idx] += sL * revSendAmt
+                                wetSendR[idx] += sR * revSendAmt
+                            }
+                        }
                     }
                     continue
                 }
@@ -163,9 +229,9 @@ class StudioAudioEngine {
             val mixL = dryL[i] + revL * revMix * 0.45f + dOutL * delMix * 0.5f
             val mixR = dryR[i] + revR * revMix * 0.45f + dOutR * delMix * 0.5f
 
-            // Transparent soft limiter
-            val limL = tanh(mixL.toDouble()).toFloat()
-            val limR = tanh(mixR.toDouble()).toFloat()
+            // Bit-transparent passthrough below 0.98, soft ceiling above 0.98
+            val limL = if (abs(mixL) <= 0.98f) mixL else (0.98 * tanh((mixL / 0.98f).toDouble())).toFloat()
+            val limR = if (abs(mixR) <= 0.98f) mixR else (0.98 * tanh((mixR / 0.98f).toDouble())).toFloat()
 
             out[i * 2] = (limL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
             out[i * 2 + 1] = (limR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
