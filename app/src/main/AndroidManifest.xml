@@ -378,6 +378,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <activity-alias
+            android:name=".launcher.OmniStudioAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:label="Omni Studio"
+            android:icon="@drawable/ic_drawer_omni_studio"
+            android:roundIcon="@drawable/ic_drawer_omni_studio"
+            android:targetActivity=".container.PluginLauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity android:name=".container.PluginSlot0Activity" android:exported="false" android:launchMode="singleTask" android:taskAffinity="com.omni.hub.slot0" android:autoRemoveFromRecents="false" android:maxRecents="50" android:supportsPictureInPicture="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity android:name=".container.PluginSlot1Activity" android:exported="false" android:launchMode="singleTask" android:taskAffinity="com.omni.hub.slot1" android:autoRemoveFromRecents="false" android:maxRecents="50" android:supportsPictureInPicture="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
