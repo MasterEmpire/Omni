@@ -3,7 +3,10 @@ package com.omni.plugin.studio.dsp
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.omni.plugin.studio.model.StudioNoteEvent
 import com.omni.plugin.studio.model.StudioSong
+import com.omni.plugin.studio.model.StudioTrack
+import com.omni.plugin.studio.model.SynthPatch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +26,13 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
 
+data class SampledInstrument(
+    val id: String,
+    val name: String,
+    val rootMidi: Int,
+    val stereoPcm: ShortArray
+)
+
 class StudioAudioEngine {
     companion object {
         const val SAMPLE_RATE = 44100
@@ -32,12 +42,24 @@ class StudioAudioEngine {
     var soundFont: SoundFontBank? = null
 
     private val sliceBank = java.util.concurrent.ConcurrentHashMap<String, ShortArray>()
+    private val instrumentBank = java.util.concurrent.ConcurrentHashMap<String, SampledInstrument>()
     private var playJob: Job? = null
 
     fun setSliceBank(slices: Map<String, ShortArray>) {
         sliceBank.clear()
         sliceBank.putAll(slices)
     }
+
+    fun setInstrumentBank(instruments: Map<String, SampledInstrument>) {
+        instrumentBank.clear()
+        instrumentBank.putAll(instruments)
+    }
+
+    fun putInstrument(inst: SampledInstrument) {
+        instrumentBank[inst.id] = inst
+    }
+
+    fun getInstrumentList(): List<SampledInstrument> = instrumentBank.values.sortedBy { it.name }
 
     fun getSliceCount(): Int = sliceBank.size
 
@@ -161,7 +183,29 @@ class StudioAudioEngine {
                     continue
                 }
 
-                // 2. Check Loaded SoundFont2 Bank
+                // 2. Custom Sampled Instrument (User-captured sound playable across all notes)
+                val sampledInst = if (track.role == "sampler" || track.samplerId != null) {
+                    track.samplerId?.let { instrumentBank[it] }
+                } else null
+                if (sampledInst != null && sampledInst.stereoPcm.size >= 4) {
+                    renderSampledInstrumentNote(
+                        sampledInst, ev.midi, ev.glideFromMidi, startFrame, ev.durSec, velGain,
+                        panL, panR, dryL, dryR, wetSendL, wetSendR, totalFrames
+                    )
+                    continue
+                }
+
+                // 3. AI-Tunable Parametric Synth Patch (Custom sound recipes defined in JSON)
+                if (track.role == "synth" || track.synth != null) {
+                    val patch = track.synth ?: SynthPatch()
+                    renderCustomSynthNote(
+                        patch, ev.midi, ev.glideFromMidi, startFrame, ev.durSec, velGain,
+                        panL, panR, dryL, dryR, wetSendL, wetSendR, totalFrames
+                    )
+                    continue
+                }
+
+                // 4. Loaded SoundFont2 Bank (with proper filter, attenuation, offsets, and ADSR)
                 val bank = if (isDrum) 128 else 0
                 val region = sf?.findRegion(bank, track.gmProgram, ev.midi, ev.velocity)
                 val header = if (region != null && region.sampleIndex in sf.sampleHeaders.indices) {
@@ -175,7 +219,7 @@ class StudioAudioEngine {
                         panL, panR, isDrum, dryL, dryR, wetSendL, wetSendR, totalFrames
                     )
                 } else {
-                    // 3. Built-in Studio Synth Fallback (Rhodes FM, Flute, Bass, Pad, Punchy Drums)
+                    // 5. Built-in Studio Synth Fallback
                     renderSynthFallbackNote(
                         track.role, track.gmProgram, isDrum,
                         ev.midi, ev.glideFromMidi, startFrame, ev.durSec, velGain,
@@ -258,29 +302,40 @@ class StudioAudioEngine {
         totalFrames: Int
     ) {
         val rootKey = if (region.rootKeyOverride in 0..127) region.rootKeyOverride else header.originalPitch
-        val semitoneShift = if (isDrum) 0.0 else (midi - rootKey) + region.coarseTune + (region.fineTune - header.pitchCorrection) / 100.0
+        val scale = if (isDrum) 0.0 else (region.scaleTuning / 100.0)
+        val semitoneShift = (midi - rootKey) * scale + region.coarseTune + (region.fineTune - header.pitchCorrection) / 100.0
         val baseStep = (header.sampleRate.toDouble() / SAMPLE_RATE) * 2.0.pow(semitoneShift / 12.0)
 
-        val atkFrames = (region.attackSec * SAMPLE_RATE).toInt().coerceAtLeast(32)
+        val atkFrames = (region.attackSec * SAMPLE_RATE).toInt().coerceAtLeast(48)
+        val decFrames = (region.decaySec * SAMPLE_RATE).toInt().coerceAtLeast(48)
         val holdFrames = (durSec * SAMPLE_RATE).toInt().coerceAtLeast(128)
-        val relFrames = (region.releaseSec.coerceIn(0.08f, 1.4f) * SAMPLE_RATE).toInt()
+        val relFrames = (region.releaseSec.coerceIn(0.06f, 2.2f) * SAMPLE_RATE).toInt()
         val noteTotal = minOf(holdFrames + relFrames, totalFrames - startFrame)
 
-        val sStart = header.start.coerceIn(0, sf.samples.size - 1)
-        val sEnd = header.end.coerceIn(sStart + 1, sf.samples.size)
-        val loopStart = header.loopStart.coerceIn(sStart, sEnd - 1)
-        val loopEnd = header.loopEnd.coerceIn(loopStart + 1, sEnd)
-        val hasLoop = (region.loopMode == 1 || region.loopMode == 3) && (loopEnd - loopStart) > 8
+        val sStart = (header.start + region.startOffset).coerceIn(0, sf.samples.size - 1)
+        val sEnd = (header.end + region.endOffset).coerceIn(sStart + 1, sf.samples.size)
+        val loopStart = (header.loopStart + region.loopStartOffset).coerceIn(sStart, sEnd - 1)
+        val loopEnd = (header.loopEnd + region.loopEndOffset).coerceIn(loopStart + 1, sEnd)
+        val hasLoop = (region.loopMode == 1 || region.loopMode == 3) && (loopEnd - loopStart) > 16
+
+        // 2-pole lowpass coefficient from SF2 initialFilterFc
+        val fc = region.filterCutoffHz.coerceIn(50f, 18000f)
+        val applyFilter = fc < 14000f
+        val alpha = (1.0 - exp(-2.0 * PI * fc / SAMPLE_RATE)).toFloat().coerceIn(0.005f, 0.99f)
+        var lp1 = 0f
+        var lp2 = 0f
 
         var pos = sStart.toDouble()
         val glideFrames = (0.09 * SAMPLE_RATE).toInt()
-        val wetAmt = if (isDrum) 0.16f else 0.42f
+        val wetAmt = if (isDrum) 0.14f else 0.36f
+        val gainScale = velGain * region.attenuationGain * 1.15f
+        var envAtRelease = region.sustainLevel
 
         for (i in 0 until noteTotal) {
             val step = if (glideFrom != null && i < glideFrames && !isDrum) {
                 val ratio = i.toDouble() / glideFrames
                 val curMidi = glideFrom + (midi - glideFrom) * ratio
-                val curShift = (curMidi - rootKey) + region.coarseTune + (region.fineTune - header.pitchCorrection) / 100.0
+                val curShift = (curMidi - rootKey) * scale + region.coarseTune + (region.fineTune - header.pitchCorrection) / 100.0
                 (header.sampleRate.toDouble() / SAMPLE_RATE) * 2.0.pow(curShift / 12.0)
             } else baseStep
 
@@ -294,7 +349,234 @@ class StudioAudioEngine {
             val frac = (pos - idx0).toFloat()
             val s0 = sf.samples[idx0].toFloat()
             val s1 = sf.samples[(idx0 + 1).coerceAtMost(sEnd - 1)].toFloat()
-            val sampleVal = (s0 + (s1 - s0) * frac) / 32768f
+            var sampleVal = (s0 + (s1 - s0) * frac) / 32768f
+
+            if (applyFilter) {
+                lp1 += alpha * (sampleVal - lp1)
+                lp2 += alpha * (lp1 - lp2)
+                sampleVal = lp2
+            }
+
+            val env = when {
+                i < atkFrames -> i.toFloat() / atkFrames
+                i < atkFrames + decFrames && i < holdFrames -> {
+                    val dRatio = (i - atkFrames).toFloat() / decFrames
+                    (1f - (1f - region.sustainLevel) * dRatio).also { envAtRelease = it }
+                }
+                i < holdFrames -> region.sustainLevel.also { envAtRelease = it }
+                else -> {
+                    val rRatio = (i - holdFrames).toFloat() / relFrames
+                    (envAtRelease * (1f - rRatio)).coerceAtLeast(0f)
+                }
+            }
+
+            val outSample = sampleVal * env * gainScale
+            val outIdx = startFrame + i
+            dryL[outIdx] += outSample * panL
+            dryR[outIdx] += outSample * panR
+            wetL[outIdx] += outSample * panL * wetAmt
+            wetR[outIdx] += outSample * panR * wetAmt
+
+            pos += step
+        }
+    }
+
+    private fun renderCustomSynthNote(
+        patch: SynthPatch,
+        midi: Int,
+        glideFrom: Int?,
+        startFrame: Int,
+        durSec: Double,
+        velGain: Float,
+        panL: Float,
+        panR: Float,
+        dryL: FloatArray,
+        dryR: FloatArray,
+        wetL: FloatArray,
+        wetR: FloatArray,
+        totalFrames: Int
+    ) {
+        val targetFreq = midiToFreq(midi.toDouble())
+        val startFreq = if (glideFrom != null) midiToFreq(glideFrom.toDouble()) else targetFreq
+
+        val atkFrames = (patch.attackSec * SAMPLE_RATE).toInt().coerceAtLeast(32)
+        val decFrames = (patch.decaySec * SAMPLE_RATE).toInt().coerceAtLeast(48)
+        val holdFrames = (durSec * SAMPLE_RATE).toInt().coerceAtLeast(128)
+        val relFrames = (patch.releaseSec * SAMPLE_RATE).toInt().coerceAtLeast(64)
+        val noteTotal = minOf(holdFrames + relFrames, totalFrames - startFrame)
+        val glideFrames = (patch.glideSec * SAMPLE_RATE).toInt().coerceAtLeast(1)
+
+        val detuneMul = 2.0.pow(patch.chorusCents / 1200.0)
+        val lpAlpha = (1.0 - exp(-2.0 * PI * patch.brightnessHz / SAMPLE_RATE)).toFloat().coerceIn(0.01f, 0.99f)
+
+        // Bandpass coefficients for breathy pink-noise air layer
+        val airOmega = (2.0 * PI * patch.airFreqHz / SAMPLE_RATE)
+        val airSin = sin(airOmega).toFloat()
+        val airCos = kotlin.math.cos(airOmega).toFloat()
+        val airAlpha = airSin / (2f * 2.1f)
+        val b0 = airAlpha
+        val b2 = -airAlpha
+        val a0 = 1f + airAlpha
+        val a1 = -2f * airCos
+        val a2 = 1f - airAlpha
+        var x1 = 0f; var x2 = 0f; var y1 = 0f; var y2 = 0f
+
+        // Paul Kellet pink noise state
+        var pk0 = 0f; var pk1 = 0f; var pk2 = 0f
+        var rng = 48271 + midi * 313
+
+        var phaseL = 0.0
+        var phaseR = 0.0
+        var lpL1 = 0f; var lpL2 = 0f
+        var lpR1 = 0f; var lpR2 = 0f
+        var envAtRelease = patch.sustain
+
+        fun oscShape(ph: Double, t: Double): Float {
+            return when (patch.waveform) {
+                "sine" -> sin(ph).toFloat()
+                "saw" -> {
+                    val p = (ph / (2.0 * PI)) % 1.0
+                    ((2.0 * p - 1.0) * 0.55 + sin(ph) * 0.35).toFloat()
+                }
+                "bell" -> (sin(ph) * 0.65 + sin(ph * 2.0) * 0.25 * exp(-t * 3.0) + sin(ph * 3.0) * 0.14 * exp(-t * 6.0)).toFloat()
+                "pluck" -> (sin(ph) * 0.6 + sin(ph * 2.0) * 0.32 * exp(-t * 4.5) + sin(ph * 4.0) * 0.15 * exp(-t * 9.0)).toFloat()
+                "fm_rhodes" -> {
+                    val mod = sin(ph * 4.0) * exp(-t * 12.0) * 1.25
+                    (sin(ph + mod) * 0.72 + sin(ph * 2.0) * 0.20 * exp(-t * 2.2)).toFloat()
+                }
+                "organ" -> (sin(ph) * 0.55 + sin(ph * 2.0) * 0.30 + sin(ph * 3.0) * 0.16 + sin(ph * 4.0) * 0.08).toFloat()
+                else -> (sin(ph) * 0.76 + sin(ph * 2.0) * 0.20 + sin(ph * 3.0) * 0.06).toFloat() // "warm"
+            }
+        }
+
+        for (i in 0 until noteTotal) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val baseF = if (glideFrom != null && i < glideFrames) {
+                startFreq + (targetFreq - startFreq) * (i.toDouble() / glideFrames)
+            } else targetFreq
+
+            val vibRamp = ((t - 0.18) / 0.3).coerceIn(0.0, 1.0)
+            val vib = 1.0 + patch.vibratoDepth * vibRamp * sin(2.0 * PI * patch.vibratoHz * t)
+            val f = baseF * vib
+
+            phaseL += (2.0 * PI * f / detuneMul) / SAMPLE_RATE
+            phaseR += (2.0 * PI * f * detuneMul) / SAMPLE_RATE
+
+            var sigL = oscShape(phaseL, t)
+            var sigR = oscShape(phaseR, t)
+
+            if (patch.octaveBlend > 0.01f) {
+                val octL = sin(phaseL * 2.0).toFloat() * patch.octaveBlend
+                val octR = sin(phaseR * 2.0).toFloat() * patch.octaveBlend
+                sigL += octL
+                sigR += octR
+            }
+
+            lpL1 += lpAlpha * (sigL - lpL1)
+            lpL2 += lpAlpha * (lpL1 - lpL2)
+            lpR1 += lpAlpha * (sigR - lpR1)
+            lpR2 += lpAlpha * (lpR1 - lpR2)
+
+            var outL = lpL2
+            var outR = lpR2
+
+            if (patch.airMix > 0.01f) {
+                rng = (rng * 1664525 + 1013904223)
+                val white = ((rng ushr 16) / 65536f) * 2f - 1f
+                pk0 = 0.99765f * pk0 + white * 0.0990460f
+                pk1 = 0.96300f * pk1 + white * 0.2965164f
+                pk2 = 0.57000f * pk2 + white * 1.0526913f
+                val pink = (pk0 + pk1 + pk2 + white * 0.1848f) * 0.15f
+
+                val bp = (b0 * pink + b2 * x2 - a1 * y1 - a2 * y2) / a0
+                x2 = x1; x1 = pink; y2 = y1; y1 = bp
+                val air = bp * patch.airMix * 1.6f
+                outL += air
+                outR += air
+            }
+
+            val env = when {
+                i < atkFrames -> i.toFloat() / atkFrames
+                i < atkFrames + decFrames && i < holdFrames -> {
+                    val dRatio = (i - atkFrames).toFloat() / decFrames
+                    (1f - (1f - patch.sustain) * dRatio).also { envAtRelease = it }
+                }
+                i < holdFrames -> patch.sustain.also { envAtRelease = it }
+                else -> {
+                    val rRatio = (i - holdFrames).toFloat() / relFrames
+                    (envAtRelease * (1f - rRatio)).coerceAtLeast(0f)
+                }
+            }
+
+            val finalL = outL * env * velGain * 0.85f
+            val finalR = outR * env * velGain * 0.85f
+            val idx = startFrame + i
+            dryL[idx] += finalL * panL
+            dryR[idx] += finalR * panR
+            wetL[idx] += finalL * panL * 0.44f
+            wetR[idx] += finalR * panR * 0.44f
+        }
+    }
+
+    private fun renderSampledInstrumentNote(
+        inst: SampledInstrument,
+        midi: Int,
+        glideFrom: Int?,
+        startFrame: Int,
+        durSec: Double,
+        velGain: Float,
+        panL: Float,
+        panR: Float,
+        dryL: FloatArray,
+        dryR: FloatArray,
+        wetL: FloatArray,
+        wetR: FloatArray,
+        totalFrames: Int
+    ) {
+        val totalSrcFrames = inst.stereoPcm.size / 2
+        if (totalSrcFrames < 32) return
+
+        val baseStep = 2.0.pow((midi - inst.rootMidi) / 12.0)
+        val atkFrames = (0.045 * SAMPLE_RATE).toInt()
+        val holdFrames = (durSec * SAMPLE_RATE).toInt().coerceAtLeast(128)
+        val relFrames = (0.35 * SAMPLE_RATE).toInt()
+        val noteTotal = minOf(holdFrames + relFrames, totalFrames - startFrame)
+        val glideFrames = (0.09 * SAMPLE_RATE).toInt()
+
+        // Smooth inner loop segment (20%..80% of sample) if sustained longer than snippet
+        val loopA = (totalSrcFrames * 0.2).toInt()
+        val loopB = (totalSrcFrames * 0.8).toInt().coerceAtLeast(loopA + 64)
+        val loopLen = loopB - loopA
+        val xfadeLen = minOf(880, loopLen / 4)
+
+        var pos = 0.0
+        for (i in 0 until noteTotal) {
+            val step = if (glideFrom != null && i < glideFrames) {
+                val curMidi = glideFrom + (midi - glideFrom) * (i.toDouble() / glideFrames)
+                2.0.pow((curMidi - inst.rootMidi) / 12.0)
+            } else baseStep
+
+            if (pos >= loopB) {
+                pos = loopA + ((pos - loopA) % loopLen)
+            }
+
+            val f0 = pos.toInt().coerceIn(0, totalSrcFrames - 1)
+            val f1 = (f0 + 1).coerceAtMost(totalSrcFrames - 1)
+            val frac = (pos - f0).toFloat()
+
+            var sL = (inst.stereoPcm[f0 * 2] + (inst.stereoPcm[f1 * 2] - inst.stereoPcm[f0 * 2]) * frac) / 32768f
+            var sR = (inst.stereoPcm[f0 * 2 + 1] + (inst.stereoPcm[f1 * 2 + 1] - inst.stereoPcm[f0 * 2 + 1]) * frac) / 32768f
+
+            // Equal-power loop seam smoothing
+            val distToEnd = loopB - pos
+            if (xfadeLen > 0 && distToEnd < xfadeLen && distToEnd >= 0) {
+                val w = (distToEnd / xfadeLen).toFloat().coerceIn(0f, 1f)
+                val wrapFrame = (loopA + (xfadeLen - distToEnd).toInt()).coerceIn(0, totalSrcFrames - 1)
+                val wL = inst.stereoPcm[wrapFrame * 2] / 32768f
+                val wR = inst.stereoPcm[wrapFrame * 2 + 1] / 32768f
+                sL = sL * w + wL * (1f - w)
+                sR = sR * w + wR * (1f - w)
+            }
 
             val env = when {
                 i < atkFrames -> i.toFloat() / atkFrames
@@ -302,12 +584,13 @@ class StudioAudioEngine {
                 else -> (1f - ((i - holdFrames).toFloat() / relFrames)).coerceAtLeast(0f)
             }
 
-            val outSample = sampleVal * env * velGain * 1.3f
-            val outIdx = startFrame + i
-            dryL[outIdx] += outSample * panL
-            dryR[outIdx] += outSample * panR
-            wetL[outIdx] += outSample * panL * wetAmt
-            wetR[outIdx] += outSample * panR * wetAmt
+            val outL = sL * env * velGain * 1.1f
+            val outR = sR * env * velGain * 1.1f
+            val idx = startFrame + i
+            dryL[idx] += outL * panL
+            dryR[idx] += outR * panR
+            wetL[idx] += outL * panL * 0.36f
+            wetR[idx] += outR * panR * 0.36f
 
             pos += step
         }
@@ -573,3 +856,27 @@ class StudioAudioEngine {
         outFile
     }
 }
+    fun previewInstrument(scope: CoroutineScope, instrument: SampledInstrument) {
+        val song = StudioSong(
+            title = "Preview: ${instrument.name}",
+            bpm = 90,
+            durationSec = 3.2,
+            reverbMix = 0.34f,
+            delayMix = 0.18f,
+            tracks = listOf(
+                StudioTrack(
+                    id = "preview",
+                    name = instrument.name,
+                    role = "sampler",
+                    samplerId = instrument.id,
+                    volume = 1.0f,
+                    events = listOf(
+                        StudioNoteEvent(0.05, 0.75, instrument.rootMidi, 105),
+                        StudioNoteEvent(0.85, 0.75, instrument.rootMidi + 4, 105, glideFromMidi = instrument.rootMidi),
+                        StudioNoteEvent(1.65, 1.10, instrument.rootMidi + 7, 108, glideFromMidi = instrument.rootMidi + 4)
+                    )
+                )
+            )
+        )
+        play(scope, song, false, {}, {})
+    }
