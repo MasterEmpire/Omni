@@ -41,9 +41,9 @@ object AppDrawerManager {
         DrawerAliasSpec("tele_alert", "com.omni.hub.launcher.TeleAlertAlias", "TeleAlert Sentinel"),
         DrawerAliasSpec("sample_utility", "com.omni.hub.launcher.SampleUtilityAlias", "Sample Utility")
 ,
-        DrawerAliasSpec("miron", "com.omni.hub.launcher.MironAlias", "Miron")
-,
-        DrawerAliasSpec("vpn", "com.omni.hub.launcher.VpnAlias", "VPN")
+        DrawerAliasSpec("miron", "com.omni.hub.launcher.MironAlias", "Miron"),
+        DrawerAliasSpec("vpn", "com.omni.hub.launcher.VpnAlias", "VPN"),
+        DrawerAliasSpec("omni_studio", "com.omni.hub.launcher.OmniStudioAlias", "Omni Studio")
     )
 
     private val ALIAS_BY_PLUGIN = ALIAS_SPECS.associateBy { it.pluginId }
