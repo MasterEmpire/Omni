@@ -647,7 +647,7 @@
             '  * **NO** channel intros or rhetorical warm-ups.',
             '  * **NO** farewells, channel plugs, or outros (no "በቀጣይ ቪዲዮ እንገናኝ", "ላይክ ሼር አድርጉ").',
             '  * Jump directly into the core dilemma/concept on line one, deliver the lesson, and end on a crisp, powerful summary statement.',
-            '* **100% Audio Independence:** The voiceover must make complete, standalone sense as pure audio. **NEVER** refer to visuals, diagrams, positions, or screens (never use phrases like "በስክሪኑ ላይ እንደምታዩት", "በግራ በኩል ያለው", "ይህ ምስል እንደሚያየው"). Animation will be synced to the audio later; the script must never narrate the animation.',
+            '* **100% Audio Independence:** The voiceover must make complete, standalone sense as pure audio. **NEVER** refer to visuals, diagrams, positions, or screens (never use phrases like "በስክሪኑ ላይ እንደምታዩት", "በግራ በኩል ያለው", "ይህ ምስል እንደሚያሳየው"). Animation will be synced to the audio later; the script must never narrate the animation.',
             '',
             '---',
             '',
@@ -737,6 +737,12 @@
 
         // 1. Dual-Layer State Persistence Engine
         const STORAGE_KEY = 'omni_scripter_factory_state_v1';
+        const DEFAULT_COURSE_CODES = [
+            'ANTH_1012', 'BIOL_1012', 'CHEM_1012', 'ECON_1011', 'EMTE_1012',
+            'FLEN_1011', 'FLEN_1012', 'GEES_1011', 'GLTR_2012', 'HIST_1012',
+            'INCL_1012', 'LOCT_1011', 'MATH_1011', 'MATH_1012', 'MCIE_1012',
+            'MGMT_1012', 'PSYC_1011', 'SPSC_1011'
+        ];
         let state = {
             baseRoot: '/storage/emulated/0/Download/Chapters',
             outputDest: '/storage/emulated/0/Download/Chapters/Scripts_Output',
@@ -755,9 +761,7 @@
             sysPrompt: DEFAULT_SYS_PROMPT,
             turn1Prompt: DEFAULT_TURN1_PROMPT,
             turn2Prompt: DEFAULT_TURN2_PROMPT,
-            courses: [
-                { code: 'LOCT_1011', enabled: true, completed: false }
-            ],
+            courses: DEFAULT_COURSE_CODES.map(c => ({ code: c, enabled: true, completed: false })),
             selectedCourseCode: 'LOCT_1011',
             enabledProfileIds: ['default'],
             chapterCrossOffs: {}
@@ -798,8 +802,19 @@
                 }
             } catch(_) {}
             if (!state.sysPrompt) state.sysPrompt = DEFAULT_SYS_PROMPT;
+            else state.sysPrompt = state.sysPrompt.replace('እንደሚያየው', 'እንደሚያሳየው');
             if (!state.turn1Prompt) state.turn1Prompt = DEFAULT_TURN1_PROMPT;
             if (!state.turn2Prompt) state.turn2Prompt = DEFAULT_TURN2_PROMPT;
+            if (!Array.isArray(state.courses) || state.courses.length === 0) {
+                state.courses = DEFAULT_COURSE_CODES.map(c => ({ code: c, enabled: true, completed: false }));
+            } else if (state.courses.length === 1 && state.courses[0].code === 'LOCT_1011' && !state.courses[0].completed) {
+                const loctEnabled = state.courses[0].enabled !== false;
+                state.courses = DEFAULT_COURSE_CODES.map(c => ({
+                    code: c,
+                    enabled: c === 'LOCT_1011' ? loctEnabled : true,
+                    completed: false
+                }));
+            }
             applyStateToUI();
         }
 
@@ -1364,7 +1379,7 @@
         document.getElementById('btn-add-course').onclick = function() {
             const raw = document.getElementById('input-new-course').value.trim();
             if (!raw) return;
-            raw.split(/[\s,]+/).filter(Boolean).forEach(function(c) {
+            raw.replace(/\b([A-Za-z]{2,8})\s+(\d{3,5})\b/g, '$1_$2').split(/[\s,]+/).filter(Boolean).forEach(function(c) {
                 const clean = c.trim().toUpperCase();
                 if (!state.courses.some(item => item.code === clean)) {
                     state.courses.push({ code: clean, enabled: true, completed: false });
