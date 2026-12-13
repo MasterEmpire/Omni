@@ -849,13 +849,13 @@ class StudioAudioEngine {
         val pcmBytes = ByteArray(dataSize)
         ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm)
 
-        FileOutputStream(outFile).use { fos ->
+                FileOutputStream(outFile).use { fos ->
             fos.write(header)
             fos.write(pcmBytes)
         }
         outFile
     }
-}
+
     fun previewInstrument(scope: CoroutineScope, instrument: SampledInstrument) {
         val song = StudioSong(
             title = "Preview: ${instrument.name}",
@@ -880,3 +880,4 @@ class StudioAudioEngine {
         )
         play(scope, song, false, {}, {})
     }
+}
