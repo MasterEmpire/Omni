@@ -425,7 +425,7 @@ fun StudioScreen(
 
                                 Text(
                                     if (conversionMode == ConversionMode.HYBRID_LOSSLESS)
-                                        "• Hybrid Mode slices the actual audio on transient boundaries into editable slice events—preserving 100% original studio quality while allowing AI rearranging & SF2 layering."
+                                        "• Hybrid Mode slices full stereo audio on beats with AI X-Ray tags (chords, lead notes, drums) + muted reference tracks—100% exact playback & AI-editable."
                                     else
                                         "• Pure Note Mode extracts BPM, drums, bass pitch, chords & melody into pure SoundFont notes (best for rearranging into completely new instruments).",
                                     color = Color(0xFFCBD5E1),
@@ -527,20 +527,12 @@ fun StudioScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    val prompt = """
-Edit this Omni Studio JSON song. Keep the exact JSON schema (title, bpm, swing, durationSec, reverbMix, delayMix, tracks[{id,name,role,gmProgram,channel,volume,pan,muted,solo,events[{t,d,m,v,g,s}]}]).
-Instructions: [DESCRIBE YOUR MUSICAL CHANGES HERE]
-
-```json
-$codeText
-```
-""".trimIndent()
-                                    bridge.copyToClipboard(prompt)
+                                    bridge.copyToClipboard(codeText)
                                 },
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB))
                             ) {
-                                Text("Copy for AI", fontSize = 12.sp)
+                                Text("Copy JSON", fontSize = 12.sp)
                             }
                             Button(
                                 onClick = {
