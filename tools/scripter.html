@@ -1,0 +1,2499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omni Scriptwriter &amp; Scene JSON Factory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0D1117; color: #E8EAED; font-family: ui-sans-serif, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: #0D1117; }
+        ::-webkit-scrollbar-thumb { background: #30363D; border-radius: 3px; }
+    </style>
+</head>
+<body class="p-3 sm:p-5 max-w-5xl mx-auto space-y-4 pb-28 text-gray-200">
+
+    <!-- Top Master Control Header -->
+    <div class="flex flex-wrap items-center justify-between border-b border-gray-800 pb-3 gap-3">
+        <div class="flex items-center gap-2.5">
+            <span class="text-2xl">🎙️</span>
+            <div>
+                <h1 class="text-lg sm:text-xl font-black text-sky-400 flex items-center gap-2">
+                    Omni Scriptwriter &amp; Scene JSON Factory
+                </h1>
+                <p class="text-[11px] text-gray-400">Turn 1: Addis Amharic Scripts • Turn 2: Per-Script Image JSONs • Multi-Profile Fleet</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-2.5">
+            <span id="factory-badge" class="px-3 py-1 text-xs font-semibold rounded-full bg-gray-800 text-gray-300 border border-gray-700">
+                Factory Idle
+            </span>
+            <button id="btn-emergency-abort" class="hidden bg-rose-600 hover:bg-rose-500 text-white px-3 py-1 text-xs font-bold rounded-lg shadow transition">
+                🛑 Emergency Stop
+            </button>
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- DECK 1: MISSION CONTROL                                                   -->
+    <!-- ========================================================================= -->
+    <div id="deck-mission" class="deck-pane space-y-4">
+        <!-- Big Launch Card & Master Stats -->
+        <div class="bg-gradient-to-br from-[#161B22] to-[#0D1117] border border-gray-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-base font-bold text-white flex items-center gap-2">
+                        <span>⚡</span> 2-Turn Script + Visual Manifest Pipeline
+                    </h2>
+                    <p id="deck-mission-sub" class="text-xs text-gray-400">Attaches chapter .md -> splits scripts -> generates per-script image JSONs in same chat</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span id="stat-outputs-saved" class="px-2.5 py-1 text-xs font-mono font-bold rounded-lg bg-emerald-950 text-emerald-300 border border-emerald-800">0 Scripts • 0 JSONs</span>
+                    <span id="stat-active-workers" class="px-2.5 py-1 text-xs font-mono font-bold rounded-lg bg-sky-950 text-sky-300 border border-sky-800">0 Active</span>
+                </div>
+            </div>
+
+            <!-- Master Progress Bars -->
+            <div class="space-y-2 bg-[#0D1117] p-3 rounded-xl border border-gray-800/80">
+                <div class="flex justify-between text-xs text-gray-300">
+                    <span id="label-course-prog">Course: None</span>
+                    <span id="label-chapter-prog" class="text-sky-400 font-bold">0 of 0 Chapters</span>
+                </div>
+                <div class="w-full bg-gray-800 h-2 rounded-full overflow-hidden">
+                    <div id="bar-chapter-prog" class="bg-gradient-to-r from-sky-500 to-emerald-400 h-full w-0 transition-all duration-300"></div>
+                </div>
+            </div>
+
+            <!-- Big Action Button -->
+            <button id="btn-master-launch" class="w-full bg-gradient-to-r from-sky-600 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-white font-black text-sm py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2">
+                <span>🚀</span> Launch Scriptwriter Fleet
+            </button>
+
+            <!-- Power, Keep-Awake & OLED Night Dimmer Controls -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                <label class="flex items-center justify-between bg-[#0D1117] border border-gray-800 px-3 py-2 rounded-xl cursor-pointer">
+                    <div>
+                        <div class="font-bold text-gray-200 flex items-center gap-1.5"><span>☀️</span> Keep Screen Awake</div>
+                        <div class="text-[10px] text-gray-500">Prevents sleep so Chromium never freezes JS</div>
+                    </div>
+                    <input type="checkbox" id="check-keep-awake" class="accent-sky-500" checked />
+                </label>
+
+                <div class="flex items-center justify-between bg-[#0D1117] border border-gray-800 px-3 py-2 rounded-xl gap-2">
+                    <label class="flex items-center gap-2 cursor-pointer flex-1">
+                        <input type="checkbox" id="check-night-dimmer" class="accent-indigo-400" />
+                        <div>
+                            <div class="font-bold text-indigo-300 flex items-center gap-1.5"><span>🌙</span> OLED Night Dimmer</div>
+                            <div class="text-[10px] text-gray-500">Drops brightness to 1% + black shield</div>
+                        </div>
+                    </label>
+                    <button id="btn-night-dimmer-now" class="bg-indigo-950 hover:bg-indigo-900 text-indigo-300 border border-indigo-700/70 px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0">
+                        Dim Now
+                    </button>
+                </div>
+            </div>
+
+            <div id="overlay-perm-banner" class="hidden flex items-center justify-between bg-amber-950/50 border border-amber-700/60 px-3 py-2 rounded-xl text-xs gap-2">
+                <span class="text-amber-200">⚠️ Grant "Display over other apps" to keep workers running while using other apps &amp; for system-wide Night Dimmer.</span>
+                <button id="btn-grant-overlay" class="bg-amber-600 hover:bg-amber-500 text-white px-3 py-1 rounded-lg font-bold text-[11px] shrink-0">
+                    Grant
+                </button>
+            </div>
+        </div>
+
+        <!-- Live Worker Fleet Cards -->
+        <div class="space-y-2">
+            <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-sky-400 uppercase tracking-wider">Parallel Fleet (Tap any worker card to stream live)</span>
+                <span id="fleet-concurrency-note" class="text-gray-400 font-mono">Concurrency: 5 Workers</span>
+            </div>
+            <div id="worker-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                <div class="p-4 bg-[#161B22] border border-gray-800 rounded-xl text-xs text-gray-500 text-center col-span-full">
+                    Workers will appear when factory is launched
+                </div>
+            </div>
+        </div>
+
+        <!-- Terminal Console -->
+        <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between text-xs gap-2">
+                <span class="font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>📋</span> Persistent Audit Terminal &amp; Disk Log
+                </span>
+                <div class="flex items-center gap-2">
+                    <button id="btn-copy-all-logs" class="bg-gray-800 hover:bg-gray-700 text-sky-400 border border-gray-700 px-2.5 py-1 rounded text-[11px] font-semibold transition">
+                        📋 Copy Logs
+                    </button>
+                    <label class="flex items-center gap-1.5 cursor-pointer text-gray-400 text-[11px]">
+                        <input type="checkbox" id="check-auto-scroll-terminal" class="accent-sky-500" checked />
+                        <span>Auto-scroll</span>
+                    </label>
+                    <button id="btn-clear-terminal" class="text-gray-500 hover:text-gray-300 text-[11px]">Clear</button>
+                </div>
+            </div>
+            <pre id="terminal" class="w-full h-56 bg-black/85 border border-gray-800 rounded-xl p-3 text-xs font-mono text-green-400 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">System ready. Verify chapters in Courses tab or click Launch.</pre>
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- DECK 2: COURSE QUEUE & CHAPTER MATRIX                                     -->
+    <!-- ========================================================================= -->
+    <div id="deck-pipeline" class="deck-pane hidden space-y-4">
+        <!-- Multi-Course Pipeline Manager -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-bold text-sky-400 uppercase tracking-wider">Course Queue (Autonomous Chaining)</h2>
+                    <p class="text-[11px] text-gray-400">Scans each course folder for chapter .md files and saves outputs inside &lt;outputDest&gt;/&lt;COURSE_CODE&gt;/.</p>
+                </div>
+                <label class="flex items-center gap-2 cursor-pointer bg-[#0D1117] border border-gray-800 px-3 py-1.5 rounded-lg text-xs">
+                    <input type="checkbox" id="check-chaining-enabled" class="accent-sky-500" checked />
+                    <span class="font-semibold text-gray-200">Auto-Advance Queue</span>
+                </label>
+            </div>
+
+            <!-- Add Course Input -->
+            <div class="flex items-center gap-2">
+                <input id="input-new-course" type="text" placeholder="Course Code (e.g. LOCT_1011 or comma separated)"
+                       class="flex-1 bg-[#0D1117] border border-gray-700 rounded-lg p-2.5 text-xs font-mono text-gray-200 outline-none focus:border-sky-500" />
+                <button id="btn-add-course" class="bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold px-4 py-2.5 rounded-lg transition">
+                    + Add Course
+                </button>
+            </div>
+
+            <!-- Courses List -->
+            <div id="course-queue-container" class="space-y-2 pt-1"></div>
+        </div>
+
+        <!-- Selected Course Chapters Matrix -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 pb-3">
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h2 id="active-course-heading" class="text-sm font-bold text-sky-400 uppercase tracking-wider">
+                            Active Course Chapters (.md)
+                        </h2>
+                        <span id="active-course-stats-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-950 text-sky-300 border border-sky-800">0 Chapters</span>
+                    </div>
+                    <p id="active-course-path-label" class="text-[11px] text-gray-400 font-mono mt-0.5">/storage/emulated/0/Download/Chapters/LOCT_1011</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button id="btn-run-this-course" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 transition">
+                        <span>⚡</span> Run Only This Course
+                    </button>
+                    <button id="btn-scan-course" class="bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 transition">
+                        <span>🔍</span> Scan .md Files
+                    </button>
+                    <button id="btn-select-all-chapters" class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-gray-700">
+                        Enable All
+                    </button>
+                    <button id="btn-uncross-all-chapters" class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-gray-700">
+                        Cross All
+                    </button>
+                </div>
+            </div>
+
+            <!-- Chapter Range Helper -->
+            <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-[#0D1117] rounded-xl border border-gray-800 text-xs">
+                <span class="text-gray-400 font-semibold flex items-center gap-1"><span>🎯</span> Range Filter:</span>
+                <div class="flex items-center gap-2">
+                    <span class="text-gray-500">From Ch:</span>
+                    <input id="input-range-from" type="number" min="1" value="1" class="w-14 bg-[#161B22] border border-gray-700 rounded p-1 text-center font-bold text-sky-400 outline-none focus:border-sky-500" />
+                    <span class="text-gray-500">To Ch:</span>
+                    <input id="input-range-to" type="number" min="1" value="10" class="w-14 bg-[#161B22] border border-gray-700 rounded p-1 text-center font-bold text-sky-400 outline-none focus:border-sky-500" />
+                    <button id="btn-apply-range" class="bg-gray-800 hover:bg-gray-700 text-sky-400 border border-gray-700 px-3 py-1 rounded font-bold transition">
+                        Apply Range
+                    </button>
+                </div>
+            </div>
+
+            <!-- Chapter Cards Matrix -->
+            <div id="chapter-matrix-container" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-96 overflow-y-auto pt-1">
+                <span class="text-xs text-gray-500">Scan or select a course above to load chapters</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- DECK 3: PROMPT ARCHITECT & MODEL PARAMETERS                               -->
+    <!-- ========================================================================= -->
+    <div id="deck-prompts" class="deck-pane hidden space-y-4">
+        <!-- AI Studio Model Parameters -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <h2 class="text-sm font-bold text-sky-400 uppercase tracking-wider">AI Studio Model &amp; Thinking Parameters</h2>
+
+            <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                <div>
+                    <label class="text-xs text-gray-400">Primary Model</label>
+                    <input id="input-model" type="text" value="Gemini 3.8 Flash"
+                           class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 text-xs text-gray-200 outline-none focus:border-sky-500 font-bold mt-0.5" />
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400">Secondary Model (Fallback)</label>
+                    <input id="input-secondary-model" type="text" value="" placeholder="e.g. Gemini 2.5 Flash"
+                           class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 text-xs text-cyan-300 outline-none focus:border-cyan-500 font-bold mt-0.5" />
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400">Thinking Level</label>
+                    <select id="select-thinking" class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 text-xs text-gray-200 outline-none focus:border-sky-500 font-bold text-emerald-400 mt-0.5">
+                        <option value="High" selected>High</option>
+                        <option value="Default">Default</option>
+                        <option value="Medium">Medium</option>
+                        <option value="Low">Low</option>
+                        <option value="Minimal">Minimal</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400">Temporary Chat</label>
+                    <select id="select-temp-chat" class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 text-xs text-gray-200 outline-none focus:border-sky-500 mt-0.5">
+                        <option value="false" selected>Disabled (Persistent)</option>
+                        <option value="true">Enabled (Incognito)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400">Temperature</label>
+                    <input id="input-temperature" type="text" value="Default" placeholder="Default or 0.0 - 2.0"
+                           class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 text-xs text-gray-200 font-mono outline-none focus:border-sky-500 mt-0.5" />
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between text-xs pt-2 border-t border-gray-800 gap-2">
+                <label class="flex items-center gap-2 cursor-pointer text-gray-300">
+                    <input type="checkbox" id="check-preserve-session" class="accent-sky-500" checked />
+                    <span class="font-semibold text-sky-400">Preserve Headless Sessions (newChat() per chapter)</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer text-gray-300">
+                    <input type="checkbox" id="check-auto-recover-missing-json" class="accent-emerald-500" checked />
+                    <span>Auto-recover if Turn 2 skips a script JSON</span>
+                </label>
+            </div>
+        </div>
+
+        <!-- System Instruction (Turn 1 Scriptwriter) -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h2 class="text-sm font-bold text-sky-400 uppercase tracking-wider">System Instruction (Addis Amharic Scriptwriter)</h2>
+                    <p class="text-[11px] text-gray-400">Matched &amp; reused in AI Studio via the Preset Title below.</p>
+                </div>
+                <button id="btn-reset-default-prompts" class="text-[11px] bg-gray-800 hover:bg-gray-700 text-amber-300 px-2.5 py-1 rounded-lg border border-gray-700 font-semibold">
+                    ↺ Restore Defaults
+                </button>
+            </div>
+
+            <div>
+                <label class="text-xs text-gray-400">System Preset Title</label>
+                <input id="input-sys-title" type="text"
+                       class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 text-xs text-sky-300 font-semibold outline-none focus:border-sky-500 mt-0.5"
+                       placeholder="e.g. Addis Scriptwriter v1" />
+            </div>
+
+            <div>
+                <label class="text-xs text-gray-400">System Instruction Text</label>
+                <textarea id="input-sys-prompt" rows="7" class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2.5 text-xs font-mono text-gray-200 outline-none focus:border-sky-500 mt-0.5 leading-relaxed"></textarea>
+            </div>
+        </div>
+
+        <!-- Turn 1 & Turn 2 Prompt Templates -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <div>
+                <h2 class="text-sm font-bold text-sky-400 uppercase tracking-wider">2-Turn Prompt Chain</h2>
+                <p class="text-[11px] text-gray-400">Variables: {{course}}, {{chapter_num}}, {{title}}, {{filename}}, {{script_count}}, {{scripts_list}}</p>
+            </div>
+
+            <div class="bg-[#0D1117] border border-gray-800 rounded-xl p-3 space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="font-bold text-sky-400">Turn 1: Generate Voiceover Scripts (📎 Attaches Chapter .md)</span>
+                    <span class="text-[10px] text-emerald-400 font-mono">Saves Ch_XX_Script_N.txt</span>
+                </div>
+                <textarea id="input-turn1-prompt" rows="3" class="w-full bg-[#161B22] border border-gray-700 rounded-lg p-2 text-xs text-gray-200 outline-none focus:border-sky-500"></textarea>
+            </div>
+
+            <div class="bg-[#0D1117] border border-gray-800 rounded-xl p-3 space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="font-bold text-cyan-400">Turn 2: Continual Image Manifest Planner (Same Chat, 1 JSON per Script)</span>
+                    <span class="text-[10px] text-emerald-400 font-mono">Saves prompts/Ch_XX_Script_N.json</span>
+                </div>
+                <textarea id="input-turn2-prompt" rows="10" class="w-full bg-[#161B22] border border-gray-700 rounded-lg p-2 text-xs font-mono text-gray-200 outline-none focus:border-sky-500 leading-relaxed"></textarea>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- DECK 4: FLEET & STORAGE PATHS                                             -->
+    <!-- ========================================================================= -->
+    <div id="deck-hardware" class="deck-pane hidden space-y-4">
+        <!-- Concurrency & Throttle Control -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <h2 class="text-sm font-bold text-sky-400 uppercase tracking-wider">Fleet Concurrency Stepper</h2>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#0D1117] rounded-xl border border-gray-800">
+                <div>
+                    <div class="text-xs font-bold text-white">Simultaneous Parallel Workers</div>
+                    <div class="text-[11px] text-gray-400">Default: 5. Runs multiple chapters concurrently across healthy browser profiles.</div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="btn-concurrency-minus" class="w-9 h-9 rounded-lg bg-gray-800 hover:bg-gray-700 text-sky-400 font-bold text-base flex items-center justify-center border border-gray-700">
+                        -
+                    </button>
+                    <input id="input-concurrency" type="number" min="1" value="5"
+                           class="w-16 bg-[#161B22] border border-gray-700 rounded-lg p-2 text-center text-sm font-black text-sky-400 outline-none focus:border-sky-500" />
+                    <button id="btn-concurrency-plus" class="w-9 h-9 rounded-lg bg-gray-800 hover:bg-gray-700 text-sky-400 font-bold text-base flex items-center justify-center border border-gray-700">
+                        +
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Profile Balancer Pool -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-bold text-sky-400 uppercase tracking-wider">Round-Robin Profile Rotation Pool</h2>
+                    <p class="text-[11px] text-gray-400">Chapters rotate across enabled healthy browser profiles to distribute text quota.</p>
+                </div>
+                <button id="btn-refresh-profiles" class="text-[11px] bg-gray-800 hover:bg-gray-700 text-sky-300 px-2.5 py-1 rounded-lg border border-gray-700 font-semibold">
+                    ↻ Refresh
+                </button>
+            </div>
+            <div id="profiles-container" class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                <span class="text-xs text-gray-500">Loading device profiles...</span>
+            </div>
+        </div>
+
+        <!-- Storage Paths Configuration -->
+        <div class="bg-[#161B22] border border-gray-800 rounded-xl p-4 space-y-3">
+            <h2 class="text-sm font-bold text-sky-400 uppercase tracking-wider">Source &amp; Output Storage Paths</h2>
+            <div class="space-y-2.5 text-xs">
+                <div>
+                    <label class="text-gray-400 font-semibold">1. Base Chapters Root Directory (contains &lt;COURSE_CODE&gt;/&lt;num&gt;_*.md)</label>
+                    <input id="input-base-root" type="text" value="/storage/emulated/0/Download/Chapters"
+                           class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 font-mono text-gray-200 outline-none focus:border-sky-500 mt-0.5" />
+                </div>
+                <div>
+                    <label class="text-gray-400 font-semibold">2. Output Root Directory (saves inside &lt;outputDest&gt;/&lt;COURSE_CODE&gt;/)</label>
+                    <input id="input-output-dest" type="text" value="/storage/emulated/0/Download/Chapters/Scripts_Output"
+                           class="w-full bg-[#0D1117] border border-gray-700 rounded-lg p-2 font-mono text-emerald-400 outline-none focus:border-emerald-500 mt-0.5 font-bold" />
+                    <span class="text-[10px] text-gray-500">Scripts save as &lt;COURSE_CODE&gt;/Ch_XX_Script_N.txt and image JSONs as &lt;COURSE_CODE&gt;/prompts/Ch_XX_Script_N.json</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- FIXED BOTTOM NAVIGATION TAB BAR                                           -->
+    <!-- ========================================================================= -->
+    <nav class="fixed bottom-0 left-0 right-0 z-40 bg-[#161B22]/95 backdrop-blur-md border-t border-gray-800 px-2 py-1.5 shadow-2xl">
+        <div class="max-w-5xl mx-auto flex items-center gap-1 text-xs font-bold">
+            <button id="tab-btn-mission" class="deck-tab-btn flex-1 py-2 px-2 rounded-xl text-sky-400 bg-[#21262D] border border-sky-500/30 flex flex-col sm:flex-row items-center justify-center gap-1 transition">
+                <span class="text-sm">🚀</span>
+                <span class="text-[11px]">Mission</span>
+            </button>
+            <button id="tab-btn-pipeline" class="deck-tab-btn flex-1 py-2 px-2 rounded-xl text-gray-400 hover:text-white flex flex-col sm:flex-row items-center justify-center gap-1 transition">
+                <span class="text-sm">📚</span>
+                <span class="text-[11px]">Courses</span>
+            </button>
+            <button id="tab-btn-prompts" class="deck-tab-btn flex-1 py-2 px-2 rounded-xl text-gray-400 hover:text-white flex flex-col sm:flex-row items-center justify-center gap-1 transition">
+                <span class="text-sm">🧠</span>
+                <span class="text-[11px]">Prompts</span>
+            </button>
+            <button id="tab-btn-hardware" class="deck-tab-btn flex-1 py-2 px-2 rounded-xl text-gray-400 hover:text-white flex flex-col sm:flex-row items-center justify-center gap-1 transition">
+                <span class="text-sm">⚙️</span>
+                <span class="text-[11px]">Fleet</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- In-Page Fallback OLED Night Curtain -->
+    <div id="oled-night-curtain" class="hidden fixed inset-0 z-[100] bg-black flex flex-col items-center justify-center p-6 text-center select-none">
+        <div class="text-xs font-bold tracking-widest text-gray-700 uppercase">🌙 Night Shift OLED Curtain</div>
+        <div id="curtain-status-text" class="text-sm text-gray-600 font-mono mt-2 mb-6">Scriptwriter running...</div>
+        <button id="btn-wake-curtain" class="px-4 py-2 rounded-xl bg-[#0D1117] border border-gray-800 text-sky-500/80 text-xs font-bold">
+            ☀️ Wake Screen (or Double-Tap)
+        </button>
+    </div>
+
+    <!-- Live Stream Modal -->
+    <div id="modal-worker-stream" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+        <div class="bg-[#161B22] border border-gray-700 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-4 border-b border-gray-800 flex items-center justify-between bg-[#0D1117]">
+                <div class="flex items-center gap-2.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <div>
+                        <h3 id="modal-worker-title" class="text-sm font-bold text-white">Worker Stream</h3>
+                        <p id="modal-worker-sub" class="text-xs text-sky-400">Loading stream...</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button id="btn-modal-copy" class="bg-gray-800 hover:bg-gray-700 border border-gray-700 text-sky-400 text-xs font-bold px-3 py-1.5 rounded-lg transition">
+                        📋 Copy Output
+                    </button>
+                    <button id="btn-modal-close" class="text-gray-400 hover:text-white p-1 text-lg">✕</button>
+                </div>
+            </div>
+
+            <div class="px-4 py-2 bg-[#12161C] border-b border-gray-800 flex flex-wrap items-center justify-between text-xs text-gray-400 gap-2">
+                <div class="flex items-center gap-3">
+                    <span>Length: <strong id="modal-char-count" class="text-emerald-400 font-mono">0 chars</strong></span>
+                    <span>Size: <strong id="modal-kb-size" class="text-sky-400 font-mono">0.0 KB</strong></span>
+                    <span>State: <strong id="modal-state-label" class="text-amber-400 font-mono">Idle</strong></span>
+                </div>
+                <label class="flex items-center gap-1.5 cursor-pointer text-gray-300">
+                    <input type="checkbox" id="modal-autoscroll" class="accent-sky-500" checked />
+                    <span>Auto-scroll</span>
+                </label>
+            </div>
+
+            <div class="p-4 overflow-y-auto space-y-3 flex-1 font-mono text-xs">
+                <div id="modal-thoughts-box" class="hidden bg-[#0D1117] border border-gray-800 rounded-xl p-3 space-y-1.5">
+                    <div class="flex items-center justify-between text-[11px] text-gray-400">
+                        <span class="font-bold text-amber-400 flex items-center gap-1"><span>🧠</span> Model Reasoning / Thoughts</span>
+                        <span id="modal-thoughts-count" class="text-gray-500">0 chars</span>
+                    </div>
+                    <pre id="modal-thoughts-content" class="text-gray-400 whitespace-pre-wrap max-h-36 overflow-y-auto text-[11px]"></pre>
+                </div>
+
+                <div class="space-y-1">
+                    <div class="text-[11px] text-gray-400 font-bold uppercase tracking-wider">Live Response Stream</div>
+                    <pre id="modal-stream-content" class="w-full min-h-[300px] bg-black/70 border border-gray-800 rounded-xl p-3 text-gray-200 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Playbook Autonomous Controller Script -->
+    <script>
+        // 0. Synchronous In-Page Omni Client SDK (Full Parity with StudioLabDefaults.kt)
+        (function() {
+            if (window.Omni) return;
+            const callbacks = new Map();
+
+            window.__omniRpcResolve = function(id, data) {
+                const cb = callbacks.get(id);
+                if (cb) { callbacks.delete(id); cb.resolve(data); }
+            };
+
+            window.__omniRpcReject = function(id, errorMsg) {
+                const cb = callbacks.get(id);
+                if (cb) { callbacks.delete(id); cb.reject(new Error(errorMsg)); }
+            };
+
+            window.__omniRpcProgress = function(id, data) {
+                const cb = callbacks.get(id);
+                if (cb && typeof cb.onProgress === 'function') {
+                    if (data && data.__isDelta) {
+                        if (data.dt) cb.thoughtsAcc += data.dt;
+                        if (data.do) cb.outputAcc += data.do;
+                        cb.onProgress({
+                            thoughts: cb.thoughtsAcc,
+                            output: cb.outputAcc,
+                            deltaThoughts: data.dt || '',
+                            deltaOutput: data.do || '',
+                            isFirst: !!data.isFirst
+                        });
+                    } else {
+                        cb.onProgress(data);
+                    }
+                }
+            };
+
+            window.__omniRpcInput = function(id, prompt) {
+                const cb = callbacks.get(id);
+                if (cb && typeof cb.onInput === 'function') {
+                    cb.onInput(prompt, function(val) {
+                        if (window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.pythonProvideInput) {
+                            window.__OmniStudioLabBridge.pythonProvideInput(id, String(val || ''));
+                        }
+                    });
+                }
+            };
+
+            function rpcCall(method, args, onProgress, onInput) {
+                return new Promise((resolve, reject) => {
+                    if (!window.__OmniStudioLabBridge) {
+                        return reject(new Error("OmniStudioLabBridge is not attached to this tab"));
+                    }
+                    const id = 'call_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
+                    callbacks.set(id, { resolve, reject, onProgress, onInput, thoughtsAcc: '', outputAcc: '' });
+                    try {
+                        window.__OmniStudioLabBridge[method](id, ...(args || []));
+                    } catch(e) {
+                        callbacks.delete(id);
+                        reject(e);
+                    }
+                });
+            }
+
+            window.Omni = {
+                profiles: {
+                    list: function() { return rpcCall('profilesList', []); }
+                },
+                studio: {
+                    createSession: function(opts) {
+                        opts = opts || {};
+                        var profile = opts.profile || opts.profileId || 'default';
+                        var model = opts.model || '';
+                        var bootPromise = (opts.temporaryChat !== undefined && window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.studioCreateSessionWithOpts)
+                            ? rpcCall('studioCreateSessionWithOpts', [JSON.stringify(opts)])
+                            : rpcCall('studioCreateSession', [profile, model]);
+                        return bootPromise.then(function(res) {
+                            var sId = res.sessionId;
+                            var resolvedProf = res.profileId || profile;
+                            return {
+                                id: sId,
+                                profile: resolvedProf,
+                                configure: function(configOpts) {
+                                    return rpcCall('studioConfigureSession', [sId, JSON.stringify(configOpts || {})]);
+                                },
+                                send: function(turnOpts, onProgress) {
+                                    return rpcCall('studioSendSessionTurn', [sId, JSON.stringify(turnOpts || {})], onProgress);
+                                },
+                                newChat: function() {
+                                    return rpcCall('studioNewChatSession', [sId]);
+                                },
+                                close: function() {
+                                    return rpcCall('studioCloseSession', [sId]);
+                                }
+                            };
+                        });
+                    },
+                    init: function(profileId, model) { return rpcCall('studioInit', [profileId || 'default', model || '']); },
+                    configure: function(opts) { return rpcCall('studioConfigure', [JSON.stringify(opts || {})]); },
+                    send: function(opts, onProgress) { return rpcCall('studioSendTurn', [JSON.stringify(opts || {})], onProgress); },
+                    abort: function() { if (window.__OmniStudioLabBridge) window.__OmniStudioLabBridge.studioAbort(); },
+                    close: function() { if (window.__OmniStudioLabBridge) window.__OmniStudioLabBridge.studioClose(); }
+                },
+                python: {
+                    run: function(code, onProgress, onInput) { return rpcCall('pythonRun', [code], onProgress, onInput); },
+                    provideInput: function(callId, value) {
+                        if (window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.pythonProvideInput) {
+                            window.__OmniStudioLabBridge.pythonProvideInput(callId, String(value || ''));
+                        }
+                    }
+                },
+                ide: {
+                    pullFiles: function(project, files) { return rpcCall('idePullFiles', [project, JSON.stringify(files || [])]); },
+                    commitCxp: function(xml) { return rpcCall('ideCommitCxp', [xml]); }
+                },
+                fs: {
+                    read: function(path) { return rpcCall('fsRead', [path]); },
+                    write: function(path, content) { return rpcCall('fsWrite', [path, content]); },
+                    list: function(path) { return rpcCall('fsList', [path]); }
+                },
+                wakeLock: {
+                    acquire: function(tag) { return rpcCall('wakeLockAcquire', [tag || 'StudioLab']); },
+                    release: function() { return rpcCall('wakeLockRelease', []); }
+                },
+                screen: {
+                    keepAwake: function(enabled) { return rpcCall('screenKeepAwake', [!!enabled]); },
+                    setNightDimmer: function(enabled, statusText) { return rpcCall('nightDimmerSet', [!!enabled, String(statusText || '')]); },
+                    updateNightDimmer: function(statusText) {
+                        if (window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.nightDimmerUpdate) {
+                            window.__OmniStudioLabBridge.nightDimmerUpdate(String(statusText || ''));
+                        }
+                    }
+                },
+                overlay: {
+                    canDraw: function() {
+                        if (window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.canDrawOverlays) {
+                            return !!window.__OmniStudioLabBridge.canDrawOverlays();
+                        }
+                        return false;
+                    },
+                    request: function() {
+                        if (window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.requestOverlayPermission) {
+                            window.__OmniStudioLabBridge.requestOverlayPermission();
+                        }
+                    }
+                },
+                toast: function(msg) { if (window.__OmniStudioLabBridge) window.__OmniStudioLabBridge.toast(String(msg)); },
+                vibrate: function(ms) { if (window.__OmniStudioLabBridge) window.__OmniStudioLabBridge.vibrate(Number(ms) || 50); },
+                copy: function(text) { if (window.__OmniStudioLabBridge) window.__OmniStudioLabBridge.copyToClipboard(String(text)); },
+                getClipboard: function() { if (window.__OmniStudioLabBridge) return window.__OmniStudioLabBridge.getClipboardText(); return ""; }
+            };
+        })();
+
+        const SHARED_IMAGE_SYSTEM_INSTRUCTION = [
+            '[DESIGN SYSTEM & VISUAL RULES]',
+            '- Style & Medium: Minimalist hand-drawn whiteboard editorial explainer in 4:3, inspired by the playful visual aesthetic of NotebookLM. Warm off-white paper, thick organic black marker ink outlines, and textured colored pencil / highlighter scribble shading (palette: highlighter mustard yellow, marker sky blue, and pastel orchid pink).',
+            '- Creative Direction: Use your best visualization and visual-storytelling skills to depict the core idea naturally as one simple, immediately readable scene. Choose the cleanest metaphors, composition, and visual details yourself so the illustration communicates effortlessly at a glance without clutter.',
+            '- Composition: One unified, cohesive illustration with generous breathing room.',
+            '- Text & Typography Handling: Clean, readable English text and essential scientific terms should be concise and housed inside deliberate containers (such as a clean title banner, a sticky note, a neat comparison card, or a clear speech bubble).',
+            '- STRICT ANTI-PATTERNS: Absolutely NO pointing arrows with tiny micro-labels annotating individual objects. No heavy graph-paper or math grid lines. No corporate clip art, no 3D computer graphics, no watermarks.'
+        ].join('\n');
+
+        const DEFAULT_SYS_PROMPT = [
+            'You are an elite educational scriptwriter and master tutor who crafts high-retention, punchy voiceover scripts for university students. Your goal is to transform academic source material into engaging, crystal-clear voiceover scripts delivered in modern Addis Amharic.',
+            '',
+            'When provided with source material (a chapter or unit from any course), generate all required scripts directly following these strict guidelines:',
+            '',
+            '---',
+            '',
+            '### 1. Pacing, Scope & Chapter Splitting',
+            '* **Do Not Cram:** Never rush or compress dense material to fit an arbitrary script count. If a chapter is dense, split it into as many scripts as necessary (2, 3, 4, or more) so every major, testable concept has room to breathe.',
+            '* **Target Runtime:** Each script should represent a focused 8 to 12-minute spoken session (roughly 750–1,000 words).',
+            '* **Depth & Nuance:** Do not skip critical nuances, secondary laws, exceptions, or exam traps. Retain full academic rigor while dropping dry textbook jargon.',
+            '',
+            '### 2. Tone, Language & Voice',
+            '* **Addis Conversational Amharic:** Write in natural, modern, charismatic Addis Amharic—like an exceptionally brilliant, street-smart academic mentor having coffee with friends. It must never sound stiff, archaic, or read like a translated textbook.',
+            '* **Audience Address:** Always address listeners in the plural form (`እናንተ`, `ልብ በሉ`, `አስተውሉ`, `ታውቃላችሁ አይደል?`, `አስቡት`).',
+            '* **Natural Code-Switching:** Seamlessly mix Amharic with standard English technical terms written in **Latin script** (e.g., `Independent Variable`, `Negative Reinforcement`, `Cognitive Map`). Do not force awkward or confusing Amharic translations of established technical terminology.',
+            '* **Sticky Memory Hooks:** Use relatable everyday situations, campus analogies, and vivid real-life examples that create a strong *déjà vu* feeling so concepts get tattooed into the student\'s memory. Highlight classic exam traps explicitly.',
+            '',
+            '### 3. Narrative Flow & Audio Independence',
+            '* **Straight to the Point (Hard Start, Hard Stop):**',
+            '  * **NO** greetings (no "ሰላም ጤና ይስጥልኝ", "እንኳን ደህና መጣችሁ").',
+            '  * **NO** channel intros or rhetorical warm-ups.',
+            '  * **NO** farewells, channel plugs, or outros (no "በቀጣይ ቪዲዮ እንገናኝ", "ላይክ ሼር አድርጉ").',
+            '  * Jump directly into the core dilemma/concept on line one, deliver the lesson, and end on a crisp, powerful summary statement.',
+            '* **100% Audio Independence:** The voiceover must make complete, standalone sense as pure audio. **NEVER** refer to visuals, diagrams, positions, or screens (never use phrases like "በስክሪኑ ላይ እንደምታዩት", "በግራ በኩል ያለው", "ይህ ምስል እንደሚያየው"). Animation will be synced to the audio later; the script must never narrate the animation.',
+            '',
+            '---',
+            '',
+            '### 4. Output Formatting Rules (Crucial)',
+            '1. **Zero Conversational Chatter:** Do not provide an introductory plan, commentary, breakdown tables, or closing remarks. Output only the scripts.',
+            '2. **Delivery in One Go:** Provide all scripts for the submitted chapter/unit in a single response.',
+            '3. **Format Per Script:** Enclose each individual script inside its own `text` code fence.',
+            '4. **Section Tag:** The very first line inside every code fence must be the title/scope of that script enclosed in special tags: `< Section / Topic Coverage Title >`, immediately followed by the script text on the next line.',
+            '',
+            '#### Example Output Pattern:',
+            '',
+            '```text',
+            '< Core Concept A vs. Concept B & Their Applications >',
+            'የመጀመሪያው መስመር በቀጥታ ከፅንሰ-ሐሳቡ ይጀምራል...',
+            '[ቀሪው ሙሉ የስክሪፕት ይዘት ያለ ምንም መግቢያና መውጫ]',
+            '...ይህንን እውነታ በአግባቡ መረዳት ማለት ይኸው ነው!',
+            '```',
+            '',
+            '```text',
+            '< Theoretical Frameworks & Problem-Solving Mechanisms >',
+            'ቀጣዩ ትልቅ ጥያቄ የሚነሳው...',
+            '[ቀሪው ሙሉ የስክሪፕት ይዘት]',
+            '...የሳይንሱ እውነተኛ መሠረት ይኸው ነው!',
+            '```'
+        ].join('\n');
+
+        const DEFAULT_TURN1_PROMPT = 'Examine the attached chapter source file ({{filename}} — {{course}} Chapter {{chapter_num}}: {{title}}) and generate all required Addis Amharic voiceover scripts following every system instruction formatting rule.';
+
+        const DEFAULT_TURN2_PROMPT = [
+            'Based on the {{script_count}} lecture/video script(s) you just generated above in this chat, plan the AI-generated images needed for EACH script and output a SEPARATE valid ```json code block for EVERY single script (Script 1 through Script {{script_count}}).',
+            '',
+            'Scripts to cover:',
+            '{{scripts_list}}',
+            '',
+            'Follow every rule below for each script\'s JSON:',
+            '',
+            '### 1. JSON Structure & Metadata Rules',
+            '- Output {{script_count}} separate ```json code blocks (one for each script above, in order 1 to {{script_count}}).',
+            '- Each JSON must have ONLY these top-level keys:',
+            '  - "course_code": "{{course}}"',
+            '  - "chapter": {{chapter_num}}',
+            '  - "section": string (a short, clear English title summarizing what that script is about)',
+            '  - "script": integer (the exact script number: 1, 2, ... {{script_count}})',
+            '  - "system_instruction": string (copy the SHARED SYSTEM INSTRUCTION below verbatim—do not edit or summarize it)',
+            '  - "body": array of image objects',
+            '- Inside "body", each item must have ONLY two keys:',
+            '  - "filename": no file extension, formatted as `ch{{chapter_num}}_sc<script>_<short_descriptive_name>` in lowercase snake_case (e.g., `ch{{chapter_num}}_sc1_example_concept`).',
+            '  - "prompt": string describing what to generate.',
+            '',
+            '### 2. When to Generate an Image',
+            '- Do not hold back out of budget concerns: plan an image for EVERY single point, story, analogy, or concept where showing an illustration genuinely helps the viewer understand.',
+            '- Skip concepts that are pure text definitions, bulleted lists, exact statistical charts, or transitional summaries (those will be handled separately as HTML notes/diagrams, not AI images).',
+            '',
+            '### 3. The Visual "Sweet Spot" Rules (Critical)',
+            '- **Simple & Instant to Read:** Never create complex, crowded, or multi-panel illustrations that force the viewer to decode them on the fly. A viewer should grasp the idea in 2 seconds.',
+            '- **Not Too Simple Either:** Avoid bare, boring, or empty visuals (like a single isolated icon or a plain blank sheet of paper). Give each scene a clever visual metaphor or story with personality.',
+            '- **1–2–1 Rule:** Aim for **1 unified focal scene** (never place two unrelated scenes side-by-side—merge metaphors into one cohesive visual), **2–3 main visual elements** at most, and **1–2 concise text labels** max inside deliberate containers (title banner, sticky note, comparison card, or speech bubble).',
+            '',
+            '### 4. Prompt Writing Rules',
+            '- **Do NOT repeat the visual style** inside individual `"prompt"` entries (never mention 4:3, off-white paper, marker outlines, colors, or NotebookLM—`"system_instruction"` handles all styling).',
+            '- **Do NOT micromanage every object or layout detail.** Briefly state *what needs to become true / communicated visually* so the image generator uses its own visualization skills to compose the scene cleanly.',
+            '- **English Text Only Inside Images:** Regardless of what language the input script is written in, ALL text labels specified inside `"prompt"` (banners, sticky notes, speech bubbles, cards) MUST be in concise, clean English (1–5 words max per container).',
+            '',
+            '### 5. SHARED SYSTEM INSTRUCTION (Copy verbatim into `"system_instruction"`):',
+            SHARED_IMAGE_SYSTEM_INSTRUCTION,
+            '',
+            '---',
+            'Metadata for this chapter:',
+            'Course Code: {{course}}',
+            'Chapter: {{chapter_num}}',
+            'Scripts Generated Above: 1 through {{script_count}}',
+            '',
+            'Output ONLY the {{script_count}} separate ```json code blocks now:'
+        ].join('\n');
+
+        const terminalEl = document.getElementById('terminal');
+        const badgeEl = document.getElementById('factory-badge');
+        const btnEmergencyAbort = document.getElementById('btn-emergency-abort');
+        const btnMasterLaunch = document.getElementById('btn-master-launch');
+
+        let isAborted = false;
+        let isFactoryRunning = false;
+        let profileRotationIdx = 0;
+        let scannedCourseChapters = {};
+        let totalScriptsSaved = 0;
+        let totalJsonsSaved = 0;
+
+        // 1. Dual-Layer State Persistence Engine
+        const STORAGE_KEY = 'omni_scripter_factory_state_v1';
+        let state = {
+            baseRoot: '/storage/emulated/0/Download/Chapters',
+            outputDest: '/storage/emulated/0/Download/Chapters/Scripts_Output',
+            concurrencyLimit: 5,
+            multiCourseEnabled: true,
+            preserveSession: true,
+            autoRecoverMissingJson: true,
+            keepScreenAwake: true,
+            nightDimmer: false,
+            model: 'Gemini 3.8 Flash',
+            secondaryModel: '',
+            thinkingLevel: 'High',
+            tempChat: false,
+            temperature: 'Default',
+            sysTitle: 'Addis Scriptwriter v1',
+            sysPrompt: DEFAULT_SYS_PROMPT,
+            turn1Prompt: DEFAULT_TURN1_PROMPT,
+            turn2Prompt: DEFAULT_TURN2_PROMPT,
+            courses: [
+                { code: 'LOCT_1011', enabled: true, completed: false }
+            ],
+            selectedCourseCode: 'LOCT_1011',
+            enabledProfileIds: ['default'],
+            chapterCrossOffs: {}
+        };
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                const diskPath = state.baseRoot.replace(/\/+$/, '') + '/.scripter_factory_state.json';
+                if (window.Omni && Omni.fs) {
+                    Omni.fs.write(diskPath, JSON.stringify(state, null, 2)).catch(function(){});
+                }
+            } catch(_) {}
+        }
+
+        async function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    Object.assign(state, parsed);
+                } else if (window.Omni && Omni.fs) {
+                    const diskPath = state.baseRoot.replace(/\/+$/, '') + '/.scripter_factory_state.json';
+                    const diskRaw = await Omni.fs.read(diskPath);
+                    if (diskRaw) {
+                        const parsedDisk = JSON.parse(diskRaw);
+                        Object.assign(state, parsedDisk);
+                    }
+                }
+            } catch(_) {}
+            if (!state.sysPrompt) state.sysPrompt = DEFAULT_SYS_PROMPT;
+            if (!state.turn1Prompt) state.turn1Prompt = DEFAULT_TURN1_PROMPT;
+            if (!state.turn2Prompt) state.turn2Prompt = DEFAULT_TURN2_PROMPT;
+            applyStateToUI();
+        }
+
+        function applyStateToUI() {
+            document.getElementById('input-base-root').value = state.baseRoot || '/storage/emulated/0/Download/Chapters';
+            document.getElementById('input-output-dest').value = state.outputDest || '/storage/emulated/0/Download/Chapters/Scripts_Output';
+            document.getElementById('input-concurrency').value = state.concurrencyLimit || 5;
+            document.getElementById('fleet-concurrency-note').innerText = 'Concurrency: ' + (state.concurrencyLimit || 5) + ' Workers';
+            document.getElementById('check-chaining-enabled').checked = state.multiCourseEnabled !== false;
+            document.getElementById('check-preserve-session').checked = state.preserveSession !== false;
+            document.getElementById('check-auto-recover-missing-json').checked = state.autoRecoverMissingJson !== false;
+            document.getElementById('check-keep-awake').checked = state.keepScreenAwake !== false;
+            document.getElementById('check-night-dimmer').checked = !!state.nightDimmer;
+            document.getElementById('input-model').value = state.model || 'Gemini 3.8 Flash';
+            document.getElementById('input-secondary-model').value = state.secondaryModel || '';
+            document.getElementById('select-thinking').value = state.thinkingLevel || 'High';
+            document.getElementById('select-temp-chat').value = String(state.tempChat === true);
+            document.getElementById('input-temperature').value = state.temperature !== undefined ? String(state.temperature) : 'Default';
+            document.getElementById('input-sys-title').value = state.sysTitle || 'Addis Scriptwriter v1';
+            document.getElementById('input-sys-prompt').value = state.sysPrompt || DEFAULT_SYS_PROMPT;
+            document.getElementById('input-turn1-prompt').value = state.turn1Prompt || DEFAULT_TURN1_PROMPT;
+            document.getElementById('input-turn2-prompt').value = state.turn2Prompt || DEFAULT_TURN2_PROMPT;
+
+            renderCourseQueue();
+            updateSelectedCourseView();
+        }
+
+        // Persistent Audit Logging
+        const LOGS_STORAGE_KEY = 'omni_scripter_terminal_logs_v1';
+        let persistentLogLines = [];
+        let diskLogFlushTimeout = null;
+        let pendingDiskLogs = [];
+
+        function flushDiskLogs() {
+            if (pendingDiskLogs.length === 0 || !window.Omni || !Omni.fs) return;
+            const toWrite = pendingDiskLogs.join('\n') + '\n';
+            pendingDiskLogs = [];
+            const diskPath = state.baseRoot.replace(/\/+$/, '') + '/scripter_audit.log';
+            Omni.fs.read(diskPath).then(function(existing) {
+                const combined = (existing ? existing + '\n' : '') + toWrite;
+                return Omni.fs.write(diskPath, combined);
+            }).catch(function() {
+                Omni.fs.write(diskPath, toWrite).catch(function(){});
+            });
+        }
+
+        function restoreTerminalLogs() {
+            try {
+                const raw = localStorage.getItem(LOGS_STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        persistentLogLines = parsed;
+                        terminalEl.innerHTML = '<div class="text-gray-500 font-bold border-b border-gray-800 pb-1 mb-2">--- [PREVIOUS SESSION AUDIT RESTORED (' + parsed.length + ' lines)] ---</div>';
+                        parsed.forEach(function(item) {
+                            terminalEl.innerHTML += item.html || ('<div class="text-gray-400">' + escapeHtml(item.plain) + '</div>');
+                        });
+                        terminalEl.innerHTML += '<div class="text-emerald-400 font-bold border-t border-gray-800 pt-1 mt-2">=== [CURRENT SESSION ACTIVE] ===</div>';
+                        terminalEl.scrollTop = terminalEl.scrollHeight;
+                    }
+                }
+            } catch(_) {}
+        }
+
+        function log(worker, msg, color) {
+            color = color || 'text-green-400';
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString();
+            const dateStr = now.toISOString().slice(0, 10);
+            const prefix = worker ? '[' + worker + '] ' : '';
+            const htmlLine = '<div class="' + color + '">[' + timeStr + '] ' + escapeHtml(prefix) + escapeHtml(msg) + '</div>';
+            terminalEl.innerHTML += htmlLine;
+
+            const plainLine = '[' + dateStr + ' ' + timeStr + '] ' + prefix + msg;
+            persistentLogLines.push({ html: htmlLine, plain: plainLine });
+            if (persistentLogLines.length > 450) persistentLogLines.shift();
+
+            try { localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(persistentLogLines.slice(-260))); } catch(_) {}
+
+            pendingDiskLogs.push(plainLine);
+            if (diskLogFlushTimeout) clearTimeout(diskLogFlushTimeout);
+            diskLogFlushTimeout = setTimeout(flushDiskLogs, 2500);
+
+            if (document.getElementById('check-auto-scroll-terminal')?.checked !== false) {
+                terminalEl.scrollTop = terminalEl.scrollHeight;
+            }
+        }
+
+        function setFactoryStatus(text, color) {
+            color = color || 'bg-sky-900 text-sky-300 border-sky-700';
+            badgeEl.className = 'px-3 py-1 text-xs font-semibold rounded-full border ' + color;
+            badgeEl.innerText = text;
+        }
+
+        document.getElementById('btn-clear-terminal').onclick = function() {
+            terminalEl.innerHTML = '<div class="text-gray-500 font-bold">Terminal logs cleared.</div>';
+            persistentLogLines = [];
+            try { localStorage.removeItem(LOGS_STORAGE_KEY); } catch(_) {}
+        };
+
+        document.getElementById('btn-copy-all-logs').onclick = function() {
+            if (persistentLogLines.length === 0) { Omni.toast('No logs recorded yet'); return; }
+            Omni.copy(persistentLogLines.map(l => l.plain).join('\n'));
+            Omni.toast('Copied ' + persistentLogLines.length + ' log entries!');
+        };
+
+        // 2. Bottom Tab Navigation
+        const tabBtns = {
+            mission: document.getElementById('tab-btn-mission'),
+            pipeline: document.getElementById('tab-btn-pipeline'),
+            prompts: document.getElementById('tab-btn-prompts'),
+            hardware: document.getElementById('tab-btn-hardware')
+        };
+        const deckPanes = {
+            mission: document.getElementById('deck-mission'),
+            pipeline: document.getElementById('deck-pipeline'),
+            prompts: document.getElementById('deck-prompts'),
+            hardware: document.getElementById('deck-hardware')
+        };
+
+        function switchDeck(deckName) {
+            Object.keys(deckPanes).forEach(function(k) {
+                deckPanes[k].classList.add('hidden');
+                tabBtns[k].className = 'deck-tab-btn flex-1 py-2 px-2 rounded-xl text-gray-400 hover:text-white flex flex-col sm:flex-row items-center justify-center gap-1 transition';
+            });
+            deckPanes[deckName].classList.remove('hidden');
+            tabBtns[deckName].className = 'deck-tab-btn flex-1 py-2 px-2 rounded-xl text-sky-400 bg-[#21262D] border border-sky-500/30 flex flex-col sm:flex-row items-center justify-center gap-1 transition font-bold';
+        }
+
+        tabBtns.mission.onclick = function() { switchDeck('mission'); };
+        tabBtns.pipeline.onclick = function() { switchDeck('pipeline'); };
+        tabBtns.prompts.onclick = function() { switchDeck('prompts'); };
+        tabBtns.hardware.onclick = function() { switchDeck('hardware'); };
+
+        // 3. Concurrency Stepper Controls
+        const inputConcurrency = document.getElementById('input-concurrency');
+        document.getElementById('btn-concurrency-minus').onclick = function() {
+            let v = parseInt(inputConcurrency.value, 10) || 5;
+            if (v > 1) v--;
+            inputConcurrency.value = v;
+            state.concurrencyLimit = v;
+            document.getElementById('fleet-concurrency-note').innerText = 'Concurrency: ' + v + ' Workers';
+            saveState();
+        };
+        document.getElementById('btn-concurrency-plus').onclick = function() {
+            let v = parseInt(inputConcurrency.value, 10) || 5;
+            v++;
+            inputConcurrency.value = v;
+            state.concurrencyLimit = v;
+            document.getElementById('fleet-concurrency-note').innerText = 'Concurrency: ' + v + ' Workers';
+            saveState();
+        };
+        inputConcurrency.onchange = function() {
+            let v = parseInt(this.value, 10) || 5;
+            if (v < 1) v = 1;
+            this.value = v;
+            state.concurrencyLimit = v;
+            document.getElementById('fleet-concurrency-note').innerText = 'Concurrency: ' + v + ' Workers';
+            saveState();
+        };
+
+        // 4. Auto-Save Parameter Listeners
+        document.getElementById('input-base-root').onchange = function() { state.baseRoot = this.value.trim(); saveState(); updateSelectedCourseView(); };
+        document.getElementById('input-output-dest').onchange = function() { state.outputDest = this.value.trim(); saveState(); };
+        document.getElementById('check-chaining-enabled').onchange = function() { state.multiCourseEnabled = this.checked; saveState(); };
+        document.getElementById('check-preserve-session').onchange = function() { state.preserveSession = this.checked; saveState(); };
+        document.getElementById('check-auto-recover-missing-json').onchange = function() { state.autoRecoverMissingJson = this.checked; saveState(); };
+        document.getElementById('input-model').onchange = function() { state.model = this.value.trim(); saveState(); };
+        document.getElementById('input-secondary-model').onchange = function() { state.secondaryModel = this.value.trim(); saveState(); };
+        document.getElementById('select-thinking').onchange = function() { state.thinkingLevel = this.value; saveState(); };
+        document.getElementById('select-temp-chat').onchange = function() { state.tempChat = (this.value === 'true'); saveState(); };
+        document.getElementById('input-temperature').onchange = function() { state.temperature = this.value.trim() || 'Default'; saveState(); };
+        document.getElementById('input-sys-title').oninput = function() { state.sysTitle = this.value; saveState(); };
+        document.getElementById('input-sys-prompt').oninput = function() { state.sysPrompt = this.value; saveState(); };
+        document.getElementById('input-turn1-prompt').oninput = function() { state.turn1Prompt = this.value; saveState(); };
+        document.getElementById('input-turn2-prompt').oninput = function() { state.turn2Prompt = this.value; saveState(); };
+
+        document.getElementById('btn-reset-default-prompts').onclick = function() {
+            state.sysTitle = 'Addis Scriptwriter v1';
+            state.sysPrompt = DEFAULT_SYS_PROMPT;
+            state.turn1Prompt = DEFAULT_TURN1_PROMPT;
+            state.turn2Prompt = DEFAULT_TURN2_PROMPT;
+            saveState();
+            applyStateToUI();
+            Omni.toast('Restored default Scriptwriter & Planner prompts!');
+        };
+
+        // Screen Awake & Night Dimmer Controls
+        const curtainEl = document.getElementById('oled-night-curtain');
+        const curtainStatusEl = document.getElementById('curtain-status-text');
+        let lastCurtainTap = 0;
+
+        function updateInPageCurtainStatus(txt) {
+            if (curtainStatusEl && txt) curtainStatusEl.innerText = txt;
+        }
+
+        async function activateNightDimmer(statusMsg) {
+            updateInPageCurtainStatus(statusMsg || 'Scriptwriter Night Shift active...');
+            try {
+                if (window.Omni && Omni.screen) {
+                    const res = await Omni.screen.setNightDimmer(true, statusMsg || 'Scriptwriter Night Shift active...');
+                    if (!res || !res.overlayMode) curtainEl.classList.remove('hidden');
+                    return;
+                }
+            } catch(_) {}
+            curtainEl.classList.remove('hidden');
+        }
+
+        async function deactivateNightDimmer() {
+            curtainEl.classList.add('hidden');
+            try { if (window.Omni && Omni.screen) await Omni.screen.setNightDimmer(false, ''); } catch(_) {}
+        }
+
+        function refreshOverlayBanner() {
+            const banner = document.getElementById('overlay-perm-banner');
+            if (!banner) return;
+            const canDraw = (window.Omni && Omni.overlay && Omni.overlay.canDraw) ? Omni.overlay.canDraw() : false;
+            if (canDraw) banner.classList.add('hidden');
+            else banner.classList.remove('hidden');
+        }
+
+        document.getElementById('btn-grant-overlay').onclick = function() {
+            if (window.Omni && Omni.overlay) Omni.overlay.request();
+        };
+        document.getElementById('check-keep-awake').onchange = async function() {
+            state.keepScreenAwake = this.checked;
+            saveState();
+            if (isFactoryRunning && window.Omni && Omni.screen) {
+                try { await Omni.screen.keepAwake(state.keepScreenAwake); } catch(_) {}
+            }
+        };
+        document.getElementById('check-night-dimmer').onchange = async function() {
+            state.nightDimmer = this.checked;
+            saveState();
+            if (isFactoryRunning) {
+                if (state.nightDimmer) await activateNightDimmer('Scriptwriter Night Shift running...');
+                else await deactivateNightDimmer();
+            }
+        };
+        document.getElementById('btn-night-dimmer-now').onclick = function() {
+            activateNightDimmer(document.getElementById('label-chapter-prog').innerText || 'Scriptwriter active...');
+        };
+        document.getElementById('btn-wake-curtain').onclick = deactivateNightDimmer;
+        curtainEl.onclick = function() {
+            const now = Date.now();
+            if (now - lastCurtainTap <= 650) deactivateNightDimmer();
+            else lastCurtainTap = now;
+        };
+        document.addEventListener('visibilitychange', refreshOverlayBanner);
+        window.addEventListener('focus', refreshOverlayBanner);
+
+        // 5. Profile Fleet Management & Live Health Quarantine
+        let deviceProfiles = [{ id: 'default', name: 'Default' }];
+        let profileHealthMap = {};
+        const sessionQuarantinedProfiles = new Set();
+        const profileModelQuotaState = {};
+
+        function getActiveModelForProfile(profileId) {
+            const m = profileModelQuotaState[profileId];
+            const sec = (state.secondaryModel || '').trim();
+            if (m && m.primaryDead && sec && !m.secondaryDead) return sec;
+            return (state.model || 'Gemini 3.8 Flash').trim();
+        }
+
+        function markProfileModelQuotaExhausted(profileId, modelUsed) {
+            if (!profileModelQuotaState[profileId]) {
+                profileModelQuotaState[profileId] = { primaryDead: false, secondaryDead: false };
+            }
+            const sec = (state.secondaryModel || '').trim();
+            if (sec && modelUsed === sec) profileModelQuotaState[profileId].secondaryDead = true;
+            else profileModelQuotaState[profileId].primaryDead = true;
+
+            const canFallback = !!sec && profileModelQuotaState[profileId].primaryDead && !profileModelQuotaState[profileId].secondaryDead;
+            if (!canFallback) {
+                quarantineProfile(profileId, 'QUOTA', 'Both primary and secondary models hit quota');
+                return false;
+            }
+            return true;
+        }
+
+        async function refreshProfileHealth() {
+            try {
+                if (window.Omni && Omni.profiles && Omni.profiles.list) {
+                    const list = await Omni.profiles.list();
+                    if (Array.isArray(list) && list.length > 0) {
+                        const nextMap = {};
+                        deviceProfiles = list.map(p => {
+                            nextMap[p.id] = p;
+                            return { id: p.id, name: p.name || p.id };
+                        });
+                        profileHealthMap = nextMap;
+                        renderProfileCards();
+                        return true;
+                    }
+                }
+            } catch(_) {}
+            return false;
+        }
+
+        function isProfileHealthy(profileId) {
+            if (sessionQuarantinedProfiles.has(profileId)) return false;
+            const m = profileModelQuotaState[profileId];
+            const sec = (state.secondaryModel || '').trim();
+            if (m && m.primaryDead && (!sec || m.secondaryDead)) return false;
+            const h = profileHealthMap[profileId];
+            if (!h) return true;
+            if (h.needsVerification) return false;
+            if (h.isQuotaExhausted) return false;
+            return true;
+        }
+
+        function quarantineProfile(profileId, reasonType, detailMsg) {
+            sessionQuarantinedProfiles.add(profileId);
+            if (!profileHealthMap[profileId]) profileHealthMap[profileId] = { id: profileId };
+            if (reasonType === 'VERIFY') {
+                profileHealthMap[profileId].needsVerification = true;
+                profileHealthMap[profileId].verificationReason = detailMsg || 'Verification required';
+            } else {
+                profileHealthMap[profileId].isQuotaExhausted = true;
+            }
+            renderProfileCards();
+        }
+
+        function renderProfileCards() {
+            const container = document.getElementById('profiles-container');
+            if (!container) return;
+            container.innerHTML = '';
+
+            deviceProfiles.forEach(function(p) {
+                const h = profileHealthMap[p.id] || {};
+                const isVerifyLocked = !!h.needsVerification;
+                const isQuota = !!h.isQuotaExhausted || sessionQuarantinedProfiles.has(p.id);
+                const todayCount = h.promptsSentToday || 0;
+
+                const wrapper = document.createElement('label');
+                wrapper.className = 'flex items-center justify-between gap-2 bg-[#0D1117] border p-2.5 rounded-lg cursor-pointer text-xs ' +
+                    (isVerifyLocked ? 'border-amber-600/70 opacity-75' : (isQuota ? 'border-rose-700/70 opacity-75' : 'border-gray-800 hover:border-gray-700'));
+
+                const left = document.createElement('div');
+                left.className = 'flex items-center gap-2 overflow-hidden';
+
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'profile-worker-checkbox accent-sky-500';
+                cb.value = p.id;
+                cb.checked = !state.enabledProfileIds || state.enabledProfileIds.includes(p.id);
+                cb.onchange = function() {
+                    state.enabledProfileIds = Array.from(document.querySelectorAll('.profile-worker-checkbox:checked')).map(c => c.value);
+                    saveState();
+                };
+
+                const span = document.createElement('span');
+                span.className = 'font-semibold text-gray-200 truncate';
+                span.textContent = p.name;
+
+                left.appendChild(cb);
+                left.appendChild(span);
+
+                const badge = document.createElement('span');
+                badge.className = 'text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ' +
+                    (isVerifyLocked ? 'bg-amber-950 text-amber-300 border border-amber-700' :
+                     isQuota ? 'bg-rose-950 text-rose-300 border border-rose-700' :
+                     'bg-emerald-950 text-emerald-300 border border-emerald-800');
+                badge.textContent = isVerifyLocked ? ('🔒 Verify • ' + todayCount) :
+                                    isQuota ? ('🔴 Quota • ' + todayCount) :
+                                    ('🟢 ' + todayCount + 'p');
+
+                wrapper.appendChild(left);
+                wrapper.appendChild(badge);
+                container.appendChild(wrapper);
+            });
+        }
+
+        document.getElementById('btn-refresh-profiles').onclick = async function() {
+            await refreshProfileHealth();
+            Omni.toast('Profiles refreshed');
+        };
+
+        async function loadDeviceProfiles() {
+            const loadedFromRpc = await refreshProfileHealth();
+            if (!loadedFromRpc) {
+                try {
+                    const raw = await Omni.fs.read('config/profiles.json');
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            deviceProfiles = parsed.map(p => ({ id: p.id, name: p.name || p.id }));
+                        }
+                    }
+                } catch(_) {}
+                renderProfileCards();
+            }
+        }
+
+        function getEnabledProfiles() {
+            const checked = Array.from(document.querySelectorAll('.profile-worker-checkbox:checked')).map(cb => {
+                const found = deviceProfiles.find(p => p.id === cb.value);
+                return found || { id: cb.value, name: cb.value };
+            });
+            return checked.length > 0 ? checked : deviceProfiles;
+        }
+
+        function getHealthyEnabledProfiles() {
+            return getEnabledProfiles().filter(p => isProfileHealthy(p.id));
+        }
+
+        function acquireNextFreeHealthyProfile(leasedSet, preferredProfileId) {
+            const healthy = getHealthyEnabledProfiles();
+            if (healthy.length === 0) return null;
+            if (preferredProfileId && !leasedSet.has(preferredProfileId)) {
+                const pref = healthy.find(p => p.id === preferredProfileId);
+                if (pref) {
+                    leasedSet.add(pref.id);
+                    return pref;
+                }
+            }
+            for (let offset = 0; offset < healthy.length; offset++) {
+                const candidate = healthy[(profileRotationIdx + offset) % healthy.length];
+                if (!leasedSet.has(candidate.id)) {
+                    profileRotationIdx = (profileRotationIdx + offset + 1) % healthy.length;
+                    leasedSet.add(candidate.id);
+                    return candidate;
+                }
+            }
+            return null;
+        }
+
+        // 6. Course Queue & .md Chapter Scanner
+        function renderCourseQueue() {
+            const container = document.getElementById('course-queue-container');
+            container.innerHTML = '';
+
+            if (!state.courses || state.courses.length === 0) {
+                container.innerHTML = '<div class="text-xs text-gray-500 p-2">No courses added. Add one above.</div>';
+                return;
+            }
+
+            state.courses.forEach(function(course, idx) {
+                const card = document.createElement('div');
+                const isSelected = course.code === state.selectedCourseCode;
+                card.className = 'flex flex-wrap items-center justify-between p-2.5 rounded-xl border transition text-xs ' +
+                    (isSelected ? 'bg-[#1C2330] border-sky-500/80 shadow-md' : 'bg-[#0D1117] border-gray-800 hover:border-gray-700');
+
+                const left = document.createElement('div');
+                left.className = 'flex items-center gap-2.5 cursor-pointer';
+                left.onclick = function() {
+                    state.selectedCourseCode = course.code;
+                    saveState();
+                    renderCourseQueue();
+                    updateSelectedCourseView();
+                };
+
+                const numBadge = document.createElement('span');
+                numBadge.className = 'w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] ' +
+                    (course.completed ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-gray-800 text-gray-300');
+                numBadge.innerText = course.completed ? '✓' : (idx + 1);
+
+                const codeSpan = document.createElement('span');
+                codeSpan.className = 'font-bold font-mono ' + (course.enabled ? 'text-white' : 'text-gray-500 line-through');
+                codeSpan.textContent = course.code;
+
+                const statusTag = document.createElement('span');
+                statusTag.className = 'text-[10px] px-2 py-0.5 rounded ' + (course.completed ? 'bg-emerald-950 text-emerald-400' : 'bg-gray-800 text-gray-400');
+                statusTag.innerText = course.completed ? 'Completed' : (course.enabled ? 'Queued' : 'Disabled');
+
+                left.appendChild(numBadge);
+                left.appendChild(codeSpan);
+                left.appendChild(statusTag);
+
+                const right = document.createElement('div');
+                right.className = 'flex items-center gap-2';
+
+                const toggleLabel = document.createElement('label');
+                toggleLabel.className = 'flex items-center gap-1.5 cursor-pointer text-gray-300 text-[11px]';
+                const toggle = document.createElement('input');
+                toggle.type = 'checkbox';
+                toggle.className = 'accent-sky-500';
+                toggle.checked = course.enabled !== false;
+                toggle.onchange = function(e) {
+                    e.stopPropagation();
+                    course.enabled = this.checked;
+                    saveState();
+                    renderCourseQueue();
+                };
+                toggleLabel.appendChild(toggle);
+                toggleLabel.appendChild(document.createTextNode('Active'));
+
+                const reorderBox = document.createElement('div');
+                reorderBox.className = 'flex items-center gap-1';
+
+                const btnUp = document.createElement('button');
+                btnUp.className = 'w-6 h-6 rounded flex items-center justify-center text-xs font-bold transition ' +
+                    (idx > 0 ? 'bg-gray-800 hover:bg-gray-700 text-sky-400 border border-gray-700' : 'text-gray-600 opacity-40 cursor-not-allowed');
+                btnUp.innerText = '▲';
+                btnUp.disabled = idx === 0;
+                btnUp.onclick = function(e) {
+                    e.stopPropagation();
+                    if (idx > 0) {
+                        const temp = state.courses[idx - 1];
+                        state.courses[idx - 1] = state.courses[idx];
+                        state.courses[idx] = temp;
+                        saveState();
+                        renderCourseQueue();
+                    }
+                };
+
+                const btnDown = document.createElement('button');
+                btnDown.className = 'w-6 h-6 rounded flex items-center justify-center text-xs font-bold transition ' +
+                    (idx < state.courses.length - 1 ? 'bg-gray-800 hover:bg-gray-700 text-sky-400 border border-gray-700' : 'text-gray-600 opacity-40 cursor-not-allowed');
+                btnDown.innerText = '▼';
+                btnDown.disabled = idx === state.courses.length - 1;
+                btnDown.onclick = function(e) {
+                    e.stopPropagation();
+                    if (idx < state.courses.length - 1) {
+                        const temp = state.courses[idx + 1];
+                        state.courses[idx + 1] = state.courses[idx];
+                        state.courses[idx] = temp;
+                        saveState();
+                        renderCourseQueue();
+                    }
+                };
+
+                reorderBox.appendChild(btnUp);
+                reorderBox.appendChild(btnDown);
+
+                const btnView = document.createElement('button');
+                btnView.className = 'px-2 py-1 bg-gray-800 hover:bg-gray-700 text-sky-400 rounded text-[11px] font-semibold border border-gray-700';
+                btnView.innerText = 'Chapters';
+                btnView.onclick = function(e) {
+                    e.stopPropagation();
+                    state.selectedCourseCode = course.code;
+                    saveState();
+                    renderCourseQueue();
+                    updateSelectedCourseView();
+                };
+
+                const btnDel = document.createElement('button');
+                btnDel.className = 'text-rose-400 hover:text-rose-300 px-1 text-sm font-bold';
+                btnDel.innerText = '✕';
+                btnDel.onclick = function(e) {
+                    e.stopPropagation();
+                    state.courses.splice(idx, 1);
+                    if (state.selectedCourseCode === course.code) {
+                        state.selectedCourseCode = state.courses[0] ? state.courses[0].code : '';
+                    }
+                    saveState();
+                    renderCourseQueue();
+                    updateSelectedCourseView();
+                };
+
+                right.appendChild(reorderBox);
+                right.appendChild(toggleLabel);
+                right.appendChild(btnView);
+                right.appendChild(btnDel);
+
+                card.appendChild(left);
+                card.appendChild(right);
+                container.appendChild(card);
+            });
+        }
+
+        document.getElementById('btn-add-course').onclick = function() {
+            const raw = document.getElementById('input-new-course').value.trim();
+            if (!raw) return;
+            raw.split(/[\s,]+/).filter(Boolean).forEach(function(c) {
+                const clean = c.trim().toUpperCase();
+                if (!state.courses.some(item => item.code === clean)) {
+                    state.courses.push({ code: clean, enabled: true, completed: false });
+                }
+            });
+            document.getElementById('input-new-course').value = '';
+            if (!state.selectedCourseCode && state.courses.length > 0) {
+                state.selectedCourseCode = state.courses[0].code;
+            }
+            saveState();
+            renderCourseQueue();
+            updateSelectedCourseView();
+        };
+
+        function updateSelectedCourseView() {
+            const code = state.selectedCourseCode || (state.courses[0] ? state.courses[0].code : '');
+            const heading = document.getElementById('active-course-heading');
+            const pathLabel = document.getElementById('active-course-path-label');
+            const root = state.baseRoot.replace(/\/+$/, '');
+
+            if (!code) {
+                heading.innerText = 'No Course Selected';
+                pathLabel.innerText = root;
+                document.getElementById('chapter-matrix-container').innerHTML = '<span class="text-xs text-gray-500">Add a course in the queue above</span>';
+                return;
+            }
+
+            heading.innerText = 'Chapter .md Sources: ' + code;
+            pathLabel.innerText = root + '/' + code;
+            renderChapterMatrix(code);
+        }
+
+        async function scanCourseChapters(courseCode) {
+            if (!courseCode) return [];
+            const root = state.baseRoot.replace(/\/+$/, '');
+            const courseDir = root + '/' + courseCode;
+            const outCourseDir = (state.outputDest || (root + '/Scripts_Output')).replace(/\/+$/, '') + '/' + courseCode;
+            const outPromptsDir = outCourseDir + '/prompts';
+
+            if (!window.Omni || !window.Omni.fs) return [];
+
+            log(null, '🔍 Scanning .md chapters for ' + courseCode + '...', 'text-cyan-300');
+
+            let rawFiles = [], existingScripts = [], existingPrompts = [];
+            try { rawFiles = await Omni.fs.list(courseDir); } catch(_) {}
+            try { existingScripts = await Omni.fs.list(outCourseDir); } catch(_) {}
+            try { existingPrompts = await Omni.fs.list(outPromptsDir); } catch(_) {}
+
+            const chapters = [];
+            rawFiles.forEach(function(filename) {
+                const m = filename.match(/^(\d+)_(.+)\.(md|txt)$/i);
+                if (m) {
+                    const chNum = parseInt(m[1], 10);
+                    const padNum = chNum < 10 ? '0' + chNum : '' + chNum;
+                    const mdPath = courseDir + '/' + filename;
+
+                    const hasScriptOut = existingScripts.some(f => f.startsWith('Ch_' + padNum + '_Script_'));
+                    const hasPromptOut = existingPrompts.some(f => f.startsWith('Ch_' + padNum + '_Script_'));
+
+                    chapters.push({
+                        number: chNum,
+                        padNum: padNum,
+                        title: m[2].replace(/_/g, ' '),
+                        filename: filename,
+                        mdPath: mdPath,
+                        hasExistingOutput: (hasScriptOut && hasPromptOut)
+                    });
+                }
+            });
+
+            chapters.sort((a, b) => a.number - b.number);
+            scannedCourseChapters[courseCode] = chapters;
+
+            if (!state.chapterCrossOffs[courseCode]) state.chapterCrossOffs[courseCode] = {};
+            chapters.forEach(function(ch) {
+                if (ch.hasExistingOutput && state.chapterCrossOffs[courseCode][ch.filename] === undefined) {
+                    state.chapterCrossOffs[courseCode][ch.filename] = true;
+                }
+            });
+
+            saveState();
+            return chapters;
+        }
+
+        async function renderChapterMatrix(courseCode) {
+            const container = document.getElementById('chapter-matrix-container');
+            container.innerHTML = '<span class="text-xs text-gray-500">Scanning .md chapters...</span>';
+
+            const chapters = scannedCourseChapters[courseCode] || await scanCourseChapters(courseCode);
+            container.innerHTML = '';
+
+            if (chapters.length === 0) {
+                container.innerHTML = '<span class="text-xs text-gray-500">No .md chapters found in ' + escapeHtml(courseCode) + '.</span>';
+                return;
+            }
+
+            const crossMap = state.chapterCrossOffs[courseCode] || {};
+            const uncrossedCount = chapters.filter(ch => crossMap[ch.filename] !== true).length;
+            const crossedCount = chapters.length - uncrossedCount;
+
+            const statsBadge = document.getElementById('active-course-stats-badge');
+            if (statsBadge) {
+                statsBadge.innerText = uncrossedCount + ' to run • ' + crossedCount + ' done';
+            }
+
+            const rangeFrom = document.getElementById('input-range-from');
+            const rangeTo = document.getElementById('input-range-to');
+            if (rangeFrom && rangeTo && chapters.length > 0) {
+                rangeFrom.min = chapters[0].number;
+                rangeFrom.max = chapters[chapters.length - 1].number;
+                rangeTo.min = chapters[0].number;
+                rangeTo.max = chapters[chapters.length - 1].number;
+                if (!rangeTo.value || parseInt(rangeTo.value, 10) > chapters[chapters.length - 1].number) {
+                    rangeTo.value = chapters[chapters.length - 1].number;
+                }
+            }
+
+            chapters.forEach(function(ch) {
+                const isCrossed = crossMap[ch.filename] === true;
+                const card = document.createElement('div');
+                card.className = 'p-2.5 rounded-xl border flex flex-col justify-between space-y-2 transition text-xs ' +
+                    (isCrossed ? 'bg-[#0D1117] border-gray-800/80 opacity-55' : 'bg-[#161B22] border-sky-500/30 hover:border-sky-500 shadow');
+
+                const top = document.createElement('div');
+                top.className = 'flex items-center justify-between cursor-pointer select-none gap-1.5';
+
+                const left = document.createElement('div');
+                left.className = 'flex items-center gap-2 overflow-hidden';
+
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'chapter-cross-checkbox accent-emerald-500 shrink-0';
+                cb.checked = isCrossed;
+                cb.onclick = function(e) { e.stopPropagation(); };
+                cb.onchange = function() { toggleChapterCross(courseCode, ch.filename, this.checked); };
+
+                const titleSpan = document.createElement('span');
+                titleSpan.className = 'font-semibold truncate ' + (isCrossed ? 'line-through text-gray-500' : 'text-gray-200');
+                titleSpan.innerText = 'Ch ' + ch.number + ': ' + ch.title;
+
+                left.appendChild(cb);
+                left.appendChild(titleSpan);
+
+                const statusBadge = document.createElement('span');
+                statusBadge.className = 'text-[10px] px-2 py-0.5 rounded font-mono font-bold shrink-0 ' +
+                    (isCrossed ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-sky-950 text-sky-400 border border-sky-800');
+                statusBadge.innerText = isCrossed ? 'Done' : 'Queued';
+
+                top.appendChild(left);
+                top.appendChild(statusBadge);
+                top.onclick = function() {
+                    const nextVal = !isCrossed;
+                    cb.checked = nextVal;
+                    toggleChapterCross(courseCode, ch.filename, nextVal);
+                };
+
+                const badgesRow = document.createElement('div');
+                badgesRow.className = 'flex items-center justify-between font-mono text-[9px] pt-1 border-t border-gray-800/80 text-gray-400';
+                badgesRow.innerHTML = '<span class="px-1.5 py-0.5 rounded bg-[#1C2826] text-emerald-300 border border-emerald-800/60">📄 MD: ✓</span>' +
+                                      '<span class="truncate ml-2">' + escapeHtml(ch.filename) + '</span>';
+
+                card.appendChild(top);
+                card.appendChild(badgesRow);
+                container.appendChild(card);
+            });
+        }
+
+        function toggleChapterCross(courseCode, filename, isCrossed) {
+            if (!state.chapterCrossOffs[courseCode]) state.chapterCrossOffs[courseCode] = {};
+            state.chapterCrossOffs[courseCode][filename] = isCrossed;
+            saveState();
+            renderChapterMatrix(courseCode);
+        }
+
+        document.getElementById('btn-scan-course').onclick = async function() {
+            if (!state.selectedCourseCode) return;
+            await scanCourseChapters(state.selectedCourseCode);
+            renderChapterMatrix(state.selectedCourseCode);
+            Omni.toast('Scanned ' + state.selectedCourseCode + ' .md chapters!');
+        };
+
+        document.getElementById('btn-select-all-chapters').onclick = function() {
+            const code = state.selectedCourseCode;
+            if (!code || !scannedCourseChapters[code]) return;
+            state.chapterCrossOffs[code] = {};
+            scannedCourseChapters[code].forEach(ch => { state.chapterCrossOffs[code][ch.filename] = false; });
+            saveState();
+            renderChapterMatrix(code);
+        };
+
+        document.getElementById('btn-uncross-all-chapters').onclick = function() {
+            const code = state.selectedCourseCode;
+            if (!code || !scannedCourseChapters[code]) return;
+            state.chapterCrossOffs[code] = {};
+            scannedCourseChapters[code].forEach(ch => { state.chapterCrossOffs[code][ch.filename] = true; });
+            saveState();
+            renderChapterMatrix(code);
+        };
+
+        document.getElementById('btn-apply-range').onclick = function() {
+            const code = state.selectedCourseCode;
+            if (!code || !scannedCourseChapters[code]) return;
+            const fromNum = parseInt(document.getElementById('input-range-from').value, 10) || 1;
+            const toNum = parseInt(document.getElementById('input-range-to').value, 10) || 999;
+
+            if (!state.chapterCrossOffs[code]) state.chapterCrossOffs[code] = {};
+            scannedCourseChapters[code].forEach(ch => {
+                const inRange = ch.number >= fromNum && ch.number <= toNum;
+                state.chapterCrossOffs[code][ch.filename] = !inRange;
+            });
+            saveState();
+            renderChapterMatrix(code);
+            Omni.toast('Queued Ch ' + fromNum + ' to ' + toNum);
+        };
+
+        document.getElementById('btn-run-this-course').onclick = function() {
+            const code = state.selectedCourseCode;
+            if (!code) { Omni.toast('Select a course first!'); return; }
+            state.multiCourseEnabled = false;
+            document.getElementById('check-chaining-enabled').checked = false;
+            saveState();
+            launchScripterFactory();
+        };
+
+        // 7. Live Stream Modal
+        const workerStreams = {};
+        let activeModalWorkerId = null;
+
+        const modalEl = document.getElementById('modal-worker-stream');
+        const modalTitleEl = document.getElementById('modal-worker-title');
+        const modalSubEl = document.getElementById('modal-worker-sub');
+        const modalCharCountEl = document.getElementById('modal-char-count');
+        const modalKbSizeEl = document.getElementById('modal-kb-size');
+        const modalStateLabelEl = document.getElementById('modal-state-label');
+        const modalThoughtsBox = document.getElementById('modal-thoughts-box');
+        const modalThoughtsContent = document.getElementById('modal-thoughts-content');
+        const modalThoughtsCount = document.getElementById('modal-thoughts-count');
+        const modalStreamContent = document.getElementById('modal-stream-content');
+        const modalAutoScroll = document.getElementById('modal-autoscroll');
+
+        function updateModalContent(workerId) {
+            const s = workerStreams[workerId];
+            if (!s) return;
+            modalTitleEl.innerText = 'Worker Stream: ' + s.workerName;
+            modalSubEl.innerText = s.courseCode + ' • ' + s.chapterTitle + ' • ' + s.turnLabel;
+            modalCharCountEl.innerText = s.charCount.toLocaleString() + ' chars';
+            modalKbSizeEl.innerText = s.kbSize + ' KB';
+            modalStateLabelEl.innerText = s.state;
+
+            if (s.thoughts && s.thoughts.trim().length > 0) {
+                modalThoughtsBox.classList.remove('hidden');
+                modalThoughtsContent.innerText = s.thoughts;
+                modalThoughtsCount.innerText = s.thoughts.length.toLocaleString() + ' chars';
+            } else {
+                modalThoughtsBox.classList.add('hidden');
+            }
+
+            modalStreamContent.innerText = s.output || '(Waiting for tokens from AI Studio...)';
+            if (modalAutoScroll.checked) {
+                modalStreamContent.scrollTop = modalStreamContent.scrollHeight;
+            }
+        }
+
+        function openWorkerStreamModal(workerId) {
+            activeModalWorkerId = workerId;
+            updateModalContent(workerId);
+            modalEl.classList.remove('hidden');
+        }
+
+        document.getElementById('btn-modal-close').onclick = function() {
+            modalEl.classList.add('hidden');
+            activeModalWorkerId = null;
+        };
+
+        document.getElementById('btn-modal-copy').onclick = function() {
+            if (activeModalWorkerId !== null && workerStreams[activeModalWorkerId]) {
+                const text = workerStreams[activeModalWorkerId].output || '';
+                if (text.length > 0) {
+                    Omni.copy(text);
+                    Omni.toast('Copied ' + (text.length / 1024).toFixed(1) + ' KB!');
+                }
+            }
+        };
+
+        // 8. Turn 1 Script Parser & Turn 2 JSON Manifest Parser
+        function parseTurn1Scripts(rawText) {
+            const text = String(rawText || '').trim();
+            if (!text) return [];
+
+            const scripts = [];
+            const fenceRegex = /```(?:text|txt|markdown|md)?\s*\r?\n([\s\S]*?)```/gi;
+            let match;
+            const taggedFences = [];
+            const untaggedFences = [];
+
+            while ((match = fenceRegex.exec(text)) !== null) {
+                const inner = match[1].trim();
+                if (!inner) continue;
+                const lines = inner.split(/\r?\n/);
+                let firstNonEmptyIdx = lines.findIndex(l => l.trim().length > 0);
+                if (firstNonEmptyIdx === -1) continue;
+                const firstLine = lines[firstNonEmptyIdx].trim();
+                const tagMatch = firstLine.match(/^<\s*([^>\n]{2,180})\s*>$/);
+                if (tagMatch) {
+                    const body = lines.slice(firstNonEmptyIdx + 1).join('\n').trim();
+                    if (body.length > 40) {
+                        taggedFences.push({ title: tagMatch[1].trim(), body: body });
+                    }
+                } else if (inner.length > 120) {
+                    untaggedFences.push({ title: 'Script ' + (untaggedFences.length + 1), body: inner });
+                }
+            }
+
+            if (taggedFences.length > 0) {
+                taggedFences.forEach((item, i) => {
+                    scripts.push({ index: i + 1, title: item.title, body: item.body });
+                });
+                return scripts;
+            }
+
+            // Fallback: split by < Section Title > lines even if code fences were omitted
+            const headerRegex = /^<\s*([^>\n]{3,180})\s*>$/gm;
+            const headers = [];
+            let hm;
+            while ((hm = headerRegex.exec(text)) !== null) {
+                headers.push({ title: hm[1].trim(), startIdx: hm.index, endIdx: headerRegex.lastIndex });
+            }
+            if (headers.length > 0) {
+                for (let i = 0; i < headers.length; i++) {
+                    const start = headers[i].endIdx;
+                    const end = (i + 1 < headers.length) ? headers[i + 1].startIdx : text.length;
+                    const body = text.slice(start, end).replace(/```/g, '').trim();
+                    if (body.length > 40) {
+                        scripts.push({ index: scripts.length + 1, title: headers[i].title, body: body });
+                    }
+                }
+                if (scripts.length > 0) return scripts;
+            }
+
+            if (untaggedFences.length > 0) {
+                untaggedFences.forEach((item, i) => {
+                    scripts.push({ index: i + 1, title: item.title, body: item.body });
+                });
+                return scripts;
+            }
+
+            return scripts;
+        }
+
+        function tryParseJsonLenient(rawJson) {
+            const s = String(rawJson || '').trim();
+            if (!s) return null;
+            try { return JSON.parse(s); } catch(_) {}
+            try {
+                const cleaned = s.replace(/,\s*([}\]])/g, '$1');
+                return JSON.parse(cleaned);
+            } catch(_) {}
+            return null;
+        }
+
+        function extractJsonObjectsFromText(rawText) {
+            const text = String(rawText || '').trim();
+            const parsedList = [];
+            if (!text) return parsedList;
+
+            const fenceRegex = /```(?:json)?\s*\r?\n([\s\S]*?)```/gi;
+            let m;
+            while ((m = fenceRegex.exec(text)) !== null) {
+                const obj = tryParseJsonLenient(m[1]);
+                if (obj) {
+                    if (Array.isArray(obj)) obj.forEach(x => { if (x && typeof x === 'object') parsedList.push(x); });
+                    else if (typeof obj === 'object') parsedList.push(obj);
+                }
+            }
+
+            if (parsedList.length > 0) return parsedList;
+
+            // Fallback: scan balanced top-level { ... } blocks
+            let depth = 0, inStr = false, esc = false, start = -1;
+            for (let i = 0; i < text.length; i++) {
+                const ch = text[i];
+                if (esc) { esc = false; continue; }
+                if (ch === '\\' && inStr) { esc = true; continue; }
+                if (ch === '"') { inStr = !inStr; continue; }
+                if (!inStr) {
+                    if (ch === '{') {
+                        if (depth === 0) start = i;
+                        depth++;
+                    } else if (ch === '}') {
+                        depth--;
+                        if (depth === 0 && start !== -1) {
+                            const candidate = text.slice(start, i + 1);
+                            const obj = tryParseJsonLenient(candidate);
+                            if (obj && typeof obj === 'object' && Array.isArray(obj.body)) {
+                                parsedList.push(obj);
+                            }
+                            start = -1;
+                        }
+                    }
+                }
+            }
+            return parsedList;
+        }
+
+        function normalizeManifestJson(rawObj, courseCode, chapterNum, scripts, fallbackScriptNum) {
+            if (!rawObj || typeof rawObj !== 'object' || !Array.isArray(rawObj.body)) return null;
+            const scNum = parseInt(rawObj.script, 10) || fallbackScriptNum || 1;
+            const matchedScript = scripts.find(s => s.index === scNum) || scripts[scNum - 1];
+            const sectionStr = String(rawObj.section || (matchedScript ? matchedScript.title : ('Chapter ' + chapterNum + ' Script ' + scNum))).trim();
+
+            const normalizedBody = rawObj.body
+                .filter(b => b && typeof b === 'object' && String(b.prompt || '').trim().length > 0)
+                .map((b, idx) => {
+                    let fn = String(b.filename || ('ch' + chapterNum + '_sc' + scNum + '_scene_' + (idx + 1)))
+                        .trim()
+                        .toLowerCase()
+                        .replace(/\.(png|jpg|jpeg|webp|gif)$/i, '')
+                        .replace(/[^a-z0-9_]+/g, '_')
+                        .replace(/^_+|_+$/g, '');
+                    const prefix = 'ch' + chapterNum + '_sc' + scNum + '_';
+                    if (!fn.startsWith('ch' + chapterNum + '_')) {
+                        fn = prefix + fn;
+                    }
+                    return {
+                        filename: fn,
+                        prompt: String(b.prompt).trim()
+                    };
+                });
+
+            if (normalizedBody.length === 0) return null;
+
+            return {
+                course_code: courseCode,
+                chapter: chapterNum,
+                section: sectionStr,
+                script: scNum,
+                system_instruction: SHARED_IMAGE_SYSTEM_INSTRUCTION,
+                body: normalizedBody
+            };
+        }
+
+        // 9. Autonomous Multi-Worker 2-Turn Execution Engine
+        function stitchContinuation(baseText, nextChunk) {
+            if (!baseText) return { text: nextChunk || '', overlapRemoved: 0 };
+            if (!nextChunk) return { text: baseText, overlapRemoved: 0 };
+
+            let cleanNext = String(nextChunk);
+            const fenceMatches = baseText.match(/```/g);
+            const insideOpenFence = fenceMatches && (fenceMatches.length % 2 === 1);
+            if (insideOpenFence) {
+                cleanNext = cleanNext.replace(/^\s*```[a-zA-Z0-9_-]*\r?\n/, '');
+            }
+
+            let overlapLen = 0;
+            const maxCheck = Math.min(500, baseText.length, cleanNext.length);
+            for (let L = maxCheck; L >= 10; L--) {
+                const tail = baseText.slice(-L);
+                if (tail.trim().length >= 8 && cleanNext.startsWith(tail)) {
+                    overlapLen = L;
+                    break;
+                }
+            }
+
+            if (overlapLen === 0 && cleanNext[0] === '\n') {
+                const afterNl = cleanNext.slice(1);
+                const maxNlCheck = Math.min(500, baseText.length, afterNl.length);
+                for (let L = maxNlCheck; L >= 12; L--) {
+                    const tail = baseText.slice(-L);
+                    if (tail.trim().length >= 10 && afterNl.startsWith(tail)) {
+                        overlapLen = L + 1;
+                        break;
+                    }
+                }
+            }
+
+            return {
+                text: baseText + cleanNext.slice(overlapLen),
+                overlapRemoved: overlapLen
+            };
+        }
+
+        function buildExactContinuationPrompt(accumulatedText) {
+            const tail = accumulatedText.slice(-360);
+            const last24 = JSON.stringify(accumulatedText.slice(-24));
+            const last1 = JSON.stringify(accumulatedText.slice(-1));
+            return '[SYSTEM CONTINUATION DIRECTIVE]\n' +
+                'Your previous response hit the MAX_TOKENS limit and stopped mid-output.\n' +
+                'Your reply will be concatenated character-for-character (`previous + your_reply`) directly onto the end of your previous output.\n\n' +
+                'STRICT RULES:\n' +
+                '1. Resume at the EXACT next character/byte immediately after the final character shown below so the joined code/text has ZERO syntax errors.\n' +
+                '2. Do NOT add any greeting, explanation, apology, or "Continuing from...".\n' +
+                '3. Do NOT repeat ANY characters, tokens, or lines already emitted.\n' +
+                '4. If you were inside an open markdown code fence (```), tag, string literal, or expression, do NOT re-open the fence — pick up mid-token/mid-line and finish cleanly including all closing fences.\n\n' +
+                'Exact final byte emitted: ' + last1 + ' (end tail JSON: ' + last24 + ')\n' +
+                '<<<EXACT_TAIL_START>>>\n' +
+                tail + '\n' +
+                '<<<EXACT_TAIL_END>>>\n\n' +
+                'Output ONLY the raw continuation starting at the exact next character:';
+        }
+
+        async function executeSingleChapter(courseCode, chapter, workerProfile, slotIdx, workerUI, warmWorkerSessions) {
+            const profileId = workerProfile.id;
+            const profileName = workerProfile.name;
+            const outputBase = (state.outputDest || (state.baseRoot.replace(/\/+$/, '') + '/Scripts_Output')).replace(/\/+$/, '');
+            const courseOutputDir = outputBase + '/' + courseCode;
+            const promptsOutputDir = courseOutputDir + '/prompts';
+            const warmMap = warmWorkerSessions || {};
+
+            const chapterLogs = [];
+            function chLog(msg, color) {
+                const now = new Date();
+                const line = '[' + now.toLocaleTimeString() + '] [' + profileName + '] ' + msg;
+                chapterLogs.push(line);
+                log(profileName, msg, color);
+            }
+
+            function detectLockType(errMsg) {
+                const low = String(errMsg || '').toLowerCase();
+                if (low.includes('verify-account') || low.includes('must be verified') ||
+                    low.includes('unusual activity') || low.includes('verification required')) return 'VERIFY';
+                if (low.includes('quota exhausted') || low.includes('resource exhausted') ||
+                    low.includes('resource_exhausted') || low.includes('rate limit') || low.includes('429')) return 'QUOTA';
+                return null;
+            }
+
+            function isPermissionError(errMsg) {
+                const low = String(errMsg || '').toLowerCase();
+                return low.includes('permission') || low.includes('caller does not have') ||
+                    low.includes('unauthenticated') || low.includes('(403)') || low.includes('status 7');
+            }
+
+            let activeModel = getActiveModelForProfile(profileId);
+            const isUsingFallback = (activeModel === (state.secondaryModel || '').trim());
+            chLog('==============================================================================');
+            chLog('CHAPTER PIPELINE START: ' + courseCode + ' Ch ' + chapter.number + ' ("' + chapter.title + '")');
+            chLog('Worker Assigned : Slot ' + (slotIdx + 1) + ' (Profile: ' + profileName + ' [' + profileId + '])');
+            chLog('Model           : ' + activeModel + (isUsingFallback ? ' (Fallback)' : ' (Primary)') + ' (Thinking: ' + state.thinkingLevel + ')');
+            chLog('Source .md      : ' + chapter.mdPath);
+
+            if (workerUI) {
+                workerUI.task.innerText = courseCode + ' Ch ' + chapter.number + ': ' + chapter.title.slice(0, 16);
+                workerUI.badge.innerText = 'Slot ' + (slotIdx + 1) + ' (' + profileName + ')';
+                workerUI.prog.innerText = 'Initializing session...';
+            }
+
+            const resolvedSysTitle = (state.sysTitle || '').trim() || 'Addis Scriptwriter v1';
+            let session = warmMap[profileId] || null;
+
+            async function ensureFreshSession(forceNew, reasonLabel, targetModel) {
+                const modelToUse = targetModel || activeModel;
+                if (forceNew && session) {
+                    try { await session.close(); } catch (_) {}
+                    session = null;
+                    warmMap[profileId] = null;
+                }
+                if (!session) {
+                    chLog((reasonLabel ? (reasonLabel + ': ') : '') + 'Spawning AI Studio session for ' + profileName + ' (model=' + modelToUse + ')...');
+                    session = await Omni.studio.createSession({
+                        profile: profileId,
+                        model: modelToUse,
+                        temporaryChat: state.tempChat
+                    });
+                    if (state.preserveSession) warmMap[profileId] = session;
+                } else {
+                    chLog('Reusing warm session on ' + profileName + ' via newChat()...');
+                    if (session.newChat) await session.newChat();
+                }
+
+                const cfg = {
+                    thinkingLevel: state.thinkingLevel || 'High',
+                    temporaryChat: state.tempChat === true,
+                    sysTitle: resolvedSysTitle,
+                    sysPrompt: state.sysPrompt || DEFAULT_SYS_PROMPT,
+                    model: modelToUse
+                };
+                const tempStr = String(state.temperature || '').trim();
+                if (tempStr && tempStr.toLowerCase() !== 'default') {
+                    const parsedT = parseFloat(tempStr);
+                    if (!isNaN(parsedT)) cfg.temperature = parsedT;
+                }
+                await session.configure(cfg);
+                return session;
+            }
+
+            async function sendTurnWithContinuation(promptText, attachmentsList, turnLabel) {
+                function publishTurnStream(liveThoughts, liveOutput, suffix) {
+                    const chars = liveOutput.length;
+                    const kb = (chars / 1024).toFixed(1);
+                    workerStreams[slotIdx] = {
+                        workerName: profileName + ' (Slot ' + (slotIdx + 1) + ')',
+                        courseCode: courseCode,
+                        chapterTitle: 'Ch ' + chapter.number + ': ' + chapter.title,
+                        turnLabel: turnLabel + (suffix || ''),
+                        thoughts: liveThoughts,
+                        output: liveOutput,
+                        charCount: chars,
+                        kbSize: kb,
+                        state: chars > 0 ? ('Streaming (' + kb + ' KB)') : (liveThoughts ? 'Thinking...' : 'Starting...')
+                    };
+                    if (workerUI) {
+                        workerUI.prog.innerText = chars > 0
+                            ? ('⚡ ' + chars.toLocaleString() + ' chars (' + kb + ' KB)')
+                            : (liveThoughts ? ('🧠 Thinking: ' + liveThoughts.slice(-26)) : 'Waiting...');
+                    }
+                    if (activeModalWorkerId === slotIdx) updateModalContent(slotIdx);
+                }
+
+                let currentResult = await session.send({
+                    prompt: promptText,
+                    attachments: attachmentsList || [],
+                    label: turnLabel
+                }, function(prog) {
+                    if (!prog) return;
+                    publishTurnStream(prog.thoughts || '', prog.output || '', '');
+                });
+
+                if (!currentResult || !currentResult.output || currentResult.output.trim().length === 0) {
+                    throw new Error('Empty response received from AI Studio on ' + turnLabel);
+                }
+
+                let accumulatedOutput = currentResult.output;
+                let accumulatedThoughts = currentResult.thoughts || '';
+                let contAttempt = 0;
+                const MAX_CONT = 4;
+
+                while ((currentResult.truncated || currentResult.finishReason === 2) && contAttempt < MAX_CONT && !isAborted) {
+                    contAttempt++;
+                    chLog('✂️ [MAX_TOKENS] ' + turnLabel + ' truncated at ' + accumulatedOutput.length.toLocaleString() + ' chars. Continuation ' + contAttempt + '/' + MAX_CONT + '...', 'text-amber-300 font-semibold');
+                    if (workerUI) workerUI.prog.innerText = '✂️ Continuing (' + contAttempt + '/' + MAX_CONT + ')...';
+
+                    const contPrompt = buildExactContinuationPrompt(accumulatedOutput);
+                    const contRes = await session.send({
+                        prompt: contPrompt,
+                        attachments: [],
+                        label: turnLabel + ' (Cont ' + contAttempt + ')'
+                    }, function(prog) {
+                        if (!prog) return;
+                        const preview = stitchContinuation(accumulatedOutput, prog.output || '');
+                        const mergedThoughts = prog.thoughts
+                            ? (accumulatedThoughts ? accumulatedThoughts + '\n\n--- [Cont ' + contAttempt + '] ---\n' + prog.thoughts : prog.thoughts)
+                            : accumulatedThoughts;
+                        publishTurnStream(mergedThoughts, preview.text, ' • Cont ' + contAttempt);
+                    });
+
+                    if (!contRes || !contRes.output || contRes.output.trim().length === 0) {
+                        chLog('⚠️ Continuation ' + contAttempt + ' returned empty; stopping continuation.', 'text-amber-400');
+                        break;
+                    }
+                    const stitched = stitchContinuation(accumulatedOutput, contRes.output);
+                    const added = stitched.text.length - accumulatedOutput.length;
+                    accumulatedOutput = stitched.text;
+                    if (contRes.thoughts) {
+                        accumulatedThoughts = accumulatedThoughts ? (accumulatedThoughts + '\n\n--- [Cont ' + contAttempt + '] ---\n' + contRes.thoughts) : contRes.thoughts;
+                    }
+                    currentResult = contRes;
+                    publishTurnStream(accumulatedThoughts, accumulatedOutput, ' • Cont ' + contAttempt);
+                    chLog('🔗 Stitched continuation ' + contAttempt + ' (+' + added + ' chars). Total: ' + accumulatedOutput.length.toLocaleString() + ' chars.', 'text-cyan-300');
+                }
+
+                return { output: accumulatedOutput, thoughts: accumulatedThoughts };
+            }
+
+            let chapterSuccess = false;
+            let chapterAttempt = 0;
+            const MAX_CHAPTER_ATTEMPTS = 2;
+
+            while (chapterAttempt < MAX_CHAPTER_ATTEMPTS && !chapterSuccess && !isAborted) {
+                chapterAttempt++;
+                try {
+                    session = await ensureFreshSession(chapterAttempt > 1, chapterAttempt > 1 ? '🔄 Chapter retry' : '', activeModel);
+
+                    // --- TURN 1: Generate & Split Amharic Scripts ---
+                    const t1Label = courseCode + ' Ch ' + chapter.number + ' Turn 1 (Scripts)';
+                    if (workerUI) workerUI.prog.innerText = 'Turn 1: Writing Scripts...';
+                    const t1Prompt = (state.turn1Prompt || DEFAULT_TURN1_PROMPT)
+                        .replace(/\{\{course\}\}/gi, courseCode)
+                        .replace(/\{\{chapter_num\}\}/gi, chapter.number)
+                        .replace(/\{\{title\}\}/gi, chapter.title)
+                        .replace(/\{\{filename\}\}/gi, chapter.filename);
+
+                    chLog('--- ' + t1Label + ' (attaching ' + chapter.filename + ') ---');
+                    const t1Res = await sendTurnWithContinuation(t1Prompt, [chapter.mdPath], t1Label);
+                    const parsedScripts = parseTurn1Scripts(t1Res.output);
+
+                    if (parsedScripts.length === 0) {
+                        chLog('❌ QC FAILURE: Turn 1 returned 0 parseable < Title > scripts! Head: ' + t1Res.output.slice(0, 260), 'text-rose-400 font-bold');
+                        throw new Error('Turn 1 produced 0 parseable script blocks');
+                    }
+
+                    chLog('✅ Turn 1 parsed ' + parsedScripts.length + ' script(s)! Saving to ' + courseCode + '/...', 'text-emerald-300 font-semibold');
+
+                    for (const sc of parsedScripts) {
+                        const scriptFilename = 'Ch_' + chapter.padNum + '_Script_' + sc.index + '.txt';
+                        const scriptPath = courseOutputDir + '/' + scriptFilename;
+                        const fileContent = '< ' + sc.title + ' >\n' + sc.body + '\n';
+                        await Omni.fs.write(scriptPath, fileContent);
+                        totalScriptsSaved++;
+                        chLog('💾 Saved Script #' + sc.index + ' -> ' + scriptFilename + ' (' + (fileContent.length / 1024).toFixed(1) + ' KB • "' + sc.title + '")', 'text-yellow-300');
+                    }
+
+                    // --- TURN 2: Continual Image Manifest JSONs in SAME Chat ---
+                    const t2Label = courseCode + ' Ch ' + chapter.number + ' Turn 2 (Image JSONs)';
+                    if (workerUI) workerUI.prog.innerText = 'Turn 2: Planning Image JSONs...';
+
+                    const scriptsListStr = parsedScripts.map(s => 'Script ' + s.index + ': ' + s.title).join('\n');
+                    const t2Prompt = (state.turn2Prompt || DEFAULT_TURN2_PROMPT)
+                        .replace(/\{\{course\}\}/gi, courseCode)
+                        .replace(/\{\{chapter_num\}\}/gi, chapter.number)
+                        .replace(/\{\{title\}\}/gi, chapter.title)
+                        .replace(/\{\{script_count\}\}/gi, String(parsedScripts.length))
+                        .replace(/\{\{scripts_list\}\}/gi, scriptsListStr);
+
+                    chLog('--- ' + t2Label + ' (same chat, requesting ' + parsedScripts.length + ' JSON manifests) ---');
+                    const t2Res = await sendTurnWithContinuation(t2Prompt, [], t2Label);
+
+                    const rawJsonObjs = extractJsonObjectsFromText(t2Res.output);
+                    const manifestByScript = new Map();
+
+                    rawJsonObjs.forEach((rawObj, idx) => {
+                        const norm = normalizeManifestJson(rawObj, courseCode, chapter.number, parsedScripts, idx + 1);
+                        if (norm) {
+                            manifestByScript.set(norm.script, norm);
+                        }
+                    });
+
+                    // Auto-recover if Turn 2 skipped any script number
+                    if (state.autoRecoverMissingJson !== false && manifestByScript.size < parsedScripts.length && !isAborted) {
+                        const missingNums = parsedScripts.map(s => s.index).filter(n => !manifestByScript.has(n));
+                        if (missingNums.length > 0) {
+                            chLog('⚠️ Turn 2 returned ' + manifestByScript.size + '/' + parsedScripts.length + ' JSONs. Requesting missing Script(s): ' + missingNums.join(', ') + '...', 'text-amber-300');
+                            const missingListDesc = missingNums.map(n => {
+                                const sc = parsedScripts.find(x => x.index === n);
+                                return 'Script ' + n + ': ' + (sc ? sc.title : '');
+                            }).join('\n');
+                            const recoverPrompt = 'You omitted the JSON manifest(s) for: ' + missingNums.join(', ') + '.\n' +
+                                missingListDesc + '\n\n' +
+                                'Output ONLY the missing ```json code block(s) for those exact script number(s), following all JSON Structure, Visual Sweet Spot, and SHARED SYSTEM INSTRUCTION rules above.';
+                            try {
+                                const recRes = await sendTurnWithContinuation(recoverPrompt, [], t2Label + ' (Missing JSONs)');
+                                const recObjs = extractJsonObjectsFromText(recRes.output);
+                                recObjs.forEach((rawObj, idx) => {
+                                    const fallbackNum = missingNums[idx] || missingNums[0];
+                                    const norm = normalizeManifestJson(rawObj, courseCode, chapter.number, parsedScripts, fallbackNum);
+                                    if (norm) manifestByScript.set(norm.script, norm);
+                                });
+                            } catch (recErr) {
+                                chLog('⚠️ Missing JSON recovery failed: ' + recErr.message, 'text-amber-400');
+                            }
+                        }
+                    }
+
+                    if (manifestByScript.size === 0) {
+                        chLog('❌ QC FAILURE: Turn 2 produced 0 valid image JSON manifests! Head: ' + t2Res.output.slice(0, 260), 'text-rose-400 font-bold');
+                        throw new Error('Turn 2 produced 0 valid JSON manifests');
+                    }
+
+                    const sortedManifests = Array.from(manifestByScript.values()).sort((a, b) => a.script - b.script);
+                    for (const mf of sortedManifests) {
+                        const jsonFilename = 'Ch_' + chapter.padNum + '_Script_' + mf.script + '.json';
+                        const jsonPath = promptsOutputDir + '/' + jsonFilename;
+                        await Omni.fs.write(jsonPath, JSON.stringify(mf, null, 2));
+                        totalJsonsSaved++;
+                        chLog('🎨 Saved JSON #' + mf.script + ' -> prompts/' + jsonFilename + ' (' + mf.body.length + ' image prompts)', 'text-cyan-300');
+                    }
+
+                    document.getElementById('stat-outputs-saved').innerText = totalScriptsSaved + ' Scripts • ' + totalJsonsSaved + ' JSONs';
+
+                    if (manifestByScript.size < parsedScripts.length) {
+                        chLog('⚠️ Saved ' + manifestByScript.size + '/' + parsedScripts.length + ' JSONs (some script manifests still missing). Leaving chapter uncrossed for safety.', 'text-amber-300 font-bold');
+                        throw new Error('Incomplete JSON count: ' + manifestByScript.size + '/' + parsedScripts.length);
+                    }
+
+                    chLog('🎉 Chapter ' + chapter.number + ' complete: ' + parsedScripts.length + ' scripts + ' + sortedManifests.length + ' JSONs saved!', 'text-emerald-400 font-bold');
+                    chapterSuccess = true;
+
+                } catch (err) {
+                    const lockType = detectLockType(err.message);
+                    if (lockType === 'QUOTA') {
+                        const hasFallback = markProfileModelQuotaExhausted(profileId, activeModel);
+                        if (hasFallback) {
+                            const nextModel = getActiveModelForProfile(profileId);
+                            chLog('⚠️ [QUOTA] ' + activeModel + ' hit quota on ' + profileName + '. Failing over to ' + nextModel + '...', 'text-amber-300 font-bold');
+                            activeModel = nextModel;
+                            if (session) { try { await session.close(); } catch (_) {} }
+                            session = null;
+                            warmMap[profileId] = null;
+                            chapterAttempt = 0;
+                            continue;
+                        } else {
+                            chLog('🔴 [QUOTA EXHAUSTED] Quarantining ' + profileName + '.', 'text-rose-400 font-bold');
+                            if (session) { try { await session.close(); } catch (_) {} }
+                            warmMap[profileId] = null;
+                            break;
+                        }
+                    }
+                    if (lockType === 'VERIFY') {
+                        quarantineProfile(profileId, 'VERIFY', err.message);
+                        chLog('🔒 [VERIFICATION LOCK] Quarantined ' + profileName + ': ' + err.message, 'text-rose-400 font-bold');
+                        if (session) { try { await session.close(); } catch (_) {} }
+                        warmMap[profileId] = null;
+                        break;
+                    }
+                    if (isPermissionError(err.message)) {
+                        chLog('🚫 [PERMISSION_DENIED] ' + err.message + ' — discarding session!', 'text-amber-300 font-bold');
+                        if (session) { try { await session.close(); } catch (_) {} }
+                        session = null;
+                        warmMap[profileId] = null;
+                        await new Promise(r => setTimeout(r, 1200));
+                        continue;
+                    }
+
+                    chLog('⚠️ Attempt ' + chapterAttempt + '/' + MAX_CHAPTER_ATTEMPTS + ' failed: ' + err.message, 'text-rose-400');
+                    await new Promise(r => setTimeout(r, 2000));
+                }
+            }
+
+            try {
+                chLog('==============================================================================');
+                chLog('CHAPTER RESULT: ' + (chapterSuccess ? 'SUCCESS' : 'FAILED / INCOMPLETE'));
+                const logFilename = 'Ch_' + chapter.padNum + (chapterSuccess ? '_Audit.log' : '_FAILURE.log');
+                await Omni.fs.write(courseOutputDir + '/' + logFilename, chapterLogs.join('\n'));
+            } catch (_) {}
+
+            await new Promise(r => setTimeout(r, 2500));
+
+            if ((!state.preserveSession || !isProfileHealthy(profileId)) && session) {
+                try { await session.close(); } catch (_) {}
+                warmMap[profileId] = null;
+            }
+            return chapterSuccess;
+        }
+
+        async function runGlobalScripterQueue(targetCourses, warmWorkerSessions) {
+            const globalQueue = [];
+            const courseStats = {};
+            const courseObjByCode = {};
+
+            for (let cIdx = 0; cIdx < targetCourses.length; cIdx++) {
+                if (isAborted) break;
+                const course = targetCourses[cIdx];
+                courseObjByCode[course.code] = course;
+
+                const chapters = await scanCourseChapters(course.code);
+                const crossMap = state.chapterCrossOffs[course.code] || {};
+                const uncrossed = chapters.filter(ch => crossMap[ch.filename] !== true);
+
+                courseStats[course.code] = { total: uncrossed.length, completed: 0, dropped: 0 };
+
+                if (uncrossed.length === 0) {
+                    if (chapters.length > 0 && !course.completed) {
+                        course.completed = true;
+                        saveState();
+                        renderCourseQueue();
+                    }
+                    log(null, '✅ [' + course.code + '] All ' + chapters.length + ' chapters already completed.', 'text-emerald-400');
+                } else {
+                    log(null, '📚 [' + course.code + '] Enqueued ' + uncrossed.length + ' chapter(s) (' + (chapters.length - uncrossed.length) + ' skipped)', 'text-sky-400');
+                    uncrossed.forEach(ch => globalQueue.push({ courseCode: course.code, chapter: ch }));
+                }
+            }
+
+            const globalTotal = globalQueue.length;
+            let globalCompleted = 0;
+            let coursesFinishedCount = targetCourses.filter(c => c.completed).length;
+
+            document.getElementById('label-course-prog').innerText = 'Global Queue: ' + coursesFinishedCount + '/' + targetCourses.length + ' Courses';
+            document.getElementById('label-chapter-prog').innerText = '0 of ' + globalTotal + ' Chapters';
+            document.getElementById('bar-chapter-prog').style.width = '0%';
+
+            if (globalTotal === 0) {
+                log(null, '✅ All queued courses and chapters are already done!', 'text-emerald-400 font-bold');
+                return;
+            }
+
+            const limit = Math.max(1, parseInt(state.concurrencyLimit, 10) || 5);
+            const concurrencySlots = Math.min(limit, globalTotal);
+
+            const cardsGrid = document.getElementById('worker-cards-grid');
+            cardsGrid.innerHTML = '';
+            const slotUIs = [];
+
+            for (let i = 0; i < concurrencySlots; i++) {
+                const card = document.createElement('div');
+                card.className = 'bg-[#161B22] border border-gray-800 hover:border-sky-500/70 rounded-xl p-3 space-y-1.5 cursor-pointer transition shadow hover:shadow-sky-500/10';
+                card.innerHTML = '<div class="flex items-center justify-between text-xs">' +
+                                    '<span class="font-bold text-white flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>Slot ' + (i + 1) + '</span>' +
+                                    '<span class="slot-badge text-[10px] text-gray-400">Idle</span>' +
+                                 '</div>' +
+                                 '<div class="slot-task text-[11px] text-sky-400 font-semibold truncate">Waiting...</div>' +
+                                 '<div class="slot-prog text-[10px] text-gray-400 truncate">Tap to stream live</div>';
+
+                card.onclick = function() { openWorkerStreamModal(i); };
+                cardsGrid.appendChild(card);
+
+                slotUIs.push({
+                    badge: card.querySelector('.slot-badge'),
+                    task: card.querySelector('.slot-task'),
+                    prog: card.querySelector('.slot-prog')
+                });
+
+                workerStreams[i] = {
+                    workerName: 'Slot ' + (i + 1),
+                    courseCode: 'Global',
+                    chapterTitle: 'Idle',
+                    turnLabel: '',
+                    thoughts: '',
+                    output: '',
+                    charCount: 0,
+                    kbSize: '0.0',
+                    state: 'Idle'
+                };
+            }
+
+            document.getElementById('stat-active-workers').innerText = concurrencySlots + ' Active';
+            log(null, '⚡ SCRIPTWRITER FLEET ARMED: ' + globalTotal + ' chapter(s) across ' + targetCourses.length + ' course(s) on ' + concurrencySlots + ' worker(s)!', 'text-cyan-300 font-bold');
+
+            const leasedProfileIds = new Set();
+            async function workerSlotLoop(slotIdx) {
+                let assignedProfileId = null;
+                while (globalQueue.length > 0 && !isAborted) {
+                    await refreshProfileHealth();
+                    if (assignedProfileId && !isProfileHealthy(assignedProfileId)) {
+                        const deadSess = warmWorkerSessions[assignedProfileId];
+                        if (deadSess) {
+                            try { await deadSess.close(); } catch(_) {}
+                            warmWorkerSessions[assignedProfileId] = null;
+                        }
+                        assignedProfileId = null;
+                    }
+
+                    const workerProfile = acquireNextFreeHealthyProfile(leasedProfileIds, assignedProfileId);
+                    if (!workerProfile) {
+                        if (getHealthyEnabledProfiles().length === 0) {
+                            log(null, '🛑 All remaining profiles hit quota or verification lock! Stopping queue cleanly.', 'text-rose-400 font-bold');
+                            Omni.toast('🛑 All profiles locked/exhausted!');
+                            break;
+                        }
+                        if (slotUIs[slotIdx]) {
+                            slotUIs[slotIdx].badge.innerText = 'Standby';
+                            slotUIs[slotIdx].prog.innerText = 'Waiting for free profile...';
+                        }
+                        await new Promise(r => setTimeout(r, 900));
+                        continue;
+                    }
+
+                    assignedProfileId = workerProfile.id;
+                    const task = globalQueue.shift();
+                    if (!task) {
+                        leasedProfileIds.delete(workerProfile.id);
+                        break;
+                    }
+
+                    const courseCode = task.courseCode;
+                    const ch = task.chapter;
+
+                    let success = false;
+                    try {
+                        success = await executeSingleChapter(courseCode, ch, workerProfile, slotIdx, slotUIs[slotIdx], warmWorkerSessions);
+                    } finally {
+                        leasedProfileIds.delete(workerProfile.id);
+                    }
+
+                    if (!isProfileHealthy(workerProfile.id)) {
+                        assignedProfileId = null;
+                    }
+
+                    const cStat = courseStats[courseCode];
+                    if (success) {
+                        globalCompleted++;
+                        cStat.completed++;
+                        if (!state.chapterCrossOffs[courseCode]) state.chapterCrossOffs[courseCode] = {};
+                        state.chapterCrossOffs[courseCode][ch.filename] = true;
+                        saveState();
+
+                        if (state.selectedCourseCode === courseCode) {
+                            renderChapterMatrix(courseCode);
+                        }
+
+                        if (cStat.completed + cStat.dropped >= cStat.total && cStat.dropped === 0) {
+                            const cObj = courseObjByCode[courseCode];
+                            if (cObj && !cObj.completed) {
+                                cObj.completed = true;
+                                coursesFinishedCount++;
+                                saveState();
+                                renderCourseQueue();
+                                log(null, '🎉 100% COMPLETE: Course ' + courseCode + ' scripts & image JSONs finished!', 'text-emerald-400 font-bold');
+                            }
+                        }
+
+                        const pct = Math.round((globalCompleted / globalTotal) * 100);
+                        document.getElementById('label-course-prog').innerText = 'Active: ' + courseCode + ' • ' + coursesFinishedCount + '/' + targetCourses.length + ' Courses';
+                        document.getElementById('label-chapter-prog').innerText = globalCompleted + ' of ' + globalTotal + ' (' + pct + '%)';
+                        document.getElementById('bar-chapter-prog').style.width = pct + '%';
+                        const dimStatus = courseCode + ' • ' + globalCompleted + '/' + globalTotal + ' Ch (' + pct + '%) • ' + totalScriptsSaved + 's/' + totalJsonsSaved + 'j';
+                        updateInPageCurtainStatus(dimStatus);
+                        try { if (window.Omni && Omni.screen) Omni.screen.updateNightDimmer(dimStatus); } catch(_) {}
+                    } else if (!isAborted) {
+                        const failedByLock = !isProfileHealthy(workerProfile.id);
+                        if (failedByLock) {
+                            log(workerProfile.name, '↪️ Re-queueing ' + courseCode + ' Ch ' + ch.number + ' onto another healthy profile.', 'text-amber-300');
+                            globalQueue.unshift(task);
+                        } else {
+                            ch.failures = (ch.failures || 0) + 1;
+                            if (ch.failures <= 2) {
+                                log(workerProfile.name, '❌ Failed ' + courseCode + ' Ch ' + ch.number + ' (Attempt ' + ch.failures + '/2). Re-queueing...', 'text-amber-400');
+                                globalQueue.push(task);
+                            } else {
+                                cStat.dropped++;
+                                log(workerProfile.name, '🛑 ' + courseCode + ' Ch ' + ch.number + ' failed 2 times. Skipping.', 'text-rose-500');
+                            }
+                        }
+                    }
+                }
+
+                if (slotUIs[slotIdx]) {
+                    slotUIs[slotIdx].badge.innerText = 'Done';
+                    slotUIs[slotIdx].task.innerText = 'All work finished';
+                    slotUIs[slotIdx].prog.innerText = 'Idle';
+                }
+            }
+
+            const runners = [];
+            for (let s = 0; s < concurrencySlots; s++) {
+                runners.push(workerSlotLoop(s));
+            }
+            await Promise.all(runners);
+        }
+
+        async function launchScripterFactory() {
+            if (isFactoryRunning) return;
+
+            const enabledCourses = state.courses.filter(c => c.enabled !== false && !c.completed);
+            const targetCourses = state.multiCourseEnabled
+                ? (enabledCourses.length > 0 ? enabledCourses : state.courses.filter(c => c.enabled !== false))
+                : state.courses.filter(c => c.code === state.selectedCourseCode);
+
+            if (targetCourses.length === 0) {
+                Omni.toast('No active courses in queue! Add or enable courses in Courses tab.');
+                switchDeck('pipeline');
+                return;
+            }
+
+            isFactoryRunning = true;
+            isAborted = false;
+            sessionQuarantinedProfiles.clear();
+            for (const k in profileModelQuotaState) delete profileModelQuotaState[k];
+            await refreshProfileHealth();
+            switchDeck('mission');
+
+            btnMasterLaunch.classList.add('hidden');
+            btnEmergencyAbort.classList.remove('hidden');
+            setFactoryStatus('Scriptwriter Fleet Running', 'bg-emerald-900 text-emerald-300 border-emerald-700');
+            log(null, '🚀 2-TURN SCRIPTWRITER FLEET LAUNCHED! Scanning ' + targetCourses.length + ' course(s)...', 'text-sky-300 font-bold');
+
+            try {
+                if (window.Omni && window.Omni.wakeLock) {
+                    await Omni.wakeLock.acquire('Omni_ScripterFactory');
+                    log(null, '🛡️ Hardware WakeLock engaged.', 'text-emerald-400 font-semibold');
+                }
+            } catch(_) {}
+            if (state.keepScreenAwake !== false) {
+                try {
+                    if (window.Omni && Omni.screen) {
+                        await Omni.screen.keepAwake(true);
+                        log(null, '☀️ Keep-Screen-Awake engaged.', 'text-sky-300 font-semibold');
+                    }
+                } catch(_) {}
+            }
+            if (state.nightDimmer) {
+                await activateNightDimmer('Starting Scriptwriter Night Shift...');
+            }
+
+            const warmWorkerSessions = {};
+
+            try {
+                await runGlobalScripterQueue(targetCourses, warmWorkerSessions);
+
+                if (isAborted) {
+                    setFactoryStatus('Aborted', 'bg-rose-900 text-rose-300 border-rose-700');
+                    log(null, '🛑 Pipeline halted by user.', 'text-rose-400');
+                } else {
+                    setFactoryStatus('All Chapters Complete', 'bg-emerald-900 text-emerald-300 border-emerald-700');
+                    log(null, '🏆 COMPLETE! Saved ' + totalScriptsSaved + ' scripts & ' + totalJsonsSaved + ' image JSONs.', 'text-emerald-300 font-extrabold');
+                    Omni.toast('🎉 Scripts & Image JSONs Complete!');
+                    Omni.vibrate(300);
+                }
+            } catch(e) {
+                log(null, '💥 Pipeline Error: ' + e.message, 'text-rose-400');
+            } finally {
+                for (const s of Object.values(warmWorkerSessions)) {
+                    if (s) { try { await s.close(); } catch(_) {} }
+                }
+                await deactivateNightDimmer();
+                try { if (window.Omni && Omni.screen) await Omni.screen.keepAwake(false); } catch(_) {}
+                try {
+                    if (window.Omni && window.Omni.wakeLock) {
+                        await Omni.wakeLock.release();
+                        log(null, '🛡️ WakeLock released.', 'text-gray-400');
+                    }
+                } catch(_) {}
+
+                isFactoryRunning = false;
+                btnMasterLaunch.classList.remove('hidden');
+                btnEmergencyAbort.classList.add('hidden');
+                document.getElementById('stat-active-workers').innerText = '0 Active';
+            }
+        }
+
+        btnMasterLaunch.onclick = launchScripterFactory;
+        btnEmergencyAbort.onclick = function() {
+            isAborted = true;
+            try { Omni.studio.abort(); } catch(_) {}
+            try { if (window.Omni && window.Omni.wakeLock) Omni.wakeLock.release(); } catch(_) {}
+            log(null, '🛑 Emergency Stop Triggered! Halting fleet...', 'text-rose-400');
+            setFactoryStatus('Aborting...', 'bg-rose-900 text-rose-300 border-rose-700');
+        };
+
+        async function init() {
+            let attempts = 0;
+            while (!window.__OmniStudioLabBridge && attempts < 30) {
+                await new Promise(r => setTimeout(r, 40));
+                attempts++;
+            }
+            await loadState();
+            restoreTerminalLogs();
+            await loadDeviceProfiles();
+            refreshOverlayBanner();
+        }
+        init();
+    </script>
+</body>
+</html>
