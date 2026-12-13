@@ -1,0 +1,11 @@
+{
+  "id": "omni_studio",
+  "name": "Omni Studio",
+  "version": "1.0.0",
+  "entryClass": "com.omni.plugin.studio.OmniStudioPlugin",
+  "description": "SoundFont2 Studio Synth, AI-Editable Song Code & Audio-to-Code A/B Converter",
+  "icon": "🎹",
+  "permissions": [
+    "android.permission.INTERNET"
+  ]
+}
