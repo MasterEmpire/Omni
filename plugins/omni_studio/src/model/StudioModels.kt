@@ -9,7 +9,10 @@ data class StudioNoteEvent(
     val midi: Int,
     val velocity: Int = 96,
     val glideFromMidi: Int? = null,
-    val sliceId: String? = null
+    val sliceId: String? = null,
+    val rate: Float = 1.0f,
+    val bar: String? = null,
+    val desc: String? = null
 )
 
 data class StudioTrack(
@@ -59,12 +62,15 @@ data class StudioSong(
                         put("events", JSONArray().apply {
                             tr.events.forEach { ev ->
                                 put(JSONObject().apply {
+                                    if (ev.bar != null) put("bar", ev.bar)
+                                    if (ev.desc != null) put("desc", ev.desc)
                                     put("t", (ev.startSec * 1000.0).toLong() / 1000.0)
                                     put("d", (ev.durSec * 1000.0).toLong() / 1000.0)
                                     put("m", ev.midi)
                                     put("v", ev.velocity)
                                     if (ev.glideFromMidi != null) put("g", ev.glideFromMidi)
                                     if (ev.sliceId != null) put("s", ev.sliceId)
+                                    if (ev.rate != 1.0f) put("r", ((ev.rate * 1000f).toInt() / 1000.0))
                                 })
                             }
                         })
@@ -93,7 +99,10 @@ data class StudioSong(
                             midi = e.optInt("m", e.optInt("midi", 60)).coerceIn(0, 127),
                             velocity = e.optInt("v", e.optInt("velocity", 96)).coerceIn(1, 127),
                             glideFromMidi = if (e.has("g") && !e.isNull("g")) e.optInt("g") else null,
-                            sliceId = if (e.has("s") && !e.isNull("s")) e.optString("s") else null
+                            sliceId = if (e.has("s") && !e.isNull("s")) e.optString("s") else null,
+                            rate = e.optDouble("r", e.optDouble("rate", 1.0)).toFloat().coerceIn(0.25f, 3.0f),
+                            bar = if (e.has("bar") && !e.isNull("bar")) e.optString("bar") else null,
+                            desc = if (e.has("desc") && !e.isNull("desc")) e.optString("desc") else null
                         )
                     )
                 }
