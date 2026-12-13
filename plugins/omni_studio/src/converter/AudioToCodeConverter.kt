@@ -120,11 +120,11 @@ object AudioToCodeConverter {
 
                 slices[id] = stereo44k.copyOfRange(fStart * 2, fEnd * 2)
 
-                // Compute bar.beat label + X-Ray musical description for AI
-                val totalBeats = tStart / beatSec
-                val barNum = (totalBeats / 4.0).toInt() + 1
-                val beatNum = ((totalBeats % 4.0) * 10.0).roundToInt() / 10.0 + 1.0
-                val barLabel = "$barNum.${if (beatNum % 1.0 == 0.0) beatNum.toInt().toString() else beatNum.toString()}"
+                // Compute bar.beat label cleanly without "1.5" rollover
+                val beatIndex = (tStart / beatSec).roundToInt()
+                val barNum = (beatIndex / 4) + 1
+                val beatNum = (beatIndex % 4) + 1
+                val barLabel = "$barNum.$beatNum"
 
                 val desc = describeWindow(tStart, tEnd, drumEvents, bassEvents, chordEvents, melodyEvents)
 
@@ -451,30 +451,169 @@ object AudioToCodeConverter {
 
     private fun extractDrumEvents(pcm: ShortArray, onsets: List<Int>): List<StudioNoteEvent> {
         val events = mutableListOf<StudioNoteEvent>()
+        var lastKickT = -1.0
+        var lastSnareT = -1.0
         for (pos in onsets) {
             val end = minOf(pos + 2048, pcm.size)
             if (end - pos < 256) continue
-            var lowE = 0.0
+            var subE = 0.0
+            var midE = 0.0
             var highE = 0.0
-            var lp = 0.0
+            var lpSub = 0.0
+            var lpMid = 0.0
             var prev = 0.0
             for (i in pos until end) {
                 val x = pcm[i] / 32768.0
-                lp += 0.04 * (x - lp)
+                lpSub += 0.017 * (x - lpSub) // ~120 Hz sub-bass
+                lpMid += 0.16 * (x - lpMid)  // ~1.1 kHz mid
                 val hp = x - prev
                 prev = x
-                lowE += lp * lp
+                subE += lpSub * lpSub
+                midE += (lpMid - lpSub) * (lpMid - lpSub)
                 highE += hp * hp
             }
             val t = pos.toDouble() / TARGET_SR
-            val vel = ((sqrt((lowE + highE) / (end - pos)) * 420.0)).roundToInt().coerceIn(55, 118)
+            val vel = ((sqrt((subE + midE + highE) / (end - pos)) * 420.0)).roundToInt().coerceIn(50, 118)
             when {
-                lowE > highE * 1.4 -> events += StudioNoteEvent(t, 0.22, 36, vel)
-                highE > lowE * 2.2 -> events += StudioNoteEvent(t, 0.08, 42, (vel * 0.85).toInt())
-                else -> events += StudioNoteEvent(t, 0.16, 38, vel)
+                subE > midE * 1.35 && subE > highE * 1.8 && (t - lastKickT) >= 0.22 -> {
+                    events += StudioNoteEvent(t, 0.22, 36, vel)
+                    lastKickT = t
+                }
+                highE > subE * 1.9 -> events += StudioNoteEvent(t, 0.08, 42, (vel * 0.8).toInt())
+                (t - lastSnareT) >= 0.22 -> {
+                    events += StudioNoteEvent(t, 0.16, 38, vel)
+                    lastSnareT = t
+                }
             }
         }
         return events
+    }
+
+    /**
+     * Captures any 0.3s-2.5s sound snippet from an uploaded audio file, detects its musical pitch,
+     * optionally strips low kick/bass rumble (< 200 Hz), and returns a reusable SampledInstrument.
+     */
+    suspend fun captureInstrumentSnippet(
+        context: Context,
+        uri: Uri,
+        name: String,
+        startSec: Float,
+        lengthSec: Float,
+        stripLowRumble: Boolean,
+        outDir: File
+    ): com.omni.plugin.studio.dsp.SampledInstrument = withContext(Dispatchers.Default) {
+        val stereo44k = decodeToStereo44k(context, uri)
+        val totalFrames = stereo44k.size / 2
+        if (totalFrames < 1000) throw IllegalArgumentException("Audio clip too short")
+
+        val sFrame = (startSec * TARGET_SR).toInt().coerceIn(0, (totalFrames - 2048).coerceAtLeast(0))
+        val lenFrames = (lengthSec.coerceIn(0.3f, 2.5f) * TARGET_SR).toInt()
+        val eFrame = (sFrame + lenFrames).coerceAtMost(totalFrames)
+        if (eFrame - sFrame < 1024) throw IllegalArgumentException("Selected slice window too short")
+
+        var snippet = stereo44k.copyOfRange(sFrame * 2, eFrame * 2)
+        val snipFrames = snippet.size / 2
+
+        if (stripLowRumble) {
+            // 180 Hz stereo highpass to clean out kick/bass rumble
+            val alpha = 0.975f
+            var prevInL = 0f; var prevOutL = 0f
+            var prevInR = 0f; var prevOutR = 0f
+            for (i in 0 until snipFrames) {
+                val xL = snippet[i * 2].toFloat()
+                val yL = alpha * (prevOutL + xL - prevInL)
+                prevInL = xL; prevOutL = yL
+                snippet[i * 2] = yL.roundToInt().coerceIn(-32768, 32767).toShort()
+
+                val xR = snippet[i * 2 + 1].toFloat()
+                val yR = alpha * (prevOutR + xR - prevInR)
+                prevInR = xR; prevOutR = yR
+                snippet[i * 2 + 1] = yR.roundToInt().coerceIn(-32768, 32767).toShort()
+            }
+        }
+
+        // Normalize snippet to healthy peak (-2dB)
+        var peak = 1
+        for (s in snippet) {
+            val a = abs(s.toInt())
+            if (a > peak) peak = a
+        }
+        val gain = (26000f / peak).coerceAtMost(4.0f)
+        if (gain > 1.05f || gain < 0.95f) {
+            for (i in snippet.indices) {
+                snippet[i] = (snippet[i] * gain).roundToInt().coerceIn(-32768, 32767).toShort()
+            }
+        }
+
+        // Detect root pitch via YIN on mono mix
+        val mono = DoubleArray(snipFrames) { i ->
+            (snippet[i * 2].toDouble() + snippet[i * 2 + 1].toDouble()) / 65536.0
+        }
+        val rootMidi = detectDominantMidi(mono)
+
+        val safeId = "inst_" + name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "custom" }
+        outDir.mkdirs()
+        val wavFile = File(outDir, "$safeId.wav")
+        writeStereoWav(snippet, wavFile)
+        val metaFile = File(outDir, "$safeId.json")
+        metaFile.writeText(
+            org.json.JSONObject()
+                .put("id", safeId)
+                .put("name", name)
+                .put("rootMidi", rootMidi)
+                .toString()
+        )
+
+        com.omni.plugin.studio.dsp.SampledInstrument(safeId, name, rootMidi, snippet)
+    }
+
+    fun loadSavedInstruments(dir: File): Map<String, com.omni.plugin.studio.dsp.SampledInstrument> {
+        if (!dir.exists()) return emptyMap()
+        val map = LinkedHashMap<String, com.omni.plugin.studio.dsp.SampledInstrument>()
+        dir.listFiles()?.filter { it.extension == "json" }?.forEach { metaFile ->
+            try {
+                val obj = org.json.JSONObject(metaFile.readText())
+                val id = obj.getString("id")
+                val name = obj.getString("name")
+                val rootMidi = obj.optInt("rootMidi", 60)
+                val wav = File(dir, "$id.wav")
+                if (wav.exists() && wav.length() > 44) {
+                    val bytes = wav.readBytes()
+                    val shortCount = (bytes.size - 44) / 2
+                    val pcm = ShortArray(shortCount)
+                    ByteBuffer.wrap(bytes, 44, shortCount * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)
+                    map[id] = com.omni.plugin.studio.dsp.SampledInstrument(id, name, rootMidi, pcm)
+                }
+            } catch (_: Exception) {}
+        }
+        return map
+    }
+
+    private fun detectDominantMidi(mono: DoubleArray): Int {
+        val win = minOf(4096, mono.size)
+        if (win < 1024) return 60
+        val start = (mono.size - win) / 2
+        val minLag = TARGET_SR / 1100
+        val maxLag = minOf(TARGET_SR / 65, win / 2 - 1)
+        var bestLag = -1
+        var bestCmnd = 1.0
+        var runSum = 0.0
+        for (tau in 1..maxLag) {
+            var diff = 0.0
+            for (j in 0 until win / 2) {
+                val d = mono[start + j] - mono[start + j + tau]
+                diff += d * d
+            }
+            runSum += diff
+            val cmnd = if (runSum > 1e-9) diff * tau / runSum else 1.0
+            if (tau >= minLag && cmnd < bestCmnd) {
+                bestCmnd = cmnd
+                bestLag = tau
+            }
+        }
+        if (bestLag <= 0 || bestCmnd > 0.35) return 60
+        val freq = TARGET_SR.toDouble() / bestLag
+        return (69.0 + 12.0 * (ln(freq / 440.0) / ln(2.0))).roundToInt().coerceIn(36, 84)
     }
 
     private fun extractBassEvents(pcm: ShortArray): List<StudioNoteEvent> {
