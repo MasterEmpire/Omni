@@ -1,0 +1,8 @@
+{
+  "id": "terra_studio",
+  "name": "Terra Studio",
+  "version": "1.0.0",
+  "entryClass": "com.omni.plugin.terrastudio.TerraStudioPlugin",
+  "description": "3D City Architect & JSON Blueprint Studio for Terra",
+  "icon": "🏙️"
+}
