@@ -1496,7 +1496,7 @@ val AI_STUDIO_HEADLESS_TURBO_SCRIPT = """
 """.trimIndent()
 val AI_STUDIO_THREAD_SWAP_SCRIPT = """
 (function() {
-    if (window.__omniThreadSwap) return;
+    if (window.__omniThreadSwap && window.__omniThreadSwap.__v === 2) return;
 
     var state = {
         bg: null,
@@ -1508,7 +1508,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
     };
 
     function isWritableSignal(fn) {
-        return typeof fn === 'function' && typeof fn.set === 'function' && typeof fn.update === 'function';
+        return typeof fn === 'function' && typeof fn.set === 'function';
     }
 
     function countDomModelTurns() {
@@ -1522,11 +1522,75 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
     }
 
+    function isTemporaryChatNow() {
+        return !!(
+            document.querySelector('ms-incognito-mode-indicator') ||
+            document.querySelector('.incognito-container') ||
+            (document.querySelector('.page-title') ? (document.querySelector('.page-title').textContent || '') : '').toLowerCase().indexOf('temporary chat') !== -1
+        );
+    }
+
+    function describeCtx(el) {
+        if (!el) return 'MISSING';
+        var c = el.__ngContext__;
+        if (c === undefined) return 'undef';
+        if (Array.isArray(c)) return 'Arr(' + c.length + ')';
+        if (c && typeof c === 'object' && Array.isArray(c.lView)) return 'LView(' + c.lView.length + ')';
+        return typeof c;
+    }
+
+    function isChunkLikeObject(v) {
+        return !!(v && typeof v === 'object' && (v.role === 'user' || v.role === 'model') && typeof v.id === 'string' && v.text !== undefined);
+    }
+
+    function collectSeeds() {
+        var sels = ['ms-chat-session', 'ms-chat-view', 'ms-playground', 'ms-prompt-box', 'ms-zero-state', 'ms-app', 'app-root', '[ng-version]'];
+        var els = [];
+        var ctxTypes = {};
+        for (var i = 0; i < sels.length; i++) {
+            var found = document.querySelector(sels[i]);
+            ctxTypes[sels[i]] = describeCtx(found);
+            if (found) els.push(found);
+        }
+
+        // Walk up from active prompt textarea through all ancestors
+        var tas = document.querySelectorAll('textarea');
+        for (var t = 0; t < tas.length; t++) {
+            var cur = tas[t];
+            var steps = 0;
+            while (cur && cur !== document.body && steps < 18) {
+                els.push(cur);
+                cur = cur.parentElement;
+                steps++;
+            }
+        }
+
+        // Also sample ms-* custom elements in DOM
+        var allEls = document.querySelectorAll('*');
+        var msSet = [];
+        var msSeen = {};
+        for (var a = 0; a < allEls.length; a++) {
+            var el = allEls[a];
+            var tag = el.tagName ? el.tagName.toLowerCase() : '';
+            if (tag.indexOf('ms-') === 0) {
+                if (!msSeen[tag] && msSet.length < 35) {
+                    msSeen[tag] = true;
+                    msSet.push(tag);
+                }
+                if (els.length < 120 && el.__ngContext__ !== undefined) {
+                    els.push(el);
+                }
+            }
+        }
+
+        return { els: els, ctxTypes: ctxTypes, msTags: msSet };
+    }
+
     function locateStore() {
         if (state.bg && state.col && state.entitiesSig && state.zdSig) {
             try {
                 if (state.entitiesSig() instanceof Map && Array.isArray(state.zdSig())) {
-                    return state;
+                    return { store: state, diag: null };
                 }
             } catch(_) {
                 state.bg = null;
@@ -1537,29 +1601,72 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             }
         }
 
-        var host = document.querySelector('ms-chat-session');
-        if (!host || !host.__ngContext__) return null;
-        var ctx = host.__ngContext__;
-        var lview = Array.isArray(ctx) ? ctx : (ctx && Array.isArray(ctx.lView) ? ctx.lView : null);
-        if (!lview) return null;
-
+        var seedInfo = collectSeeds();
         var seen = new Set();
+        var elSeen = new Set();
         var queue = [];
-        for (var i = 0; i < lview.length; i++) {
-            var item = lview[i];
-            if (item && typeof item === 'object') queue.push({ obj: item, depth: 0 });
+        var injectorsFound = 0;
+        var mapSignals = [];
+        var textInputKeyHits = [];
+        var sigKeysSample = [];
+        var ctxHits = 0;
+
+        function pushObj(o, d) {
+            if (!o || typeof o !== 'object' || seen.has(o)) return;
+            if (o instanceof Node || o === window || o === document) return;
+            if (seen.size >= 1600) return;
+            seen.add(o);
+            queue.push({ obj: o, depth: d });
+        }
+
+        for (var i = 0; i < seedInfo.els.length; i++) {
+            var el = seedInfo.els[i];
+            if (!el || elSeen.has(el)) continue;
+            elSeen.add(el);
+            var ctx = el.__ngContext__;
+            if (ctx === undefined || ctx === null) continue;
+            ctxHits++;
+            if (Array.isArray(ctx)) {
+                pushObj(ctx, 0);
+            } else if (typeof ctx === 'object' && Array.isArray(ctx.lView)) {
+                pushObj(ctx.lView, 0);
+            }
         }
 
         var bg = null;
         var entitiesSig = null;
+        var fallbackBg = null;
+        var fallbackEntitiesSig = null;
 
         while (queue.length > 0 && !bg) {
-            var cur = queue.shift();
-            var obj = cur.obj;
-            var depth = cur.depth;
-            if (!obj || typeof obj !== 'object' || seen.has(obj)) continue;
-            seen.add(obj);
-            if (obj instanceof Node || obj === window || obj === document) continue;
+            var item = queue.shift();
+            var obj = item.obj;
+            var depth = item.depth;
+
+            if (Array.isArray(obj)) {
+                var len = Math.min(obj.length, 160);
+                for (var idx = 0; idx < len; idx++) {
+                    var av = obj[idx];
+                    if (av && typeof av === 'object') {
+                        pushObj(av, depth + 1);
+                    }
+                }
+                continue;
+            }
+
+            // Inspect Angular R3Injector.records Map where root singletons live
+            if (obj.records instanceof Map) {
+                injectorsFound++;
+                try {
+                    obj.records.forEach(function(rec) {
+                        if (rec && rec.value && typeof rec.value === 'object' && rec.value !== rec) {
+                            pushObj(rec.value, depth + 1);
+                        }
+                    });
+                } catch(_) {}
+            }
+
+            if (depth > 4) continue;
 
             var keys;
             try { keys = Object.keys(obj); } catch(_) { continue; }
@@ -1567,24 +1674,77 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 var k = keys[kIdx];
                 var val;
                 try { val = obj[k]; } catch(_) { continue; }
-                if (isWritableSignal(val)) {
-                    try {
-                        var inner = val();
-                        if (inner instanceof Map && inner.has('text-input-chunk-id')) {
-                            bg = obj;
-                            entitiesSig = val;
-                            break;
+
+                if (typeof val === 'function') {
+                    if (sigKeysSample.length === 0 && (typeof val.set === 'function' || typeof val.update === 'function')) {
+                        try { sigKeysSample = Object.keys(val).slice(0, 8); } catch(_) {}
+                    }
+                    if (isWritableSignal(val)) {
+                        var inner;
+                        try { inner = val(); } catch(_) { continue; }
+                        if (inner instanceof Map) {
+                            if (inner.has('text-input-chunk-id')) {
+                                bg = obj;
+                                entitiesSig = val;
+                                textInputKeyHits.push(k + ':size=' + inner.size);
+                                break;
+                            } else if (mapSignals.length < 8) {
+                                var firstVal = null;
+                                try {
+                                    var it = inner.values().next();
+                                    if (it && !it.done) firstVal = it.value;
+                                } catch(_) {}
+                                mapSignals.push(k + ':size=' + inner.size + (firstVal && typeof firstVal === 'object' ? ':keys=' + Object.keys(firstVal).slice(0, 5).join('|') : ''));
+                                if (!fallbackBg && firstVal && isChunkLikeObject(firstVal)) {
+                                    fallbackBg = obj;
+                                    fallbackEntitiesSig = val;
+                                }
+                            }
                         }
-                    } catch(_) {}
-                } else if (depth < 3 && val && typeof val === 'object' && !(val instanceof Map) && !(val instanceof Set) && !Array.isArray(val)) {
-                    queue.push({ obj: val, depth: depth + 1 });
+                    }
+                } else if (val && typeof val === 'object' && !(val instanceof Set) && !Array.isArray(val)) {
+                    if (val instanceof Map) {
+                        if (val.has('text-input-chunk-id')) {
+                            textInputKeyHits.push('RAW_MAP:' + k + ':size=' + val.size);
+                        }
+                    } else if (depth < 4) {
+                        pushObj(val, depth + 1);
+                    }
                 }
             }
         }
 
-        if (!bg || !entitiesSig) return null;
+        if (!bg && fallbackBg) {
+            bg = fallbackBg;
+            entitiesSig = fallbackEntitiesSig;
+        }
 
-        var tpl = entitiesSig().get('text-input-chunk-id');
+        var diag = {
+            url: String(location.href || '').slice(0, 90),
+            ctxTypes: seedInfo.ctxTypes,
+            ctxHits: ctxHits,
+            visited: seen.size,
+            injectors: injectorsFound,
+            textHits: textInputKeyHits,
+            mapSigs: mapSignals,
+            sigKeys: sigKeysSample,
+            msTags: seedInfo.msTags,
+            bgFound: !!bg
+        };
+
+        if (!bg || !entitiesSig) {
+            return { store: null, diag: diag };
+        }
+
+        // Auto-detect minified chunk type key (currently Eb) from template chunk
+        var entMap = entitiesSig();
+        var tpl = entMap.get('text-input-chunk-id');
+        if (!tpl) {
+            try {
+                var firstChunk = entMap.values().next();
+                if (firstChunk && !firstChunk.done) tpl = firstChunk.value;
+            } catch(_) {}
+        }
         if (tpl && typeof tpl === 'object') {
             var tplKeys = Object.keys(tpl);
             for (var tIdx = 0; tIdx < tplKeys.length; tIdx++) {
@@ -1595,6 +1755,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             }
         }
 
+        // Find ac()[0] chat column
         var col = null;
         var bgKeys = Object.keys(bg);
         for (var bIdx = 0; bIdx < bgKeys.length; bIdx++) {
@@ -1602,18 +1763,37 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             if (isWritableSignal(bv)) {
                 try {
                     var arr = bv();
-                    if (Array.isArray(arr) && arr[0] && typeof arr[0].systemInstructions === 'function') {
-                        col = arr[0];
-                        break;
+                    if (Array.isArray(arr) && arr[0] && typeof arr[0] === 'object') {
+                        if (typeof arr[0].systemInstructions === 'function') {
+                            col = arr[0];
+                            break;
+                        }
                     }
                 } catch(_) {}
             }
         }
-        if (!col) return null;
+        if (!col) {
+            // Fallback: find writable array signal whose first element holds writable array + object signals
+            for (var b2 = 0; b2 < bgKeys.length; b2++) {
+                var bv2 = bg[bgKeys[b2]];
+                if (isWritableSignal(bv2)) {
+                    try {
+                        var arr2 = bv2();
+                        if (Array.isArray(arr2) && arr2.length > 0 && arr2[0] && typeof arr2[0] === 'object' && typeof arr2[0].zd === 'function') {
+                            col = arr2[0];
+                            break;
+                        }
+                    } catch(_) {}
+                }
+            }
+        }
+        if (!col) {
+            diag.bgKeys = bgKeys.slice(0, 25);
+            return { store: null, diag: diag };
+        }
 
         var zdSig = (isWritableSignal(col.zd) && Array.isArray(col.zd())) ? col.zd : null;
         if (!zdSig) {
-            var entMap = entitiesSig();
             var cKeys = Object.keys(col);
             for (var cIdx = 0; cIdx < cKeys.length; cIdx++) {
                 var cs = col[cKeys[cIdx]];
@@ -1628,7 +1808,10 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 }
             }
         }
-        if (!zdSig) return null;
+        if (!zdSig) {
+            diag.colKeys = Object.keys(col).slice(0, 25);
+            return { store: null, diag: diag };
+        }
 
         var virginReset = [];
         var colKeys = Object.keys(col);
@@ -1649,7 +1832,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         state.entitiesSig = entitiesSig;
         state.zdSig = zdSig;
         state.virginResetSignals = virginReset;
-        return state;
+        return { store: state, diag: diag };
     }
 
     function makeId(idx) {
@@ -1661,20 +1844,14 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         return 'SIM-' + Date.now() + '-' + idx + '-' + Math.random().toString(16).slice(2, 10);
     }
 
-    function isTemporaryChatNow() {
-        return !!(
-            document.querySelector('ms-incognito-mode-indicator') ||
-            document.querySelector('.incognito-container') ||
-            (document.querySelector('.page-title') ? (document.querySelector('.page-title').textContent || '') : '').toLowerCase().indexOf('temporary chat') !== -1
-        );
-    }
-
     window.__omniThreadSwap = {
+        __v: 2,
         probe: function() {
-            var s = locateStore();
-            if (!s) {
-                return { ok: false, error: 'Store not mounted yet', domModelTurns: countDomModelTurns(), isTemporaryChat: isTemporaryChatNow() };
+            var res = locateStore();
+            if (!res.store) {
+                return { ok: false, error: 'Store not found', domModelTurns: countDomModelTurns(), isTemporaryChat: isTemporaryChatNow(), diag: res.diag };
             }
+            var s = res.store;
             var curIds = [];
             try { curIds = s.zdSig() || []; } catch(_) {}
             return {
@@ -1690,10 +1867,11 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
 
         swap: function(opts) {
             opts = opts || {};
-            var s = locateStore();
-            if (!s) {
-                return { ok: false, error: 'Could not locate AI Studio Angular store on ms-chat-session' };
+            var res = locateStore();
+            if (!res.store) {
+                return { ok: false, error: 'Could not locate AI Studio Angular store', diag: res.diag };
             }
+            var s = res.store;
 
             var rawTurns = Array.isArray(opts.turns) ? opts.turns : [];
             var nextEntities = new Map();
@@ -1733,7 +1911,6 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 nextIds.push(id);
             }
 
-            // Reset leftover turn/server tokens (NOa, Io, Kz, iY) back to virgin undefined
             var wiped = [];
             for (var vIdx = 0; vIdx < s.virginResetSignals.length; vIdx++) {
                 var vr = s.virginResetSignals[vIdx];
@@ -1772,10 +1949,11 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         },
 
         exportThread: function() {
-            var s = locateStore();
-            if (!s) {
-                return { ok: false, error: 'Could not locate AI Studio store' };
+            var res = locateStore();
+            if (!res.store) {
+                return { ok: false, error: 'Could not locate AI Studio store', diag: res.diag };
             }
+            var s = res.store;
             var entMap = s.entitiesSig();
             var ids = s.zdSig() || [];
             var outTurns = [];
