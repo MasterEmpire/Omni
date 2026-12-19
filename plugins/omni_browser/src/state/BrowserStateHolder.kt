@@ -611,6 +611,10 @@ if ("full_source" in remaining) {
         vaultManager.loadDomainUploadPaths()?.let { domainUploadPaths.putAll(it) }
         vaultManager.loadDomainZoomLevels()?.let { domainZoomLevels.putAll(it) }
         ensurePythonLabSeeded()
+        ensureThreadArchitectPlaybookSeeded()
+        com.omni.plugin.browser.models.OmniStudioLabBridge.onOpenStudioThreadHandler = { payloadJson, onResult ->
+            launchStudioThreadInVisibleTab(payloadJson, onResult)
+        }
 
         vaultManager.loadSession()?.let { (loadedTabs, savedActiveId, savedProfileId) ->
             val cleanedTabs = loadedTabs.filter { !it.id.startsWith("tab_landing_") }
@@ -2548,6 +2552,205 @@ poolManager.pool.remove(targetId)?.let { wv ->
         }
     }
 
+    fun ensureThreadArchitectPlaybookSeeded() {
+        try {
+            val pbId = "playbook_thread_architect"
+            val existing = playbooks.find { it.id == pbId }
+            if (existing == null || !existing.content.contains("omni-thread-architect-v1")) {
+                val builtIn = com.omni.plugin.browser.models.StudioPlaybook(
+                    id = pbId,
+                    title = "Thread Architect (SIM Swap)",
+                    description = "Build or paste synthetic threads, pick a profile, hot-swap or open directly in AI Studio",
+                    content = com.omni.plugin.browser.models.DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML
+                )
+                val updated = listOf(builtIn) + playbooks.filter { it.id != pbId }
+                playbooks = updated
+                vaultManager.savePlaybooks(updated)
+                bridge.log("STUDIO_LAB", "Seeded Thread Architect playbook into Studio Lab")
+            }
+        } catch (e: Exception) {
+            bridge.log("STUDIO_LAB_ERR", "Failed seeding Thread Architect playbook: ${e.message}")
+        }
+    }
+
+    fun launchStudioThreadInVisibleTab(payloadJson: String, onResult: (Boolean, String) -> Unit) {
+        try {
+            val json = org.json.JSONObject(payloadJson)
+            val profileId = json.optString("profile", selectedProfileId)
+                .takeIf { pId -> profiles.any { it.id == pId } } ?: selectedProfileId
+            val modelSlug = json.optString("model", "").trim().lowercase(Locale.US)
+                .replace(" ", "-").replace("_", "-")
+            val temporaryChat = json.optBoolean("temporaryChat", true)
+            val sysPrompt = json.optString("sysPrompt", "")
+            val thinkingLevel = json.optString("thinkingLevel", "Default")
+            val temperature = if (json.has("temperature") && !json.isNull("temperature")) json.optDouble("temperature") else Double.NaN
+            val pendingPrompt = json.optString("pendingPrompt", "")
+            val turnsArr = json.optJSONArray("turns") ?: org.json.JSONArray()
+
+            val queryParts = mutableListOf<String>()
+            if (modelSlug.isNotEmpty()) queryParts.add("model=$modelSlug")
+            queryParts.add("temporary=$temporaryChat")
+            val targetUrl = "https://aistudio.google.com/prompts/new_chat?" + queryParts.joinToString("&")
+
+            showStudioLabDialog = false
+            isHomeOverlayOpen = false
+            isTabSwitcherOpen = false
+            val currentIdx = tabs.indexOfFirst { it.id == activeTabId }
+            val insertAt = if (currentIdx >= 0) currentIdx + 1 else tabs.size
+            createNewTab(targetUrl = targetUrl, targetProfileId = profileId, insertAtIndex = insertAt)
+            val newTabId = activeTabId
+            val profName = profiles.find { it.id == profileId }?.name ?: profileId
+            bridge.showToast("Opening AI Studio on $profName...")
+            onResult(true, "Tab opened on $profName; hydrating thread")
+
+            val swapPayload = org.json.JSONObject().apply {
+                put("turns", turnsArr)
+                if (sysPrompt.isNotBlank()) put("sysPrompt", sysPrompt)
+                put("resetWire", true)
+            }.toString()
+            val quotedPending = org.json.JSONObject.quote(pendingPrompt)
+            val quotedThinking = org.json.JSONObject.quote(thinkingLevel)
+            val quotedTemp = if (!temperature.isNaN()) temperature.toString() else "null"
+
+            coroutineScope.launch {
+                val maxTicks = 120 // ~36s max
+                var hydrated = false
+                for (tick in 0 until maxTicks) {
+                    delay(300)
+                    val wv = poolManager.pool[newTabId] ?: break
+                    val readyDeferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    wv.evaluateJavascript(
+                        "(function(){ try { " +
+                        "if (!document.querySelector('textarea[formcontrolname=\"promptText\"], textarea[aria-label=\"Enter a prompt\"], textarea')) return 'NO_TA'; " +
+                        "if (!document.querySelector('ms-chat-session')) return 'NO_CHAT'; " +
+                        "return 'READY'; } catch(e) { return 'ERR'; } })()"
+                    ) { res ->
+                        readyDeferred.complete(res?.replace("\"", "") == "READY")
+                    }
+                    if (!readyDeferred.await()) continue
+
+                    // Give AI Studio a brief beat to settle boot auth/models
+                    delay(900)
+                    val injectDeferred = kotlinx.coroutines.CompletableDeferred<String>()
+                    val combinedScript = AI_STUDIO_THREAD_SWAP_SCRIPT + "\n" +
+                        "(async function(){ " +
+                        "try { " +
+                        "var d = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }; " +
+                        "var wantThink = $quotedThinking; " +
+                        "var wantTemp = $quotedTemp; " +
+                        "if ((wantThink && wantThink !== 'Default') || wantTemp !== null) { " +
+                        "  var tune = document.querySelector('button.runsettings-toggle-button, button[aria-label*=\"run settings\"]'); " +
+                        "  if (tune) { tune.click(); await d(350); } " +
+                        "  if (wantThink && wantThink !== 'Default') { " +
+                        "    var tSel = document.querySelector('ms-thinking-level-setting mat-select, mat-select[aria-label*=\"Thinking\"]'); " +
+                        "    if (tSel && (tSel.textContent||'').toLowerCase().indexOf(wantThink.toLowerCase()) === -1) { " +
+                        "      tSel.click(); await d(280); " +
+                        "      var opts = Array.from(document.querySelectorAll('.mat-mdc-select-panel mat-option, mat-option')); " +
+                        "      var m = opts.find(function(o){ return (o.textContent||'').toLowerCase().indexOf(wantThink.toLowerCase()) !== -1; }); " +
+                        "      if (m) m.click(); else document.body.click(); await d(220); " +
+                        "    } " +
+                        "  } " +
+                        "  if (wantTemp !== null) { " +
+                        "    var tInp = document.querySelector('ms-slider[title=\"Temperature\"] input[role=\"spinbutton\"], input[aria-label=\"Temperature\"]'); " +
+                        "    if (tInp) { " +
+                        "      var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); " +
+                        "      if (desc && desc.set) desc.set.call(tInp, String(wantTemp)); else tInp.value = String(wantTemp); " +
+                        "      tInp.dispatchEvent(new Event('input', {bubbles:true})); " +
+                        "      tInp.dispatchEvent(new Event('change', {bubbles:true})); " +
+                        "      await d(180); " +
+                        "    } " +
+                        "  } " +
+                        "  var closeDrawer = document.querySelector('ms-run-settings button[aria-label=\"Close run settings panel\"], ms-run-settings.expanded button[aria-label*=\"Close\"]'); " +
+                        "  if (closeDrawer) { closeDrawer.click(); await d(220); } " +
+                        "} " +
+                        "var swapRes = window.__omniThreadSwap ? window.__omniThreadSwap.swap($swapPayload) : {ok:false,error:'swap missing'}; " +
+                        "var pend = $quotedPending; " +
+                        "if (pend && window.__omniThreadSwap && window.__omniThreadSwap.prefillPrompt) { " +
+                        "  await d(120); window.__omniThreadSwap.prefillPrompt(pend); " +
+                        "} " +
+                        "return JSON.stringify(swapRes); " +
+                        "} catch(e) { return JSON.stringify({ok:false,error:e.message}); } })()"
+
+                    // Note: async IIFE returns a Promise to evaluateJavascript, so store result in window.__omniLastTabSwap
+                    val wrapped = AI_STUDIO_THREAD_SWAP_SCRIPT + "\n" +
+                        "window.__omniLastTabSwap = null;\n" +
+                        "(async function(){ " +
+                        "try { " +
+                        "var d = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }; " +
+                        "var wantThink = $quotedThinking; " +
+                        "var wantTemp = $quotedTemp; " +
+                        "if ((wantThink && wantThink !== 'Default') || wantTemp !== null) { " +
+                        "  var tune = document.querySelector('button.runsettings-toggle-button, button[aria-label*=\"run settings\"]'); " +
+                        "  if (tune) { tune.click(); await d(380); } " +
+                        "  if (wantThink && wantThink !== 'Default') { " +
+                        "    var tSel = document.querySelector('ms-thinking-level-setting mat-select, mat-select[aria-label*=\"Thinking\"]'); " +
+                        "    if (tSel && (tSel.textContent||'').toLowerCase().indexOf(wantThink.toLowerCase()) === -1) { " +
+                        "      tSel.click(); await d(300); " +
+                        "      var opts = Array.from(document.querySelectorAll('.mat-mdc-select-panel mat-option, mat-option')); " +
+                        "      var m = opts.find(function(o){ return (o.textContent||'').toLowerCase().indexOf(wantThink.toLowerCase()) !== -1; }); " +
+                        "      if (m) m.click(); else document.body.click(); await d(240); " +
+                        "    } " +
+                        "  } " +
+                        "  if (wantTemp !== null) { " +
+                        "    var tInp = document.querySelector('ms-slider[title=\"Temperature\"] input[role=\"spinbutton\"], input[aria-label=\"Temperature\"]'); " +
+                        "    if (tInp) { " +
+                        "      var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); " +
+                        "      if (desc && desc.set) desc.set.call(tInp, String(wantTemp)); else tInp.value = String(wantTemp); " +
+                        "      tInp.dispatchEvent(new Event('input', {bubbles:true})); " +
+                        "      tInp.dispatchEvent(new Event('change', {bubbles:true})); " +
+                        "      await d(200); " +
+                        "    } " +
+                        "  } " +
+                        "  var closeDrawer = document.querySelector('ms-run-settings button[aria-label=\"Close run settings panel\"], ms-run-settings.expanded button[aria-label*=\"Close\"]'); " +
+                        "  if (closeDrawer) { closeDrawer.click(); await d(240); } " +
+                        "} " +
+                        "var swapRes = window.__omniThreadSwap ? window.__omniThreadSwap.swap($swapPayload) : {ok:false,error:'swap missing'}; " +
+                        "var pend = $quotedPending; " +
+                        "if (pend && window.__omniThreadSwap && window.__omniThreadSwap.prefillPrompt) { " +
+                        "  await d(140); window.__omniThreadSwap.prefillPrompt(pend); " +
+                        "} " +
+                        "window.__omniLastTabSwap = JSON.stringify(swapRes); " +
+                        "} catch(e) { window.__omniLastTabSwap = JSON.stringify({ok:false,error:e.message}); } })(); 'STARTED';"
+
+                    wv.evaluateJavascript(wrapped) { injectDeferred.complete(it ?: "") }
+                    injectDeferred.await()
+
+                    var statusJson = ""
+                    for (p in 0 until 25) {
+                        delay(200)
+                        val poll = kotlinx.coroutines.CompletableDeferred<String>()
+                        wv.evaluateJavascript("window.__omniLastTabSwap || ''") { poll.complete(it ?: "") }
+                        val raw = poll.await().trim()
+                        if (raw.isNotEmpty() && raw != "\"\"" && raw != "null") {
+                            statusJson = if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                                try { org.json.JSONObject("{\"s\":$raw}").getString("s") } catch (_: Exception) { raw }
+                            } else raw
+                            break
+                        }
+                    }
+
+                    val ok = try { org.json.JSONObject(statusJson).optBoolean("ok", false) } catch (_: Exception) { false }
+                    val injected = try { org.json.JSONObject(statusJson).optInt("injectedTurns", 0) } catch (_: Exception) { 0 }
+                    if (ok) {
+                        hydrated = true
+                        val tailHint = if (pendingPrompt.isNotBlank()) " • Last message ready to Run" else ""
+                        bridge.showToast("Loaded $injected turn(s) on $profName$tailHint")
+                        bridge.log("SIM_TAB_HYDRATE", "Tab [$newTabId] hydrated: $statusJson")
+                    } else {
+                        bridge.showToast("AI Studio opened, but thread swap failed")
+                        bridge.log("SIM_TAB_HYDRATE_ERR", "Tab [$newTabId] swap failed: $statusJson")
+                    }
+                    break
+                }
+                if (!hydrated) {
+                    bridge.log("SIM_TAB_HYDRATE_WARN", "Visible tab [$newTabId] timed out waiting for AI Studio chat store.")
+                }
+            }
+        } catch (e: Exception) {
+            bridge.log("SIM_TAB_HYDRATE_ERR", "Exception launching visible thread tab: ${e.message}")
+            onResult(false, e.message ?: "Failed opening Studio tab")
+        }
+    }
     fun launchIdeShortcutAsNeighbor(item: ShortcutItem) {
         val currentIdx = tabs.indexOfFirst { it.id == activeTabId }
         val thumb = currentWebView?.captureThumbnail()
