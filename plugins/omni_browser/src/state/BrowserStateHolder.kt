@@ -156,6 +156,16 @@ class BrowserStateHolder(
     var smartNotesMasterPinHash by mutableStateOf<String?>(null)
     val unlockedSmartNoteIds = mutableStateListOf<String>()
     var showStudioLabDialog by mutableStateOf(false)
+    var showExportChatDialog by mutableStateOf(false)
+    var isExportingChat by mutableStateOf(false)
+    var exportChatJson by mutableStateOf("")
+    var exportChatError by mutableStateOf<String?>(null)
+    var exportChatDiagJson by mutableStateOf("")
+    var exportChatIncludeThoughts by mutableStateOf(false)
+    var exportChatTurnCount by mutableIntStateOf(0)
+    var exportChatSkippedThoughts by mutableIntStateOf(0)
+    var exportChatModel by mutableStateOf("")
+    var exportChatTitle by mutableStateOf("")
     var playbooks by mutableStateOf<List<com.omni.plugin.browser.models.StudioPlaybook>>(emptyList())
     val trackedDownloadIds = mutableStateListOf<Long>()
     var activeDownloadsList by mutableStateOf<List<ActiveDownloadItem>>(emptyList())
@@ -169,7 +179,7 @@ class BrowserStateHolder(
     var activeMediaTabId by mutableStateOf<String?>(null)
 
     // Menu Layout State
-    val defaultActiveMenu = listOf("force_dark", "desktop_mode", "boost", "vocab", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
+    val defaultActiveMenu = listOf("force_dark", "desktop_mode", "boost", "vocab", "immersive_mode", "data_saver", "site_cache", "page_zoom", "favorite_tab", "focus_lock", "copy_url", "dom_snapshot", "full_source", "export_chat", "local_ide", "autopilot", "studio_lab", "ai_automator", "smart_notes", "downloads", "recents", "diagnostics", "settings", "exit")
     var activeMenuItems by mutableStateOf(defaultActiveMenu)
     var isDumpingSource by mutableStateOf(false)
     var sourceDumpStatus by mutableStateOf("")
@@ -546,6 +556,17 @@ if ("full_source" in remaining) {
                     updatedList.add(snapIdx + 1, "full_source")
                     remaining.remove("full_source")
                 }
+            }
+            if ("export_chat" in remaining) {
+                val srcIdx = updatedList.indexOf("full_source")
+                val snapIdx = updatedList.indexOf("dom_snapshot")
+                val targetIdx = when {
+                    srcIdx >= 0 -> srcIdx + 1
+                    snapIdx >= 0 -> snapIdx + 1
+                    else -> updatedList.size
+                }
+                updatedList.add(targetIdx, "export_chat")
+                remaining.remove("export_chat")
             }
             activeMenuItems = updatedList + remaining
             if (dedicatedLayout != null) {
@@ -2556,7 +2577,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
         try {
             val pbId = "playbook_thread_architect"
             val existing = playbooks.find { it.id == pbId }
-            if (existing == null || !existing.content.contains("omni-thread-architect-v1")) {
+            if (existing == null || !existing.content.contains("omni-thread-architect-v2")) {
                 val builtIn = com.omni.plugin.browser.models.StudioPlaybook(
                     id = pbId,
                     title = "Thread Architect (SIM Swap)",
@@ -2573,6 +2594,124 @@ poolManager.pool.remove(targetId)?.let { wv ->
         }
     }
 
+    fun exportCurrentAiStudioChat(includeThoughts: Boolean = exportChatIncludeThoughts) {
+        val wv = currentWebView
+        if (wv == null || !currentUrl.contains("aistudio.google.com")) {
+            bridge.showToast("Open an AI Studio chat tab first to export it")
+            return
+        }
+        exportChatIncludeThoughts = includeThoughts
+        exportChatError = null
+        exportChatDiagJson = ""
+        exportChatJson = ""
+        exportChatTitle = pageTitle.ifBlank { "AI Studio Chat" }
+        isExportingChat = true
+        showExportChatDialog = true
+
+        val script = AI_STUDIO_THREAD_SWAP_SCRIPT + "\n" +
+            "(function(){ try { " +
+            "if (!window.__omniThreadSwap || !window.__omniThreadSwap.exportThread) { " +
+            "return JSON.stringify({ok:false,error:'Thread exporter not loaded',diag:{fail:'NO_SWAP_OBJ',url:String(location.href||'')}}); } " +
+            "return JSON.stringify(window.__omniThreadSwap.exportThread({includeThoughts:" + includeThoughts + "})); " +
+            "} catch(e) { return JSON.stringify({ok:false,error:String(e.message||e),diag:{fail:'EVAL_ERR',err:String(e.stack||e).slice(0,500)}}); } })();"
+
+        wv.evaluateJavascript(script) { raw ->
+            isExportingChat = false
+            val decoded = try {
+                if (raw != null && raw.startsWith("\"") && raw.endsWith("\"")) {
+                    org.json.JSONObject("{\"r\":$raw}").getString("r")
+                } else raw ?: ""
+            } catch (_: Exception) {
+                raw ?: ""
+            }
+
+            try {
+                val obj = org.json.JSONObject(decoded)
+                if (obj.optBoolean("ok", false)) {
+                    val model = obj.optString("model", "").removePrefix("models/")
+                    val sysPrompt = obj.optString("sysPrompt", "")
+                    val tempChat = obj.optBoolean("temporaryChat", true)
+                    val turnsArr = obj.optJSONArray("turns") ?: org.json.JSONArray()
+                    val skipped = obj.optInt("skippedThoughts", 0)
+
+                    val portable = org.json.JSONObject().apply {
+                        put("exportedFrom", "aistudio.google.com")
+                        put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
+                        put("title", exportChatTitle)
+                        put("model", model)
+                        put("temporaryChat", tempChat)
+                        if (sysPrompt.isNotBlank()) put("sysPrompt", sysPrompt)
+                        put("turns", turnsArr)
+                    }
+                    exportChatModel = model
+                    exportChatTurnCount = turnsArr.length()
+                    exportChatSkippedThoughts = skipped
+                    exportChatJson = portable.toString(2)
+                    exportChatError = null
+                    bridge.log("AI_EXPORT", "Exported ${turnsArr.length()} turn(s) (includeThoughts=$includeThoughts, skipped=$skipped, model=$model)")
+                } else {
+                    val err = obj.optString("error", "Unknown export error")
+                    val diagObj = obj.optJSONObject("diag")
+                    val diagPretty = diagObj?.toString(2) ?: decoded
+                    exportChatError = err
+                    exportChatDiagJson = diagPretty
+                    bridge.log("AI_EXPORT_DIAG", "EXPORT FAILED -> $err | DIAG=$decoded")
+                }
+            } catch (e: Exception) {
+                exportChatError = "Parse failed: ${e.message}"
+                exportChatDiagJson = decoded
+                bridge.log("AI_EXPORT_DIAG", "EXPORT PARSE FAILED -> ${e.message} | RAW=$decoded")
+            }
+        }
+    }
+
+    fun saveExportedChatToFile() {
+        val payload = exportChatJson
+        if (payload.isBlank()) return
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val filename = "AIStudio_Chat_$timestamp.json"
+        var savedFile: File? = null
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val cv = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/OmniSnapshots")
+                }
+                val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                if (uri != null) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                }
+            } else {
+                val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "OmniSnapshots").apply { mkdirs() }
+                val f = File(dir, filename)
+                f.writeText(payload, Charsets.UTF_8)
+                savedFile = f
+            }
+        } catch (e: Exception) {
+            bridge.log("AI_EXPORT_ERR", "Downloads save failed: ${e.message}")
+        }
+        val internalPath = bridge.saveFile("exports/$filename", payload.toByteArray(Charsets.UTF_8))
+        val notifyTarget = savedFile ?: File(internalPath)
+        refreshCompletedDownloads()
+        if (notifyTarget.exists()) notifyDownloadCompleted(notifyTarget)
+        bridge.showToast("Saved $filename to Downloads/OmniSnapshots")
+    }
+
+    fun openExportedChatInThreadArchitect() {
+        if (exportChatJson.isBlank()) return
+        bridge.copyToClipboard(exportChatJson)
+        showExportChatDialog = false
+        ensureThreadArchitectPlaybookSeeded()
+        val pb = playbooks.find { it.id == "playbook_thread_architect" }
+        if (pb != null) {
+            launchPlaybook(pb)
+            bridge.showToast("Copied JSON! Open JSON tab -> Paste -> Apply")
+        } else {
+            showStudioLabDialog = true
+            bridge.showToast("Copied JSON! Open Thread Architect -> Paste")
+        }
+    }
     fun launchStudioThreadInVisibleTab(payloadJson: String, onResult: (Boolean, String) -> Unit) {
         try {
             val json = org.json.JSONObject(payloadJson)
@@ -3919,6 +4058,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
             isSelectionMode -> { clearSelectionMode(); true }
             showAutoPilotConfirmDialog -> { rejectAutoPilotAction(); true }
             showDownloadBanner -> { showDownloadBanner = false; true }
+            showExportChatDialog -> { showExportChatDialog = false; true }
             showSmartNotesDialog -> { showSmartNotesDialog = false; true }
             showAutomationResultDialog -> { showAutomationResultDialog = false; true }
             showAutomationDialog -> { showAutomationDialog = false; true }
