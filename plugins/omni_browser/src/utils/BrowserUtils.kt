@@ -1999,7 +1999,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
     }
 
     window.__omniThreadSwap = {
-        __v: 3,</find>
+        __v: 3,
         probe: function() {
             var res = locateStore();
             if (!res.store) {
