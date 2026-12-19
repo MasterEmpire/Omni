@@ -1053,7 +1053,7 @@ fun MenuCustomizerDialog(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val candidates = ALL_BROWSER_SLOT_LABELS.filter { (id, _) ->
+                    val candidates = (ALL_BROWSER_SLOT_LABELS + ("export_chat" to "Export Chat")).distinctBy { it.first }.filter { (id, _) ->
                         zone != "GRID" || id != "menu"
                     }
                     items(candidates.size) { idx ->
