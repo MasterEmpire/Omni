@@ -1742,11 +1742,11 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
 
         var bg = null;
-        var entitiesSig = null;
-        var fallbackBg = null;
-        var fallbackEntitiesSig = null;
+        var entityHolders = [];
+        var fallbackHolders = [];
+        var holderObjSeen = new Set();
 
-        for (var si = 0; si < services.length && !bg; si++) {
+        for (var si = 0; si < services.length; si++) {
             var cur = services[si];
             var obj = cur.obj;
             var depth = cur.depth;
@@ -1767,20 +1767,21 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                         try { inner = val(); } catch(_) { continue; }
                         if (inner instanceof Map) {
                             if (inner.has('text-input-chunk-id')) {
-                                bg = obj;
-                                entitiesSig = val;
-                                textInputKeyHits.push(k + ':size=' + inner.size);
-                                break;
-                            } else if (mapSignals.length < 8) {
+                                textInputKeyHits.push(k + ':' + inner.size);
+                                if (!holderObjSeen.has(obj)) {
+                                    holderObjSeen.add(obj);
+                                    entityHolders.push({ obj: obj, entitiesSig: val, key: k });
+                                }
+                            } else if (mapSignals.length < 6) {
                                 var firstVal = null;
                                 try {
                                     var it = inner.values().next();
                                     if (it && !it.done) firstVal = it.value;
                                 } catch(_) {}
-                                mapSignals.push(k + ':size=' + inner.size + (firstVal && typeof firstVal === 'object' ? ':keys=' + Object.keys(firstVal).slice(0, 5).join('|') : ''));
-                                if (!fallbackBg && firstVal && isChunkLikeObject(firstVal)) {
-                                    fallbackBg = obj;
-                                    fallbackEntitiesSig = val;
+                                mapSignals.push(k + ':' + inner.size);
+                                if (firstVal && isChunkLikeObject(firstVal) && !holderObjSeen.has(obj)) {
+                                    holderObjSeen.add(obj);
+                                    fallbackHolders.push({ obj: obj, entitiesSig: val, key: k });
                                 }
                             }
                         }
@@ -1788,7 +1789,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 } else if (val && typeof val === 'object' && depth < 1) {
                     if (val instanceof Map) {
                         if (val.has('text-input-chunk-id')) {
-                            textInputKeyHits.push('RAW_MAP:' + k + ':size=' + val.size);
+                            textInputKeyHits.push('RAW:' + k + ':' + val.size);
                         }
                     } else if (!(val instanceof Set) && !Array.isArray(val)) {
                         addSvc(val, depth + 1);
@@ -1797,29 +1798,133 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             }
         }
 
-        if (!bg && fallbackBg) {
-            bg = fallbackBg;
-            entitiesSig = fallbackEntitiesSig;
+        var candidates = entityHolders.length > 0 ? entityHolders : fallbackHolders;
+
+        function findColOn(holderObj) {
+            var hKeys;
+            try { hKeys = Object.keys(holderObj); } catch(_) { return null; }
+            var passSys = null;
+            var passZd = null;
+            var passModel = null;
+            for (var i = 0; i < hKeys.length; i++) {
+                var hk = hKeys[i];
+                var hv;
+                try { hv = holderObj[hk]; } catch(_) { continue; }
+                if (!isWritableSignal(hv)) continue;
+                var arr;
+                try { arr = hv(); } catch(_) { continue; }
+                if (!Array.isArray(arr) || arr.length === 0 || arr.length > 4) continue;
+                var c0 = arr[0];
+                if (!c0 || typeof c0 !== 'object' || Array.isArray(c0) || c0 instanceof Map || c0 instanceof Set || c0 instanceof Node) continue;
+                if (!passSys && typeof c0.systemInstructions === 'function') passSys = { col: c0, acKey: hk, via: 'sys' };
+                if (!passZd && typeof c0.zd === 'function') passZd = { col: c0, acKey: hk, via: 'zd' };
+                if (!passModel) {
+                    var c0Keys;
+                    try { c0Keys = Object.keys(c0); } catch(_) { continue; }
+                    var hasArrSig = false;
+                    var hasModelObj = false;
+                    for (var j = 0; j < c0Keys.length; j++) {
+                        var cv;
+                        try { cv = c0[c0Keys[j]]; } catch(_) { continue; }
+                        if (isWritableSignal(cv)) {
+                            try { if (Array.isArray(cv())) hasArrSig = true; } catch(_) {}
+                        } else if (cv && typeof cv === 'object' && typeof cv.model === 'function') {
+                            hasModelObj = true;
+                        }
+                    }
+                    if (hasArrSig && hasModelObj) passModel = { col: c0, acKey: hk, via: 'model' };
+                }
+            }
+            return passSys || passZd || passModel;
+        }
+
+        function findZdOn(colObj, entMap) {
+            if (isWritableSignal(colObj.zd)) {
+                try { if (Array.isArray(colObj.zd())) return { sig: colObj.zd, key: 'zd' }; } catch(_) {}
+            }
+            var cKeys;
+            try { cKeys = Object.keys(colObj); } catch(_) { return null; }
+            var emptyArrSig = null;
+            for (var i = 0; i < cKeys.length; i++) {
+                var ck = cKeys[i];
+                var cs;
+                try { cs = colObj[ck]; } catch(_) { continue; }
+                if (!isWritableSignal(cs)) continue;
+                var cv;
+                try { cv = cs(); } catch(_) { continue; }
+                if (Array.isArray(cv)) {
+                    if (cv.length > 0 && typeof cv[0] === 'string' && entMap.has(cv[0])) {
+                        return { sig: cs, key: ck };
+                    }
+                    if (cv.length === 0 && !emptyArrSig) {
+                        emptyArrSig = { sig: cs, key: ck };
+                    }
+                }
+            }
+            return emptyArrSig;
+        }
+
+        var chosen = null;
+        var hitDetails = [];
+        for (var ci = 0; ci < candidates.length; ci++) {
+            var cand = candidates[ci];
+            var colMatch = findColOn(cand.obj);
+            var entMapCheck;
+            try { entMapCheck = cand.entitiesSig(); } catch(_) { entMapCheck = new Map(); }
+            if (colMatch) {
+                var zdMatch = findZdOn(colMatch.col, entMapCheck);
+                if (zdMatch) {
+                    chosen = { cand: cand, col: colMatch.col, acKey: colMatch.acKey, zdSig: zdMatch.sig, zdKey: zdMatch.key, entMap: entMapCheck };
+                    break;
+                }
+            }
+            if (hitDetails.length < 4) {
+                var arrSigs = [];
+                var candKeys = [];
+                try { candKeys = Object.keys(cand.obj); } catch(_) {}
+                for (var ak = 0; ak < candKeys.length; ak++) {
+                    var av;
+                    try { av = cand.obj[candKeys[ak]]; } catch(_) { continue; }
+                    if (isWritableSignal(av)) {
+                        try {
+                            var vv = av();
+                            if (Array.isArray(vv)) {
+                                var fType = vv.length > 0 ? (typeof vv[0] === 'object' && vv[0] ? 'obj(' + Object.keys(vv[0]).slice(0, 6).join(',') + ')' : typeof vv[0]) : 'empty';
+                                arrSigs.push(candKeys[ak] + '[' + vv.length + ':' + fType + ']');
+                            }
+                        } catch(_) {}
+                    }
+                }
+                hitDetails.push({
+                    entKey: cand.key,
+                    keys: candKeys.slice(0, 28),
+                    arrSigs: arrSigs,
+                    colKeys: colMatch ? Object.keys(colMatch.col).slice(0, 20) : null
+                });
+            }
         }
 
         var diag = {
-            lViewStats: window.__omniLViewStats || null,
-            lvCount: lvList.length,
+            fail: chosen ? 'OK' : (candidates.length === 0 ? 'NO_BG' : 'NO_COL_OR_ZD'),
+            hits: candidates.length,
+            hitDetails: hitDetails,
+            textHits: textInputKeyHits,
             injectors: injectorsFound,
             services: seenSvc.size,
-            bgFound: !!bg,
-            textHits: textInputKeyHits,
-            mapSigs: mapSignals,
-            sigKeys: sigKeysSample,
-            url: String(location.href || '').slice(0, 80),
-            msTags: seedInfo.msTags
+            lvCount: lvList.length,
+            lViewStats: window.__omniLViewStats || null
         };
 
-        if (!bg || !entitiesSig) {
+        if (!chosen) {
             return { store: null, diag: diag };
         }
 
-        var entMap = entitiesSig();
+        var bg = chosen.cand.obj;
+        var entitiesSig = chosen.cand.entitiesSig;
+        var col = chosen.col;
+        var zdSig = chosen.zdSig;
+        var entMap = chosen.entMap;
+
         var tpl = entMap.get('text-input-chunk-id');
         if (!tpl) {
             try {
@@ -1835,60 +1940,6 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                     break;
                 }
             }
-        }
-
-        var col = null;
-        var bgKeys = Object.keys(bg);
-        for (var bIdx = 0; bIdx < bgKeys.length; bIdx++) {
-            var bv = bg[bgKeys[bIdx]];
-            if (isWritableSignal(bv)) {
-                try {
-                    var arr = bv();
-                    if (Array.isArray(arr) && arr[0] && typeof arr[0] === 'object' && typeof arr[0].systemInstructions === 'function') {
-                        col = arr[0];
-                        break;
-                    }
-                } catch(_) {}
-            }
-        }
-        if (!col) {
-            for (var b2 = 0; b2 < bgKeys.length; b2++) {
-                var bv2 = bg[bgKeys[b2]];
-                if (isWritableSignal(bv2)) {
-                    try {
-                        var arr2 = bv2();
-                        if (Array.isArray(arr2) && arr2.length > 0 && arr2[0] && typeof arr2[0] === 'object' && typeof arr2[0].zd === 'function') {
-                            col = arr2[0];
-                            break;
-                        }
-                    } catch(_) {}
-                }
-            }
-        }
-        if (!col) {
-            diag.bgKeys = bgKeys.slice(0, 25);
-            return { store: null, diag: diag };
-        }
-
-        var zdSig = (isWritableSignal(col.zd) && Array.isArray(col.zd())) ? col.zd : null;
-        if (!zdSig) {
-            var cKeys = Object.keys(col);
-            for (var cIdx = 0; cIdx < cKeys.length; cIdx++) {
-                var cs = col[cKeys[cIdx]];
-                if (isWritableSignal(cs)) {
-                    try {
-                        var cv = cs();
-                        if (Array.isArray(cv) && (cv.length === 0 || entMap.has(cv[0]))) {
-                            zdSig = cs;
-                            break;
-                        }
-                    } catch(_) {}
-                }
-            }
-        }
-        if (!zdSig) {
-            diag.colKeys = Object.keys(col).slice(0, 25);
-            return { store: null, diag: diag };
         }
 
         var virginReset = [];
