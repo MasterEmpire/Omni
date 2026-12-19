@@ -40,7 +40,13 @@ class OmniStudioLabBridge(
     private var savedSystemBrightnessMode: Int? = null
     private var dimmerStatusTextView: android.widget.TextView? = null
     private var lastDimmerTapMs: Long = 0L
+    companion object {
+        @Volatile
+        var onOpenStudioThreadHandler: ((payloadJson: String, onResult: (Boolean, String) -> Unit) -> Unit)? = null
+    }
+
     private val activeInputCallbacks = java.util.concurrent.ConcurrentHashMap<String, (String) -> Unit>()
+
 
     @JavascriptInterface
     fun pythonProvideInput(callId: String, value: String) {
@@ -419,6 +425,14 @@ class OmniStudioLabBridge(
                 val resolvedId = resolveProfileId(rawProfile)
                 val model = json.optString("model", "")
                 val tempChat: Boolean? = if (json.has("temporaryChat") && !json.isNull("temporaryChat")) json.optBoolean("temporaryChat") else null
+                val bypassHealth = json.optBoolean("bypassHealthGuard", false)
+                if (!bypassHealth) {
+                    val blockMsg = automator.checkProfileHealthBlock(resolvedId)
+                    if (blockMsg != null) {
+                        reject(callId, blockMsg)
+                        return@post
+                    }
+                }
                 automator.createSession(resolvedId, model, tempChat) { sessionId, err ->
                     if (sessionId != null) {
                         val res = JSONObject().apply {
@@ -492,8 +506,14 @@ class OmniStudioLabBridge(
                 val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
                 val includeBase64 = json.optBoolean("includeBase64", false)
                 val releaseImageMemory = json.optBoolean("releaseImageMemory", true)
+                val safePacing = json.optBoolean("safePacing", true)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
-                bridge.log("LAB_TURN_START", "callId=$callId session=$sessionId label='$label' promptLen=${prompt.length} attach=${attachments.size} saveImages=$saveImages")
+                val targetSession = automator.sessions[sessionId]
+                val lastMs = if (targetSession != null) maxOf(targetSession.lastSwapAtMs, targetSession.lastTurnCompletedAtMs) else 0L
+                val minGapMs = if (safePacing && lastMs > 0L) (1200L..2200L).random() else 0L
+                val elapsedMs = if (lastMs > 0L) (System.currentTimeMillis() - lastMs) else Long.MAX_VALUE
+                val startTurn = {
+                    bridge.log("LAB_TURN_START", "callId=$callId session=$sessionId label='$label' promptLen=${prompt.length} attach=${attachments.size} saveImages=$saveImages")
 
                 automator.executeSessionTurn(
                     sessionId = sessionId,
@@ -553,6 +573,14 @@ class OmniStudioLabBridge(
                         reject(callId, err)
                     }
                 )
+                }
+                if (safePacing && lastMs > 0L && elapsedMs < minGapMs) {
+                    val waitMs = minGapMs - elapsedMs
+                    bridge.log("SIM_PACING", "[$sessionId] Pacing turn by ${waitMs}ms")
+                    mainHandler.postDelayed({ startTurn() }, waitMs)
+                } else {
+                    startTurn()
+                }
             } catch (e: Exception) {
                 reject(callId, "Turn execution error: ${e.message}")
             }
@@ -572,6 +600,75 @@ class OmniStudioLabBridge(
             automator.newChatSession(sessionId) { success, err ->
                 if (success) resolve(callId, "Ready")
                 else reject(callId, err ?: "Failed resetting AI Studio session")
+            }
+        }
+    }
+    @JavascriptInterface
+    fun studioSwapThreadSession(callId: String, sessionId: String, payloadJson: String) {
+        mainHandler.post {
+            try {
+                val json = JSONObject(payloadJson)
+                val safePacing = json.optBoolean("safePacing", true)
+                automator.swapThreadSession(sessionId, payloadJson, safePacing) { ok, infoJson ->
+                    try {
+                        val parsed = JSONObject(infoJson)
+                        if (ok) resolve(callId, parsed)
+                        else reject(callId, parsed.optString("error", "Thread swap failed"))
+                    } catch (_: Exception) {
+                        if (ok) resolve(callId, infoJson) else reject(callId, infoJson)
+                    }
+                }
+            } catch (e: Exception) {
+                reject(callId, "Invalid swap payload: ${e.message}")
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun studioExportThreadSession(callId: String, sessionId: String) {
+        mainHandler.post {
+            automator.exportThreadSession(sessionId) { ok, infoJson ->
+                try {
+                    val parsed = JSONObject(infoJson)
+                    if (ok) resolve(callId, parsed)
+                    else reject(callId, parsed.optString("error", "Thread export failed"))
+                } catch (_: Exception) {
+                    if (ok) resolve(callId, infoJson) else reject(callId, infoJson)
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun studioOpenThreadInTab(callId: String, payloadJson: String) {
+        mainHandler.post {
+            try {
+                val json = JSONObject(payloadJson)
+                val rawProf = json.optString("profile", json.optString("profileId", "default")).ifEmpty { "default" }
+                val resolvedId = resolveProfileId(rawProf)
+                val bypassHealth = json.optBoolean("bypassHealthGuard", false)
+                if (!bypassHealth) {
+                    val blockMsg = automator.checkProfileHealthBlock(resolvedId)
+                    if (blockMsg != null) {
+                        reject(callId, blockMsg)
+                        return@post
+                    }
+                }
+                json.put("profile", resolvedId)
+                val handler = onOpenStudioThreadHandler
+                if (handler == null) {
+                    reject(callId, "Visible Studio tab launcher is not attached")
+                    return@post
+                }
+                handler(json.toString()) { ok, msg ->
+                    if (ok) resolve(callId, JSONObject().apply {
+                        put("ok", true)
+                        put("profileId", resolvedId)
+                        put("message", msg)
+                    }) else reject(callId, msg)
+                }
+            } catch (e: Exception) {
+                reject(callId, "Open tab error: ${e.message}")
             }
         }
     }
