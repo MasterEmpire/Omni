@@ -945,7 +945,7 @@ val DEFAULT_PYTHON_LAB_HTML = """
 """.trimIndent()
 
 val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
-<!-- omni-thread-architect-v2 --></find>
+<!-- omni-thread-architect-v2 -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
