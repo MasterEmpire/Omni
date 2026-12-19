@@ -942,7 +942,7 @@ val DEFAULT_PYTHON_LAB_HTML = """
 """.trimIndent()
 
 val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
-<!-- omni-thread-architect-v1 -->
+<!-- omni-thread-architect-v2 --></find>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1280,9 +1280,11 @@ val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
                 function normalizeTurns(list) {
                     var out = [];
                     var sysAccum = [];
+                    var skippedThoughts = 0;
                     for (var i = 0; i < list.length; i++) {
                         var item = list[i];
                         if (!item) continue;
+                        if (item.thought === true) { skippedThoughts++; continue; }
                         var role = String(item.role || 'user').toLowerCase();
                         var txt = (typeof item.text === 'string') ? item.text : (Array.isArray(item.parts) ? extractPartsText(item.parts) : (typeof item.content === 'string' ? item.content : ''));
                         if (!txt.trim()) continue;
@@ -1292,12 +1294,13 @@ val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
                             out.push({ role: (role === 'model' || role === 'assistant') ? 'model' : 'user', text: txt });
                         }
                     }
-                    return { turns: out, sys: sysAccum.join('\n\n') };
+                    return { turns: out, sys: sysAccum.join('\n\n'), skippedThoughts: skippedThoughts };
                 }
 
                 if (Array.isArray(data)) {
                     var normArr = normalizeTurns(data);
                     result.turns = normArr.turns;
+                    result.skippedThoughts = normArr.skippedThoughts;
                     if (normArr.sys) result.sysPrompt = normArr.sys;
                     return result;
                 }
@@ -1317,6 +1320,7 @@ val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
                 var listSrc = Array.isArray(data.turns) ? data.turns : (Array.isArray(data.contents) ? data.contents : (Array.isArray(data.messages) ? data.messages : []));
                 var norm = normalizeTurns(listSrc);
                 result.turns = norm.turns;
+                result.skippedThoughts = norm.skippedThoughts;
                 if (!result.sysPrompt && norm.sys) result.sysPrompt = norm.sys;
                 return result;
             }
@@ -1413,7 +1417,8 @@ val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
                 try {
                     var parsed = parseAnyThreadJson(el('json-editor').value);
                     applyConfig(parsed);
-                    el('json-status').innerText = '✅ Imported ' + parsed.turns.length + ' turn(s) into Builder!';
+                    var thoughtNote = parsed.skippedThoughts > 0 ? (' (skipped ' + parsed.skippedThoughts + ' thinking turn(s))') : '';
+                    el('json-status').innerText = '✅ Imported ' + parsed.turns.length + ' turn(s) into Builder!' + thoughtNote;
                     el('json-status').className = 'text-[11px] text-[#3FB950]';
                     toast('Imported ' + parsed.turns.length + ' turn(s)');
                 } catch(e) {
