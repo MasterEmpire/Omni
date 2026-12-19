@@ -582,6 +582,47 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
     window.__omniWireHooked = true;
 
     var turnCounter = 0;
+    // Brief document-start capture for Angular Ivy numeric __ngContext__ -> LView registry
+    try {
+        var curHref = (window.location && window.location.href) ? window.location.href : '';
+        if (curHref.indexOf('bscframe') === -1 && typeof Map !== 'undefined' && Map.prototype && !Map.prototype.set.__omniLViewHooked) {
+            var origMapSet = Map.prototype.set;
+            var lViewById = window.__omniLViewById = window.__omniLViewById || Object.create(null);
+            var lViewMaps = window.__omniLViewMaps = window.__omniLViewMaps || [];
+            var lViewStats = window.__omniLViewStats = window.__omniLViewStats || { captured: 0, maps: 0, unhooked: false };
+            var hookedMapSet = function set(k, v) {
+                try {
+                    if (typeof k === 'number' && k >= 0 && k < 100000 && Array.isArray(v) && v.length >= 15) {
+                        if (lViewById[k] !== v) {
+                            lViewById[k] = v;
+                            lViewStats.captured++;
+                        }
+                        if (lViewMaps.indexOf(this) === -1 && lViewMaps.length < 12) {
+                            lViewMaps.push(this);
+                            lViewStats.maps++;
+                        }
+                    }
+                } catch(_) {}
+                return origMapSet.call(this, k, v);
+            };
+            hookedMapSet.__omniLViewHooked = true;
+            try {
+                Object.defineProperty(hookedMapSet, 'toString', {
+                    value: function() { return 'function set() { [native code] }'; },
+                    configurable: true
+                });
+            } catch(_) {}
+            Map.prototype.set = hookedMapSet;
+            window.__omniUnhookLView = function() {
+                if (lViewStats.unhooked) return;
+                lViewStats.unhooked = true;
+                try { Map.prototype.set = origMapSet; } catch(_) {}
+            };
+            setTimeout(function() {
+                if (window.__omniUnhookLView) window.__omniUnhookLView();
+            }, 30000);
+        }
+    } catch(_) {}
     var activeTurnToken = 0;
     var streamsById = {};
     var streamsByTurn = {};
@@ -1611,12 +1652,15 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         var sigKeysSample = [];
         var ctxHits = 0;
 
-        function pushObj(o, d) {
+        var lViewById = window.__omniLViewById || null;
+
+        function pushObj(o, d, front) {
             if (!o || typeof o !== 'object' || seen.has(o)) return;
             if (o instanceof Node || o === window || o === document) return;
-            if (seen.size >= 1600) return;
+            if (seen.size >= 4000) return;
             seen.add(o);
-            queue.push({ obj: o, depth: d });
+            if (front) queue.unshift({ obj: o, depth: d });
+            else queue.push({ obj: o, depth: d });
         }
 
         for (var i = 0; i < seedInfo.els.length; i++) {
@@ -1627,9 +1671,18 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             if (ctx === undefined || ctx === null) continue;
             ctxHits++;
             if (Array.isArray(ctx)) {
-                pushObj(ctx, 0);
+                pushObj(ctx, 0, false);
             } else if (typeof ctx === 'object' && Array.isArray(ctx.lView)) {
-                pushObj(ctx.lView, 0);
+                pushObj(ctx.lView, 0, false);
+            } else if (typeof ctx === 'number' && lViewById && lViewById[ctx]) {
+                pushObj(lViewById[ctx], 0, false);
+            }
+        }
+
+        if (lViewById) {
+            var lvKeys = Object.keys(lViewById);
+            for (var lvi = 0; lvi < lvKeys.length; lvi++) {
+                pushObj(lViewById[lvKeys[lvi]], 0, false);
             }
         }
 
@@ -1654,13 +1707,13 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 continue;
             }
 
-            // Inspect Angular R3Injector.records Map where root singletons live
+            // Inspect Angular R3Injector.records Map where root singletons live (prioritized)
             if (obj.records instanceof Map) {
                 injectorsFound++;
                 try {
                     obj.records.forEach(function(rec) {
                         if (rec && rec.value && typeof rec.value === 'object' && rec.value !== rec) {
-                            pushObj(rec.value, depth + 1);
+                            pushObj(rec.value, depth + 1, true);
                         }
                     });
                 } catch(_) {}
@@ -1723,6 +1776,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             url: String(location.href || '').slice(0, 90),
             ctxTypes: seedInfo.ctxTypes,
             ctxHits: ctxHits,
+            lViewStats: window.__omniLViewStats || null,
             visited: seen.size,
             injectors: injectorsFound,
             textHits: textInputKeyHits,
@@ -1832,6 +1886,9 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         state.entitiesSig = entitiesSig;
         state.zdSig = zdSig;
         state.virginResetSignals = virginReset;
+        if (window.__omniUnhookLView) {
+            try { window.__omniUnhookLView(); } catch(_) {}
+        }
         return { store: state, diag: diag };
     }
 
