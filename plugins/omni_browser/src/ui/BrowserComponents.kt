@@ -545,6 +545,14 @@ fun NavSlotGlyph(
                     }
                 }
             }
+            "export_chat" -> {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = "Export Chat",
+                    tint = tintColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             else -> {
                 Icon(
                     imageVector = getBrowserIconForSlot(
@@ -999,6 +1007,7 @@ fun BrowserMenuOverlay(
     onCopyCleanUrl: () -> Unit,
     onCaptureDomSnapshot: () -> Unit,
     onCaptureFullSource: () -> Unit = {},
+    onExportChat: () -> Unit = {},
     onOpenLocalIde: () -> Unit,
     onOpenAutomation: () -> Unit,
     onOpenSmartNotes: () -> Unit,
@@ -1064,6 +1073,7 @@ fun BrowserMenuOverlay(
         "favorite_tab" -> if (isCurrentTabFavorite) Color(0xFFFFD600) else null
         "focus_lock" -> if (isFocusLockActive) Color(0xFFF85149) else null
         "full_source" -> Color(0xFF81C995)
+        "export_chat" -> Color(0xFF00E5FF)
         "local_ide" -> Color(0xFF58A6FF)
         "autopilot" -> if (isLiveAutoPilotEnabled) Color(0xFF00E5FF) else null
         "studio_lab" -> Color(0xFF00E5FF)
@@ -1097,6 +1107,7 @@ fun BrowserMenuOverlay(
         "copy_url" -> "Copy URL"
         "dom_snapshot" -> "DOM Dump"
         "full_source" -> "Web Source"
+        "export_chat" -> "Export Chat"
         "local_ide" -> "Local IDE"
         "autopilot" -> if (isLiveAutoPilotEnabled) "Auto-Pilot ON" else "Auto-Pilot"
         "studio_lab" -> "Studio Lab"
@@ -1133,6 +1144,7 @@ fun BrowserMenuOverlay(
             "copy_url" -> onCopyCleanUrl()
             "dom_snapshot" -> onCaptureDomSnapshot()
             "full_source" -> onCaptureFullSource()
+            "export_chat" -> onExportChat()
             "local_ide" -> onOpenLocalIde()
             "autopilot" -> onToggleLiveAutoPilot()
             "studio_lab" -> onOpenStudioLab()
@@ -1293,12 +1305,16 @@ fun BrowserMenuOverlay(
                                             } else {
                                                 val accent = getGridTileColor(itemId)
                                                 val label = getGridTileLabel(itemId)
-                                                val iconVec = getBrowserIconForSlot(
-                                                    id = itemId,
-                                                    forceDark = forceDarkWebPages,
-                                                    dataSaverMode = dataSaverMode,
-                                                    isFav = isCurrentTabFavorite
-                                                )
+                                                val iconVec = if (itemId == "export_chat") {
+                                                    Icons.Default.Share
+                                                } else {
+                                                    getBrowserIconForSlot(
+                                                        id = itemId,
+                                                        forceDark = forceDarkWebPages,
+                                                        dataSaverMode = dataSaverMode,
+                                                        isFav = isCurrentTabFavorite
+                                                    )
+                                                }
                                                 val isActiveHighlight = accent != null
                                                 Column(
                                                     horizontalAlignment = Alignment.CenterHorizontally,
