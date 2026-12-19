@@ -506,10 +506,11 @@ class OmniStudioLabBridge(
                 val saveDir = json.optString("saveDir", "Images").ifBlank { "Images" }
                 val includeBase64 = json.optBoolean("includeBase64", false)
                 val releaseImageMemory = json.optBoolean("releaseImageMemory", true)
+                val instantMode = json.optBoolean("instantMode", false)
                 val safePacing = json.optBoolean("safePacing", true)
                 val attachments = parseAttachmentsFromJson(json.optJSONArray("attachments"))
                 val targetSession = automator.sessions[sessionId]
-                val lastMs = if (targetSession != null) maxOf(targetSession.lastSwapAtMs, targetSession.lastTurnCompletedAtMs) else 0L
+                val lastMs = targetSession?.lastTurnCompletedAtMs ?: 0L
                 val minGapMs = if (safePacing && lastMs > 0L) (1200L..2200L).random() else 0L
                 val elapsedMs = if (lastMs > 0L) (System.currentTimeMillis() - lastMs) else Long.MAX_VALUE
                 val startTurn = {
@@ -548,6 +549,7 @@ class OmniStudioLabBridge(
                     saveDir = saveDir,
                     includeBase64 = includeBase64,
                     releaseImageMemory = releaseImageMemory,
+                    instantMode = instantMode,
                     onCompleteWithImages = { thoughts, output, finishReason, truncated, telemetryJson, images ->
                         val chatUrl = automator.getSessionUrl(sessionId)
                         val profId = automator.sessions[sessionId]?.profileId ?: ""
@@ -632,6 +634,20 @@ class OmniStudioLabBridge(
                     val parsed = JSONObject(infoJson)
                     if (ok) resolve(callId, parsed)
                     else reject(callId, parsed.optString("error", "Thread export failed"))
+                } catch (_: Exception) {
+                    if (ok) resolve(callId, infoJson) else reject(callId, infoJson)
+                }
+            }
+        }
+    }
+    @JavascriptInterface
+    fun studioSetSystemPromptSession(callId: String, sessionId: String, sysPrompt: String) {
+        mainHandler.post {
+            automator.setSystemPromptSession(sessionId, sysPrompt) { ok, infoJson ->
+                try {
+                    val parsed = JSONObject(infoJson)
+                    if (ok) resolve(callId, parsed)
+                    else reject(callId, parsed.optString("error", "Set system prompt failed"))
                 } catch (_: Exception) {
                     if (ok) resolve(callId, infoJson) else reject(callId, infoJson)
                 }
