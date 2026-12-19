@@ -97,6 +97,12 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
                         send: function(turnOpts, onProgress) {
                             return rpcCall('studioSendSessionTurn', [sId, JSON.stringify(turnOpts || {})], onProgress);
                         },
+                        swapThread: function(swapOpts) {
+                            return rpcCall('studioSwapThreadSession', [sId, JSON.stringify(swapOpts || {})]);
+                        },
+                        exportThread: function() {
+                            return rpcCall('studioExportThreadSession', [sId]);
+                        },
                         newChat: function() {
                             return rpcCall('studioNewChatSession', [sId]);
                         },
@@ -120,6 +126,10 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
             },
             close: function() {
                 if (window.__OmniStudioLabBridge) window.__OmniStudioLabBridge.studioClose();
+            }
+,
+            openVisibleTab: function(opts) {
+                return rpcCall('studioOpenThreadInTab', [JSON.stringify(opts || {})]);
             }
         },
         chatgpt: {
@@ -931,6 +941,758 @@ val DEFAULT_PYTHON_LAB_HTML = """
 </html>
 """.trimIndent()
 
+val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
+<!-- omni-thread-architect-v1 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Thread Architect</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0D1117; color: #E8EAED; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-thumb { background: #30363D; border-radius: 3px; }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden text-xs">
+    <header class="flex items-center justify-between px-3 h-11 bg-[#161B22] border-b border-[#30363D] shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+            <span class="text-base">🧩</span>
+            <span class="font-bold text-sm text-[#00E5FF] truncate">Thread Architect</span>
+            <span id="status-pill" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#21262D] text-[#8B949E] border border-[#30363D] shrink-0">Idle</span>
+        </div>
+        <span id="session-badge" class="text-[10px] text-[#8B949E] mono truncate max-w-[110px]">No session</span>
+    </header>
+
+    <nav class="flex bg-[#161B22] border-b border-[#30363D] shrink-0">
+        <button data-tab="builder" class="tab-btn flex-1 py-2 font-bold text-[#00E5FF] border-b-2 border-[#00E5FF]">Builder</button>
+        <button data-tab="json" class="tab-btn flex-1 py-2 font-semibold text-[#8B949E]">JSON</button>
+        <button data-tab="chat" class="tab-btn flex-1 py-2 font-semibold text-[#8B949E]">Chat</button>
+        <button data-tab="presets" class="tab-btn flex-1 py-2 font-semibold text-[#8B949E]">Presets</button>
+    </nav>
+
+    <main class="flex-1 overflow-y-auto relative">
+        <!-- BUILDER TAB -->
+        <section id="tab-builder" class="tab-panel p-3 pb-24 space-y-3">
+            <div class="rounded-xl bg-[#161B22] border border-[#30363D] overflow-hidden">
+                <button id="btn-toggle-cfg" class="w-full flex items-center justify-between px-3 py-2.5 text-left font-bold text-[#E8EAED]">
+                    <span>⚙️ Session & Model Parameters</span>
+                    <span id="cfg-arrow" class="text-[#8B949E]">▼</span>
+                </button>
+                <div id="cfg-body" class="p-3 pt-0 space-y-2.5 border-t border-[#21262D]">
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="text-[10px] font-bold uppercase text-[#8AB4F8]">Preferred Profile</label>
+                            <button id="btn-refresh-profiles" class="text-[10px] text-[#00E5FF]">↻ Refresh</button>
+                        </div>
+                        <div id="profile-list" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-[#8AB4F8] mb-1">Model</label>
+                            <select id="cfg-model-preset" class="w-full px-2 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs outline-none">
+                                <option value="">Default (Studio)</option>
+                                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                                <option value="gemini-3-flash-preview">gemini-3-flash-preview</option>
+                                <option value="gemini-3-pro-preview">gemini-3-pro-preview</option>
+                                <option value="custom">Custom slug...</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-[#8AB4F8] mb-1">Thinking</label>
+                            <select id="cfg-thinking" class="w-full px-2 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs outline-none">
+                                <option value="Default">Default</option>
+                                <option value="High">High</option>
+                                <option value="Low">Low</option>
+                                <option value="Minimal">Minimal</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="custom-model-wrap" class="hidden">
+                        <input id="cfg-model-custom" type="text" placeholder="e.g. gemini-2.5-flash-preview" class="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs mono outline-none">
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 items-center">
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase text-[#8AB4F8] mb-1">Temperature (Optional)</label>
+                            <input id="cfg-temp" type="number" step="0.1" min="0" max="2" placeholder="Default" class="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs outline-none">
+                        </div>
+                        <div class="space-y-1.5 pt-3">
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input id="cfg-temp-chat" type="checkbox" checked class="accent-[#00E5FF]">
+                                <span class="font-semibold text-[#C9D1D9]">Temporary Chat</span>
+                            </label>
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input id="cfg-safe-pacing" type="checkbox" checked class="accent-[#3FB950]">
+                                <span class="font-semibold text-[#3FB950]">Safe Pacing Guard</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-[10px] font-bold uppercase text-[#8AB4F8] mb-1">System Title (Optional)</label>
+                        <input id="cfg-sys-title" type="text" placeholder="e.g. Kotlin Debugger" class="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-bold uppercase text-[#8AB4F8] mb-1">System Prompt (Optional)</label>
+                        <textarea id="cfg-sys-prompt" rows="2" placeholder="Optional instructions injected cleanly with your thread..." class="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs outline-none"></textarea>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between">
+                <div class="font-bold text-[#E8EAED]">Synthetic Turns (<span id="turn-count">0</span>)</div>
+                <div class="flex items-center gap-1">
+                    <button id="btn-add-user" class="px-2 py-1 rounded-lg bg-[#1F6FEB]/25 border border-[#58A6FF]/50 text-[#8AB4F8] font-bold">+ User</button>
+                    <button id="btn-add-model" class="px-2 py-1 rounded-lg bg-[#238636]/25 border border-[#3FB950]/50 text-[#7EE787] font-bold">+ Model</button>
+                    <button id="btn-add-pair" class="px-2 py-1 rounded-lg bg-[#21262D] border border-[#30363D] text-[#E8EAED] font-semibold">+ Pair</button>
+                    <button id="btn-clear-turns" class="px-2 py-1 rounded-lg bg-[#DA3633]/20 text-[#F85149] font-semibold">Clear</button>
+                </div>
+            </div>
+
+            <div id="turns-container" class="space-y-2"></div>
+
+            <p class="text-[10px] text-[#8B949E] leading-4">
+                Tip: If your thread ends with a <b>User</b> message, <b>Open in Studio</b> loads the earlier history and leaves that last message inside the prompt box ready for you to hit Run.
+            </p>
+        </section>
+
+        <!-- JSON TAB -->
+        <section id="tab-json" class="tab-panel hidden p-3 space-y-2.5">
+            <div class="text-[11px] text-[#8B949E]">
+                Accepts full Thread Architect JSON, a simple <b>[{role, text}]</b> array, or official Gemini API <b>{contents: [{role, parts:[{text}]}]}</b> JSON.
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+                <button id="btn-json-paste" class="px-2.5 py-1.5 rounded-lg bg-[#21262D] border border-[#30363D] text-[#00E5FF] font-bold">📋 Paste</button>
+                <button id="btn-json-apply" class="px-2.5 py-1.5 rounded-lg bg-[#238636] text-white font-bold">⬇ Apply to Builder</button>
+                <button id="btn-json-from-builder" class="px-2.5 py-1.5 rounded-lg bg-[#1F6FEB] text-white font-bold">⬆ Load Builder</button>
+                <button id="btn-json-copy" class="px-2.5 py-1.5 rounded-lg bg-[#21262D] border border-[#30363D] text-[#C9D1D9] font-semibold">📄 Copy</button>
+            </div>
+            <textarea id="json-editor" spellcheck="false" rows="18" class="w-full p-2.5 rounded-xl bg-[#010409] border border-[#30363D] focus:border-[#00E5FF] mono text-[11px] text-[#C9D1D9] outline-none leading-4" placeholder='{"model":"gemini-2.5-flash","temporaryChat":true,"sysPrompt":"You are concise.","turns":[{"role":"user","text":"Hi"},{"role":"model","text":"Hello!"}]}'></textarea>
+            <div id="json-status" class="text-[11px] text-[#8B949E]"></div>
+        </section>
+
+        <!-- CHAT TAB -->
+        <section id="tab-chat" class="tab-panel hidden flex flex-col h-full">
+            <div class="flex items-center gap-1.5 px-3 py-2 bg-[#161B22] border-b border-[#21262D] overflow-x-auto shrink-0">
+                <button id="btn-chat-swap" class="px-2.5 py-1 rounded-lg bg-[#00E5FF]/15 border border-[#00E5FF]/60 text-[#00E5FF] font-bold shrink-0">🔄 Swap Thread</button>
+                <button id="btn-chat-export" class="px-2.5 py-1 rounded-lg bg-[#21262D] border border-[#30363D] text-[#C9D1D9] font-semibold shrink-0">📤 Export JSON</button>
+                <button id="btn-chat-open-tab" class="px-2.5 py-1 rounded-lg bg-[#1F6FEB]/25 border border-[#58A6FF]/50 text-[#8AB4F8] font-semibold shrink-0">🌐 Open in Studio</button>
+                <button id="btn-chat-close" class="px-2.5 py-1 rounded-lg bg-[#DA3633]/20 text-[#F85149] font-semibold shrink-0">✕ Close</button>
+            </div>
+            <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+            <div class="flex items-end gap-2 p-2.5 bg-[#161B22] border-t border-[#30363D] shrink-0">
+                <textarea id="chat-input" rows="2" placeholder="Continue this thread..." class="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] focus:border-[#00E5FF] text-xs outline-none resize-none"></textarea>
+                <button id="btn-chat-send" class="px-3 py-2 rounded-lg bg-[#00E5FF] text-[#0D1117] font-bold">Send</button>
+            </div>
+        </section>
+
+        <!-- PRESETS TAB -->
+        <section id="tab-presets" class="tab-panel hidden p-3 space-y-3">
+            <div class="flex gap-2">
+                <input id="preset-name" type="text" placeholder="Preset name (e.g. Kotlin Debug SIM)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-[#161B22] border border-[#30363D] text-xs outline-none">
+                <button id="btn-save-preset" class="px-3 py-1.5 rounded-lg bg-[#238636] text-white font-bold">💾 Save</button>
+            </div>
+            <div id="presets-list" class="space-y-2"></div>
+        </section>
+    </main>
+
+    <div id="launch-bar" class="fixed bottom-0 left-0 right-0 flex gap-2 p-2.5 bg-[#161B22]/95 border-t border-[#30363D] backdrop-blur">
+        <button id="btn-launch-headless" class="flex-1 py-2.5 rounded-xl bg-[#00E5FF] text-[#0D1117] font-bold text-xs active:scale-95 transition">⚡ Chat Here (SIM Swap)</button>
+        <button id="btn-launch-visible" class="flex-1 py-2.5 rounded-xl bg-[#1F6FEB] text-white font-bold text-xs active:scale-95 transition">🌐 Open in Studio</button>
+    </div>
+
+    <script>
+        (function() {
+            var STORAGE_KEY = 'omni_thread_architect_presets_v1';
+            var activeTab = 'builder';
+            var profiles = [];
+            var selectedProfile = 'default';
+            var activeSession = null;
+            var activeSessionMeta = null;
+            var isBusy = false;
+            var chatHistory = [];
+            var turns = [
+                { role: 'user', text: 'I am debugging an Android app where my background thread stops updating the UI.' },
+                { role: 'model', text: 'Most likely you are updating UI views off the main thread or holding a stale reference. Share the snippet and I will pinpoint it.' }
+            ];
+
+            var STARTER_PRESETS = [
+                {
+                    id: 'starter_debug',
+                    title: '🛠️ Kotlin Debug SIM',
+                    data: {
+                        model: '',
+                        thinkingLevel: 'Default',
+                        temporaryChat: true,
+                        safePacing: true,
+                        sysTitle: 'Kotlin Debugger',
+                        sysPrompt: 'Be concise, direct, and pinpoint the exact root cause first.',
+                        turns: [
+                            { role: 'user', text: 'I am debugging an Android WebView issue where callbacks stop firing after page swap.' },
+                            { role: 'model', text: 'Check whether the JavascriptInterface or state object was re-bound after swap. Paste the offending snippet.' }
+                        ]
+                    }
+                },
+                {
+                    id: 'starter_story',
+                    title: '🎬 Sci-Fi Writers Room SIM',
+                    data: {
+                        model: '',
+                        thinkingLevel: 'Default',
+                        temporaryChat: true,
+                        safePacing: true,
+                        sysTitle: 'Story Co-Pilot',
+                        sysPrompt: 'Write punchy dialogue with strong pacing and zero filler.',
+                        turns: [
+                            { role: 'user', text: 'Our captain just discovered the distress beacon is coming from her own ship.' },
+                            { role: 'model', text: 'Good hook. Open on the radar echo matching her hull ID, then cut to the empty cryo pod.' }
+                        ]
+                    }
+                }
+            ];
+
+            function el(id) { return document.getElementById(id); }
+
+            function esc(str) {
+                return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            }
+
+            function setStatus(txt, tone) {
+                var p = el('status-pill');
+                p.innerText = txt;
+                var cls = 'bg-[#21262D] text-[#8B949E] border-[#30363D]';
+                if (tone === 'ok') cls = 'bg-[#238636]/20 text-[#3FB950] border-[#3FB950]/50';
+                else if (tone === 'warn') cls = 'bg-[#D29922]/20 text-[#E3B341] border-[#E3B341]/50';
+                else if (tone === 'err') cls = 'bg-[#DA3633]/20 text-[#F85149] border-[#F85149]/50';
+                else if (tone === 'info') cls = 'bg-[#1F6FEB]/20 text-[#58A6FF] border-[#58A6FF]/50';
+                p.className = 'px-2 py-0.5 text-[10px] font-bold rounded-full border shrink-0 ' + cls;
+            }
+
+            function toast(msg) {
+                try { if (window.Omni) window.Omni.toast(msg); } catch(_) {}
+            }
+
+            function switchTab(tabId) {
+                activeTab = tabId;
+                document.querySelectorAll('.tab-btn').forEach(function(b) {
+                    var on = b.getAttribute('data-tab') === tabId;
+                    b.className = 'tab-btn flex-1 py-2 ' + (on ? 'font-bold text-[#00E5FF] border-b-2 border-[#00E5FF]' : 'font-semibold text-[#8B949E]');
+                });
+                document.querySelectorAll('.tab-panel').forEach(function(p) {
+                    p.classList.add('hidden');
+                });
+                el('tab-' + tabId).classList.remove('hidden');
+                el('launch-bar').classList.toggle('hidden', tabId !== 'builder');
+                if (tabId === 'json') {
+                    el('json-editor').value = JSON.stringify(collectConfig(true), null, 2);
+                }
+            }
+
+            document.querySelectorAll('.tab-btn').forEach(function(b) {
+                b.addEventListener('click', function() { switchTab(b.getAttribute('data-tab')); });
+            });
+
+            el('btn-toggle-cfg').addEventListener('click', function() {
+                var body = el('cfg-body');
+                var hidden = body.classList.toggle('hidden');
+                el('cfg-arrow').innerText = hidden ? '▶' : '▼';
+            });
+
+            el('cfg-model-preset').addEventListener('change', function() {
+                el('custom-model-wrap').classList.toggle('hidden', this.value !== 'custom');
+            });
+
+            function getSelectedModel() {
+                var preset = el('cfg-model-preset').value;
+                return preset === 'custom' ? el('cfg-model-custom').value.trim() : preset;
+            }
+
+            function setModelValue(m) {
+                var sel = el('cfg-model-preset');
+                var opts = Array.from(sel.options).map(function(o) { return o.value; });
+                if (!m || opts.indexOf(m) !== -1) {
+                    sel.value = m || '';
+                    el('custom-model-wrap').classList.add('hidden');
+                } else {
+                    sel.value = 'custom';
+                    el('cfg-model-custom').value = m;
+                    el('custom-model-wrap').classList.remove('hidden');
+                }
+            }
+
+            function collectConfig(includeTurns) {
+                var tempRaw = el('cfg-temp').value.trim();
+                var cfg = {
+                    profile: selectedProfile,
+                    model: getSelectedModel(),
+                    thinkingLevel: el('cfg-thinking').value,
+                    temporaryChat: !!el('cfg-temp-chat').checked,
+                    safePacing: !!el('cfg-safe-pacing').checked,
+                    sysTitle: el('cfg-sys-title').value.trim(),
+                    sysPrompt: el('cfg-sys-prompt').value.trim()
+                };
+                if (tempRaw !== '' && !isNaN(Number(tempRaw))) {
+                    cfg.temperature = Number(tempRaw);
+                }
+                if (includeTurns) {
+                    cfg.turns = turns.filter(function(t) { return t && String(t.text || '').trim().length > 0; }).map(function(t) {
+                        return { role: t.role === 'model' ? 'model' : 'user', text: String(t.text) };
+                    });
+                }
+                return cfg;
+            }
+
+            function applyConfig(obj) {
+                if (obj.profile) selectedProfile = String(obj.profile);
+                if (obj.model !== undefined) setModelValue(String(obj.model || ''));
+                if (obj.thinkingLevel) el('cfg-thinking').value = String(obj.thinkingLevel);
+                if (typeof obj.temporaryChat === 'boolean') el('cfg-temp-chat').checked = obj.temporaryChat;
+                if (typeof obj.safePacing === 'boolean') el('cfg-safe-pacing').checked = obj.safePacing;
+                if (obj.sysTitle !== undefined) el('cfg-sys-title').value = String(obj.sysTitle || '');
+                if (obj.sysPrompt !== undefined) el('cfg-sys-prompt').value = String(obj.sysPrompt || '');
+                if (obj.temperature !== undefined && obj.temperature !== null) el('cfg-temp').value = String(obj.temperature);
+                else if (obj.temperature === null) el('cfg-temp').value = '';
+                if (Array.isArray(obj.turns)) turns = obj.turns.map(function(t) {
+                    return { role: (t.role === 'model' || t.role === 'assistant') ? 'model' : 'user', text: String(t.text || '') };
+                });
+                renderProfiles();
+                renderTurns();
+            }
+
+            function parseAnyThreadJson(rawText) {
+                var data = JSON.parse(rawText);
+                var result = { turns: [] };
+                function extractPartsText(parts) {
+                    if (!Array.isArray(parts)) return '';
+                    return parts.map(function(p) {
+                        if (typeof p === 'string') return p;
+                        if (p && typeof p.text === 'string') return p.text;
+                        return '';
+                    }).filter(Boolean).join('\n');
+                }
+                function normalizeTurns(list) {
+                    var out = [];
+                    var sysAccum = [];
+                    for (var i = 0; i < list.length; i++) {
+                        var item = list[i];
+                        if (!item) continue;
+                        var role = String(item.role || 'user').toLowerCase();
+                        var txt = (typeof item.text === 'string') ? item.text : (Array.isArray(item.parts) ? extractPartsText(item.parts) : (typeof item.content === 'string' ? item.content : ''));
+                        if (!txt.trim()) continue;
+                        if (role === 'system') {
+                            sysAccum.push(txt);
+                        } else {
+                            out.push({ role: (role === 'model' || role === 'assistant') ? 'model' : 'user', text: txt });
+                        }
+                    }
+                    return { turns: out, sys: sysAccum.join('\n\n') };
+                }
+
+                if (Array.isArray(data)) {
+                    var normArr = normalizeTurns(data);
+                    result.turns = normArr.turns;
+                    if (normArr.sys) result.sysPrompt = normArr.sys;
+                    return result;
+                }
+
+                if (data.profile) result.profile = String(data.profile);
+                if (data.model) result.model = String(data.model).replace(/^models\//, '');
+                if (data.thinkingLevel) result.thinkingLevel = String(data.thinkingLevel);
+                if (typeof data.temporaryChat === 'boolean') result.temporaryChat = data.temporaryChat;
+                if (typeof data.safePacing === 'boolean') result.safePacing = data.safePacing;
+                if (data.sysTitle) result.sysTitle = String(data.sysTitle);
+                if (data.sysPrompt) result.sysPrompt = String(data.sysPrompt);
+                if (typeof data.systemInstruction === 'string') result.sysPrompt = data.systemInstruction;
+                else if (data.systemInstruction && Array.isArray(data.systemInstruction.parts)) result.sysPrompt = extractPartsText(data.systemInstruction.parts);
+                if (data.temperature !== undefined) result.temperature = data.temperature;
+                else if (data.generationConfig && data.generationConfig.temperature !== undefined) result.temperature = data.generationConfig.temperature;
+
+                var listSrc = Array.isArray(data.turns) ? data.turns : (Array.isArray(data.contents) ? data.contents : (Array.isArray(data.messages) ? data.messages : []));
+                var norm = normalizeTurns(listSrc);
+                result.turns = norm.turns;
+                if (!result.sysPrompt && norm.sys) result.sysPrompt = norm.sys;
+                return result;
+            }
+
+            function renderProfiles() {
+                var box = el('profile-list');
+                box.innerHTML = '';
+                var list = profiles.length > 0 ? profiles : [{ id: 'default', name: 'Default', isAvailable: true, promptsSentToday: 0 }];
+                list.forEach(function(p) {
+                    var active = p.id === selectedProfile;
+                    var dot = p.needsVerification ? 'bg-[#F85149]' : (p.isQuotaExhausted ? 'bg-[#E3B341]' : 'bg-[#3FB950]');
+                    var label = p.needsVerification ? 'Verify' : (p.isQuotaExhausted ? 'Quota' : String(p.promptsSentToday || 0) + 't');
+                    var btn = document.createElement('button');
+                    btn.className = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] ' +
+                        (active ? 'bg-[#00E5FF]/15 border-[#00E5FF] text-white font-bold' : 'bg-[#0D1117] border-[#30363D] text-[#C9D1D9]');
+                    btn.innerHTML = '<span class="w-2 h-2 rounded-full ' + dot + '"></span><span>' + esc(p.name) + '</span><span class="text-[9px] text-[#8B949E]">' + label + '</span>';
+                    btn.onclick = function() {
+                        selectedProfile = p.id;
+                        renderProfiles();
+                    };
+                    box.appendChild(btn);
+                });
+            }
+
+            function refreshProfiles() {
+                if (!window.Omni || !window.Omni.profiles) return;
+                window.Omni.profiles.list().then(function(list) {
+                    profiles = Array.isArray(list) ? list : [];
+                    if (profiles.length > 0 && !profiles.some(function(p) { return p.id === selectedProfile; })) {
+                        var healthy = profiles.find(function(p) { return p.isAvailable; }) || profiles[0];
+                        selectedProfile = healthy.id;
+                    }
+                    renderProfiles();
+                }).catch(function() { renderProfiles(); });
+            }
+
+            function renderTurns() {
+                el('turn-count').innerText = String(turns.length);
+                var box = el('turns-container');
+                box.innerHTML = '';
+                turns.forEach(function(t, idx) {
+                    var isModel = t.role === 'model';
+                    var card = document.createElement('div');
+                    card.className = 'p-2.5 rounded-xl bg-[#161B22] border ' + (isModel ? 'border-[#3FB950]/40' : 'border-[#58A6FF]/40');
+                    card.innerHTML =
+                        '<div class="flex items-center justify-between mb-1.5">' +
+                            '<button class="role-btn px-2 py-0.5 rounded-md text-[10px] font-bold ' +
+                                (isModel ? 'bg-[#238636]/25 text-[#7EE787]' : 'bg-[#1F6FEB]/25 text-[#8AB4F8]') + '">' +
+                                (isModel ? '🤖 MODEL' : '🧑 USER') + ' #' + (idx + 1) + ' ⇄</button>' +
+                            '<div class="flex items-center gap-1">' +
+                                '<button class="up-btn px-1.5 py-0.5 rounded bg-[#21262D] text-[#C9D1D9]">↑</button>' +
+                                '<button class="dn-btn px-1.5 py-0.5 rounded bg-[#21262D] text-[#C9D1D9]">↓</button>' +
+                                '<button class="del-btn px-1.5 py-0.5 rounded bg-[#DA3633]/20 text-[#F85149]">✕</button>' +
+                            '</div>' +
+                        '</div>' +
+                        '<textarea rows="2" class="txt-box w-full px-2 py-1.5 rounded-lg bg-[#0D1117] border border-[#30363D] focus:border-[#00E5FF] text-xs outline-none resize-y" placeholder="Message text..."></textarea>';
+
+                    var ta = card.querySelector('.txt-box');
+                    ta.value = t.text || '';
+                    ta.addEventListener('input', function() { turns[idx].text = ta.value; });
+
+                    card.querySelector('.role-btn').onclick = function() {
+                        turns[idx].role = isModel ? 'user' : 'model';
+                        renderTurns();
+                    };
+                    card.querySelector('.up-btn').onclick = function() {
+                        if (idx > 0) { var tmp = turns[idx - 1]; turns[idx - 1] = turns[idx]; turns[idx] = tmp; renderTurns(); }
+                    };
+                    card.querySelector('.dn-btn').onclick = function() {
+                        if (idx < turns.length - 1) { var tmp = turns[idx + 1]; turns[idx + 1] = turns[idx]; turns[idx] = tmp; renderTurns(); }
+                    };
+                    card.querySelector('.del-btn').onclick = function() {
+                        turns.splice(idx, 1);
+                        renderTurns();
+                    };
+                    box.appendChild(card);
+                });
+            }
+
+            el('btn-add-user').onclick = function() { turns.push({ role: 'user', text: '' }); renderTurns(); };
+            el('btn-add-model').onclick = function() { turns.push({ role: 'model', text: '' }); renderTurns(); };
+            el('btn-add-pair').onclick = function() { turns.push({ role: 'user', text: '' }); turns.push({ role: 'model', text: '' }); renderTurns(); };
+            el('btn-clear-turns').onclick = function() { turns = []; renderTurns(); };
+            el('btn-refresh-profiles').onclick = refreshProfiles;
+
+            el('btn-json-paste').onclick = function() {
+                var clip = window.Omni ? window.Omni.getClipboard() : '';
+                if (!clip) return toast('Clipboard is empty');
+                el('json-editor').value = clip;
+                el('json-status').innerText = 'Pasted ' + clip.length + ' chars. Tap Apply to Builder.';
+                el('json-status').className = 'text-[11px] text-[#00E5FF]';
+            };
+            el('btn-json-apply').onclick = function() {
+                try {
+                    var parsed = parseAnyThreadJson(el('json-editor').value);
+                    applyConfig(parsed);
+                    el('json-status').innerText = '✅ Imported ' + parsed.turns.length + ' turn(s) into Builder!';
+                    el('json-status').className = 'text-[11px] text-[#3FB950]';
+                    toast('Imported ' + parsed.turns.length + ' turn(s)');
+                } catch(e) {
+                    el('json-status').innerText = '❌ Invalid JSON: ' + e.message;
+                    el('json-status').className = 'text-[11px] text-[#F85149]';
+                }
+            };
+            el('btn-json-from-builder').onclick = function() {
+                el('json-editor').value = JSON.stringify(collectConfig(true), null, 2);
+                el('json-status').innerText = 'Loaded current Builder state.';
+                el('json-status').className = 'text-[11px] text-[#8B949E]';
+            };
+            el('btn-json-copy').onclick = function() {
+                if (window.Omni) window.Omni.copy(el('json-editor').value);
+                toast('Copied JSON');
+            };
+
+            function renderChat() {
+                var box = el('chat-messages');
+                box.innerHTML = '';
+                chatHistory.forEach(function(m) {
+                    var isModel = m.role === 'model';
+                    var row = document.createElement('div');
+                    row.className = 'flex ' + (isModel ? 'justify-start' : 'justify-end');
+                    var bubble = document.createElement('div');
+                    bubble.className = 'max-w-[90%] rounded-xl px-3 py-2 text-xs whitespace-pre-wrap leading-5 border ' +
+                        (isModel ? 'bg-[#161B22] border-[#30363D] text-[#E8EAED]' : 'bg-[#1F6FEB]/25 border-[#58A6FF]/50 text-[#E8EAED]');
+                    var html = '<div class="text-[9px] font-bold uppercase mb-1 ' + (isModel ? 'text-[#7EE787]' : 'text-[#8AB4F8]') + '">' + (isModel ? 'Model' : 'User') + '</div>';
+                    if (m.thoughts) {
+                        html += '<details class="mb-1.5 text-[10px] text-[#8B949E]"><summary class="cursor-pointer font-semibold">🧠 Reasoning</summary><div class="mt-1 mono whitespace-pre-wrap">' + esc(m.thoughts) + '</div></details>';
+                    }
+                    html += '<div>' + esc(m.text || (m.streaming ? 'Thinking...' : '')) + '</div>';
+                    bubble.innerHTML = html;
+                    row.appendChild(bubble);
+                    box.appendChild(row);
+                });
+                box.scrollTop = box.scrollHeight;
+            }
+
+            async function ensureHeadlessSession(cfg) {
+                var sameBoot = activeSession && activeSessionMeta &&
+                    activeSessionMeta.profile === cfg.profile &&
+                    activeSessionMeta.model === cfg.model &&
+                    activeSessionMeta.temporaryChat === cfg.temporaryChat;
+                if (sameBoot) return activeSession;
+                if (activeSession) {
+                    try { await activeSession.close(); } catch(_) {}
+                    activeSession = null;
+                    activeSessionMeta = null;
+                }
+                setStatus('Warming...', 'warn');
+                el('session-badge').innerText = 'Booting ' + cfg.profile;
+                var s = await window.Omni.studio.createSession({
+                    profile: cfg.profile,
+                    model: cfg.model,
+                    temporaryChat: cfg.temporaryChat
+                });
+                activeSession = s;
+                activeSessionMeta = { profile: s.profile, model: cfg.model, temporaryChat: cfg.temporaryChat, sysKey: '' };
+                el('session-badge').innerText = s.profile + ' • warm';
+                return s;
+            }
+
+            async function launchHeadlessSwap() {
+                if (isBusy) return toast('Already busy...');
+                var cfg = collectConfig(true);
+                if (cfg.turns.length === 0) return toast('Add at least one message first');
+
+                isBusy = true;
+                switchTab('chat');
+                try {
+                    var s = await ensureHeadlessSession(cfg);
+                    var sysKey = [cfg.thinkingLevel, cfg.temperature, cfg.sysTitle, cfg.sysPrompt].join('|');
+                    if (activeSessionMeta.sysKey !== sysKey) {
+                        setStatus('Config...', 'info');
+                        await s.configure({
+                            model: cfg.model,
+                            thinkingLevel: cfg.thinkingLevel,
+                            temperature: cfg.temperature,
+                            temporaryChat: cfg.temporaryChat,
+                            sysTitle: cfg.sysTitle,
+                            sysPrompt: cfg.sysPrompt,
+                            headlessTurbo: true
+                        });
+                        activeSessionMeta.sysKey = sysKey;
+                    }
+
+                    // Split trailing user message to send cleanly as the live turn
+                    var historyTurns = cfg.turns.slice();
+                    var autoPrompt = '';
+                    if (historyTurns.length > 0 && historyTurns[historyTurns.length - 1].role === 'user') {
+                        autoPrompt = historyTurns.pop().text;
+                    }
+
+                    setStatus('Swapping...', 'warn');
+                    var swapRes = await s.swapThread({
+                        turns: historyTurns,
+                        sysPrompt: cfg.sysPrompt,
+                        safePacing: cfg.safePacing
+                    });
+                    if (!swapRes || !swapRes.ok) {
+                        throw new Error((swapRes && swapRes.error) ? swapRes.error : 'Swap failed');
+                    }
+
+                    chatHistory = historyTurns.slice();
+                    renderChat();
+                    setStatus('Swapped', 'ok');
+                    toast('SIM swapped: ' + historyTurns.length + ' turn(s)');
+
+                    if (autoPrompt) {
+                        isBusy = false;
+                        await sendChatMessage(autoPrompt);
+                        return;
+                    }
+                } catch(e) {
+                    setStatus('Error', 'err');
+                    toast('Launch failed: ' + e.message);
+                } finally {
+                    isBusy = false;
+                }
+            }
+
+            async function sendChatMessage(textOverride) {
+                if (isBusy) return;
+                if (!activeSession) return toast('Launch a thread first');
+                var text = (textOverride !== undefined ? textOverride : el('chat-input').value).trim();
+                if (!text) return;
+                if (textOverride === undefined) el('chat-input').value = '';
+
+                isBusy = true;
+                setStatus('Streaming', 'info');
+                chatHistory.push({ role: 'user', text: text });
+                var modelEntry = { role: 'model', text: '', thoughts: '', streaming: true };
+                chatHistory.push(modelEntry);
+                renderChat();
+
+                try {
+                    var res = await activeSession.send({
+                        prompt: text,
+                        safePacing: !!el('cfg-safe-pacing').checked
+                    }, function(prog) {
+                        if (prog) {
+                            if (prog.thoughts) modelEntry.thoughts = prog.thoughts;
+                            if (prog.output) modelEntry.text = prog.output;
+                            renderChat();
+                        }
+                    });
+                    modelEntry.streaming = false;
+                    modelEntry.thoughts = (res && res.thoughts) || modelEntry.thoughts;
+                    modelEntry.text = (res && res.output) || modelEntry.text;
+                    renderChat();
+                    setStatus('Ready', 'ok');
+                } catch(e) {
+                    modelEntry.streaming = false;
+                    modelEntry.text = '❌ ' + e.message;
+                    renderChat();
+                    setStatus('Error', 'err');
+                } finally {
+                    isBusy = false;
+                }
+            }
+
+            async function launchInVisibleStudio(fromChat) {
+                var cfg = collectConfig(true);
+                if (fromChat && chatHistory.length > 0) {
+                    cfg.turns = chatHistory.filter(function(m) { return m.text && !m.streaming; }).map(function(m) {
+                        return { role: m.role, text: m.text };
+                    });
+                }
+                if (cfg.turns.length === 0) return toast('Add at least one turn first');
+
+                // Option 1: if last turn is user, prefill it into the prompt box ready to hit Run!
+                var historyTurns = cfg.turns.slice();
+                var pendingPrompt = '';
+                if (historyTurns.length > 0 && historyTurns[historyTurns.length - 1].role === 'user') {
+                    pendingPrompt = historyTurns.pop().text;
+                }
+                cfg.turns = historyTurns;
+                cfg.pendingPrompt = pendingPrompt;
+
+                setStatus('Opening...', 'info');
+                try {
+                    await window.Omni.studio.openVisibleTab(cfg);
+                    setStatus('Opened', 'ok');
+                    toast('Opening Studio tab with ' + historyTurns.length + ' turn(s)...');
+                } catch(e) {
+                    setStatus('Error', 'err');
+                    toast('Failed opening tab: ' + e.message);
+                }
+            }
+
+            el('btn-launch-headless').onclick = launchHeadlessSwap;
+            el('btn-launch-visible').onclick = function() { launchInVisibleStudio(false); };
+            el('btn-chat-send').onclick = function() { sendChatMessage(); };
+            el('btn-chat-swap').onclick = function() { switchTab('builder'); toast('Edit or paste next SIM, then tap Chat Here'); };
+            el('btn-chat-open-tab').onclick = function() { launchInVisibleStudio(true); };
+            el('btn-chat-export').onclick = function() {
+                var cfg = collectConfig(false);
+                cfg.turns = chatHistory.filter(function(m) { return m.text && !m.streaming; }).map(function(m) {
+                    return { role: m.role, text: m.text };
+                });
+                el('json-editor').value = JSON.stringify(cfg, null, 2);
+                switchTab('json');
+                toast('Exported live thread to JSON');
+            };
+            el('btn-chat-close').onclick = async function() {
+                if (activeSession) {
+                    try { await activeSession.close(); } catch(_) {}
+                    activeSession = null;
+                    activeSessionMeta = null;
+                }
+                chatHistory = [];
+                renderChat();
+                el('session-badge').innerText = 'No session';
+                setStatus('Idle');
+                toast('Closed headless session');
+            };
+
+            function loadPresets() {
+                var user = [];
+                try { user = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch(_) {}
+                return STARTER_PRESETS.concat(Array.isArray(user) ? user : []);
+            }
+
+            function renderPresets() {
+                var box = el('presets-list');
+                box.innerHTML = '';
+                var all = loadPresets();
+                all.forEach(function(item, idx) {
+                    var count = (item.data && Array.isArray(item.data.turns)) ? item.data.turns.length : 0;
+                    var card = document.createElement('div');
+                    card.className = 'p-3 rounded-xl bg-[#161B22] border border-[#30363D] flex items-center justify-between gap-2';
+                    card.innerHTML =
+                        '<div class="min-w-0">' +
+                            '<div class="font-bold text-white truncate">' + esc(item.title) + '</div>' +
+                            '<div class="text-[10px] text-[#8B949E]">' + count + ' turn(s)' + (item.data && item.data.temporaryChat ? ' • Incognito' : '') + '</div>' +
+                        '</div>' +
+                        '<div class="flex gap-1.5 shrink-0">' +
+                            '<button class="load-btn px-2.5 py-1 rounded-lg bg-[#00E5FF] text-[#0D1117] font-bold">Load</button>' +
+                            (idx >= STARTER_PRESETS.length ? '<button class="del-btn px-2 py-1 rounded-lg bg-[#DA3633]/25 text-[#F85149] font-bold">✕</button>' : '') +
+                        '</div>';
+                    card.querySelector('.load-btn').onclick = function() {
+                        applyConfig(item.data || {});
+                        switchTab('builder');
+                        toast('Loaded ' + item.title);
+                    };
+                    var del = card.querySelector('.del-btn');
+                    if (del) {
+                        del.onclick = function() {
+                            var user = [];
+                            try { user = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch(_) {}
+                            user = user.filter(function(x) { return x.id !== item.id; });
+                            localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
+                            renderPresets();
+                        };
+                    }
+                    box.appendChild(card);
+                });
+            }
+
+            el('btn-save-preset').onclick = function() {
+                var title = el('preset-name').value.trim() || ('SIM Preset ' + new Date().toLocaleTimeString());
+                var user = [];
+                try { user = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch(_) {}
+                user.unshift({ id: 'usr_' + Date.now(), title: title, data: collectConfig(true) });
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
+                el('preset-name').value = '';
+                renderPresets();
+                toast('Saved preset: ' + title);
+            };
+
+            renderTurns();
+            renderPresets();
+            refreshProfiles();
+        })();
+    </script>
+</body>
+</html>
+""".trimIndent()
 val DEFAULT_STARTER_PLAYBOOK_HTML = """
 <!DOCTYPE html>
 <html lang="en">
