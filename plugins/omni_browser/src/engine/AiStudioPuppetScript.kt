@@ -668,6 +668,14 @@ function isRunButtonReady(btn) {
                     }
                     await randomDelay(350, 750);
                     self._isReady = true;
+                    try {
+                        if (window.__omniThreadSwap && window.__omniThreadSwap.probe) {
+                            const probeRes = window.__omniThreadSwap.probe();
+                            hostLog('SIM_PROBE', JSON.stringify(probeRes));
+                        }
+                    } catch(probeErr) {
+                        hostLog('SIM_PROBE_WARN', probeErr.message);
+                    }
                     hostLog('PUPPET_INIT', 'Session warm and ready!');
                     if (window.OmniAutomator && window.OmniAutomator.onPuppetReady) {
                         window.OmniAutomator.onPuppetReady(true, 'Ready');
@@ -902,7 +910,7 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                                         }
                                     }
 
-                                    sysCard = document.querySelector('button.system-instructions-card, button[data-test-system-instructions-card], ms-system-instructions-panel button');
+                                    let sysCard = document.querySelector('button.system-instructions-card, button[data-test-system-instructions-card], ms-system-instructions-panel button');
                                     const cardSub = (sysCard ? (sysCard.querySelector('.subtitle')?.textContent || '') : '').trim();
                                     const alreadyMatches = (SYS_TITLE && cardSub.toLowerCase().includes(SYS_TITLE.toLowerCase())) ||
                                                            (SYS_PROMPT && cardSub.length > 15 && SYS_PROMPT.startsWith(cardSub.slice(0, 15)));
@@ -1753,6 +1761,55 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     return { thoughts: latestTurnThoughts, output: currentTurnOutput, images: lightImages, finishReason: finalFinishReason, truncated: isTruncated, telemetry: telemetry, error: null };
                 },
 
+                swapThread: async function(opts) {
+                    opts = opts || {};
+                    if (!window.__omniThreadSwap) {
+                        const errRes = { ok: false, error: 'Thread swap engine not injected on this session.' };
+                        if (window.OmniAutomator && window.OmniAutomator.onPuppetThreadSwapped) {
+                            window.OmniAutomator.onPuppetThreadSwapped(false, JSON.stringify(errRes));
+                        }
+                        return errRes;
+                    }
+                    if (this.isBusy) {
+                        const busyRes = { ok: false, error: 'Session is currently generating a response. Wait before swapping threads.' };
+                        if (window.OmniAutomator && window.OmniAutomator.onPuppetThreadSwapped) {
+                            window.OmniAutomator.onPuppetThreadSwapped(false, JSON.stringify(busyRes));
+                        }
+                        return busyRes;
+                    }
+                    if (opts.clearAttachments !== false) {
+                        uploadedAttachmentKeys.clear();
+                    }
+                    const res = window.__omniThreadSwap.swap(opts);
+                    await delay(120);
+                    const domModels = document.querySelectorAll('.chat-turn-container.model, ms-chat-turn .chat-turn-container.model, [data-turn-role="Model"]').length;
+                    res.domModelTurns = domModels;
+                    hostLog('SIM_SWAP', 'Swapped thread -> ' + JSON.stringify(res));
+                    if (window.OmniAutomator && window.OmniAutomator.onPuppetThreadSwapped) {
+                        window.OmniAutomator.onPuppetThreadSwapped(!!res.ok, JSON.stringify(res));
+                    }
+                    return res;
+                },
+
+                exportThread: function() {
+                    const res = (window.__omniThreadSwap && window.__omniThreadSwap.exportThread)
+                        ? window.__omniThreadSwap.exportThread()
+                        : { ok: false, error: 'Thread swap engine not available' };
+                    if (window.OmniAutomator && window.OmniAutomator.onPuppetThreadExported) {
+                        window.OmniAutomator.onPuppetThreadExported(!!res.ok, JSON.stringify(res));
+                    }
+                    return res;
+                },
+
+                getThreadDiagnostics: function() {
+                    const probe = (window.__omniThreadSwap && window.__omniThreadSwap.probe)
+                        ? window.__omniThreadSwap.probe()
+                        : { ok: false, error: 'Not injected' };
+                    return Object.assign({}, probe, {
+                        isBusy: !!this.isBusy,
+                        wireHooked: !!(window.__omniWire && window.__omniWire.hasHooked)
+                    });
+                },
                 runBatch: async function(config, steps) {
                     const ready = await this.init();
                     if (!ready) return;
