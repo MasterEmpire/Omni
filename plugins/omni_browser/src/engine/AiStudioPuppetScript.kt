@@ -531,8 +531,23 @@ function isRunButtonReady(btn) {
                 }
             }
 
-            async function safeInjectText(el, text) {
+            async function safeInjectText(el, text, instantMode) {
                 try {
+                    if (instantMode) {
+                        el.focus();
+                        setNativeElementValue(el, text);
+                        el.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+                        try {
+                            el.dispatchEvent(new InputEvent('input', {
+                                bubbles: true,
+                                cancelable: true,
+                                inputType: 'insertFromPaste',
+                                data: null
+                            }));
+                        } catch(_) {}
+                        el.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+                        return;
+                    }
                     await humanClick(el);
                     el.focus();
                     await randomDelay(120, 260);
@@ -1050,6 +1065,7 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     const allAttachments = turnOpts.attachments || [];
                     const stepLabel = turnOpts.label || 'Turn';
                     const useDeltaMode = !!turnOpts.deltaMode;
+                    const instantMode = !!turnOpts.instantMode;
                     this.aborted = false;
                     const releaseImageMemory = turnOpts.releaseImageMemory !== false;
                     const keepJsDataUrl = !!turnOpts.keepJsDataUrl;
@@ -1107,8 +1123,8 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     }
 
                     if (activePromptArea && prompt && prompt.trim().length > 0) {
-                        await safeInjectText(activePromptArea, prompt);
-                        await randomDelay(700, 1500);
+                        await safeInjectText(activePromptArea, prompt, instantMode);
+                        if (!instantMode) await randomDelay(700, 1500);
                     }
 
                     if (!checkUiGenerating()) {
@@ -1121,14 +1137,18 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                             if (checkUiGenerating()) break;
                             submitBtn = document.querySelector('ms-run-button button:not(.stoppable), button.ctrl-enter-submits:not(.stoppable), button[type="submit"]:not(.stoppable)');
                             if (submitBtn && isRunButtonReady(submitBtn)) break;
-                            await delay(35);
+                            await delay(instantMode ? 15 : 35);
                             readyTicks++;
                         }
 
                         if (!checkUiGenerating() && submitBtn && isRunButtonReady(submitBtn)) {
-                            hostLog('RUN', 'Tapping Run button for ' + stepLabel + '...');
-                            await randomDelay(160, 420);
-                            await humanClick(submitBtn);
+                            hostLog('RUN', 'Tapping Run button for ' + stepLabel + (instantMode ? ' [instant]...' : '...'));
+                            if (instantMode) {
+                                submitBtn.click();
+                            } else {
+                                await randomDelay(160, 420);
+                                await humanClick(submitBtn);
+                            }
                         } else if (!checkUiGenerating() && activePromptArea && (activePromptArea.value || '').trim().length > 0) {
                             hostLog('RUN', 'Fallback Ctrl+Enter for ' + stepLabel + '...');
                             activePromptArea.focus();
@@ -1685,10 +1705,13 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
 
                     const finalWire = (activeWireToken && window.__omniWire) ? window.__omniWire.getTurn(activeWireToken) : null;
                     const finalFinishReason = finalWire ? (finalWire.finishReason || 0) : 0;
+                    const finalFirstTokAt = finalWire ? ((finalWire.firstThoughtAt && finalWire.firstOutputAt) ? Math.min(finalWire.firstThoughtAt, finalWire.firstOutputAt) : (finalWire.firstThoughtAt || finalWire.firstOutputAt || 0)) : 0;
+                    const finalWireTtftMs = (finalWire && finalFirstTokAt && finalWire.startedAt) ? Math.max(0, finalFirstTokAt - finalWire.startedAt) : null;
                     const wireIncomplete = finalWire ? (finalFinishReason === 0 && (!finalWire.syntaxComplete || !!finalWire.aborted || !!finalWire.streamDropped)) : false;
                     const isTruncated = (finalFinishReason === 2) || wireIncomplete;
                     const telemetry = {
                         usedWire: usedWireStream,
+                        wireTtftMs: finalWireTtftMs,
                         finishReason: finalFinishReason,
                         truncated: isTruncated,
                         wireIncomplete: wireIncomplete,
@@ -1791,6 +1814,16 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     return res;
                 },
 
+                setSystemPrompt: function(sysPrompt) {
+                    const res = (window.__omniThreadSwap && window.__omniThreadSwap.setSystemPrompt)
+                        ? window.__omniThreadSwap.setSystemPrompt(sysPrompt)
+                        : { ok: false, error: 'Thread swap engine not available' };
+                    hostLog('SIM_SYS_SET', JSON.stringify(res));
+                    if (window.OmniAutomator && window.OmniAutomator.onPuppetSysPromptSet) {
+                        window.OmniAutomator.onPuppetSysPromptSet(!!res.ok, JSON.stringify(res));
+                    }
+                    return res;
+                },
                 exportThread: function() {
                     const res = (window.__omniThreadSwap && window.__omniThreadSwap.exportThread)
                         ? window.__omniThreadSwap.exportThread()
