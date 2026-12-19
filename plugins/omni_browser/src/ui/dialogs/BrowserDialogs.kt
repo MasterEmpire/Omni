@@ -1504,3 +1504,194 @@ fun EditProfileDialog(
         }
     )
 }
+@Composable
+fun ExportAiStudioChatDialog(
+    isExporting: Boolean,
+    chatTitle: String,
+    modelName: String,
+    turnCount: Int,
+    skippedThoughts: Int,
+    includeThoughts: Boolean,
+    jsonText: String,
+    errorText: String?,
+    diagJson: String,
+    onToggleIncludeThoughts: (Boolean) -> Unit,
+    onCopyJson: () -> Unit,
+    onSaveFile: () -> Unit,
+    onOpenInThreadArchitect: () -> Unit,
+    onCopyDiag: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1E2228),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("📤", fontSize = 18.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Export Studio Chat", color = Color(0xFFE8EAED), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+                if (isExporting) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color(0xFF00E5FF), strokeWidth = 2.dp)
+                } else if (errorText == null) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF00E5FF).copy(alpha = 0.16f)) {
+                        Text(
+                            "$turnCount turn(s)",
+                            color = Color(0xFF00E5FF),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)
+            ) {
+                if (chatTitle.isNotBlank() || modelName.isNotBlank()) {
+                    Text(
+                        listOfNotNull(chatTitle.takeIf { it.isNotBlank() }, modelName.takeIf { it.isNotBlank() }).joinToString(" • "),
+                        color = Color(0xFF9AA0A6),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (includeThoughts) Color(0xFF00E5FF).copy(alpha = 0.12f) else Color(0xFF161B22),
+                    border = BorderStroke(1.dp, if (includeThoughts) Color(0xFF00E5FF) else Color(0xFF30363D)),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                        onToggleIncludeThoughts(!includeThoughts)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Include thinking text", color = Color(0xFFE8EAED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (includeThoughts) "Archived as separate thought:true turns"
+                                else if (skippedThoughts > 0) "Off • skipped $skippedThoughts thinking block(s)"
+                                else "Off (recommended for clean portable threads)",
+                                color = Color(0xFF8B949E),
+                                fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = includeThoughts,
+                            onCheckedChange = onToggleIncludeThoughts,
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF00E5FF)),
+                            modifier = Modifier.height(24.dp)
+                        )
+                    }
+                }
+
+                if (errorText != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF3D1A1A),
+                        border = BorderStroke(1.dp, Color(0xFFF85149)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("❌ $errorText", color = Color(0xFFFF7B72), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            if (diagJson.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 180.dp)
+                                        .background(Color(0xFF0D1117), RoundedCornerShape(6.dp))
+                                        .padding(8.dp)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(diagJson, color = Color(0xFFC9D1D9), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                }
+                                OutlinedButton(
+                                    onClick = onCopyDiag,
+                                    border = BorderStroke(1.dp, Color(0xFFF85149)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF7B72)),
+                                    modifier = Modifier.fillMaxWidth().height(32.dp)
+                                ) {
+                                    Text("📋 Copy Debug Log", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .background(Color(0xFF0D1117), RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFF30363D), RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = if (isExporting) "Reading live thread from AI Studio memory..."
+                            else if (jsonText.isNotBlank()) jsonText.take(6000) + if (jsonText.length > 6000) "\n\n... (${jsonText.length} chars total)" else ""
+                            else "No messages found in this chat yet.",
+                            color = Color(0xFFC9D1D9),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 14.sp
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onCopyJson,
+                            enabled = !isExporting && jsonText.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Text("📋 Copy", color = Color(0xFF0D1117), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onSaveFile,
+                            enabled = !isExporting && jsonText.isNotBlank(),
+                            border = BorderStroke(1.dp, Color(0xFF3FB950)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF3FB950)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Text("💾 Save .json", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenInThreadArchitect,
+                            enabled = !isExporting && jsonText.isNotBlank(),
+                            border = BorderStroke(1.dp, Color(0xFF58A6FF)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF8AB4F8)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Text("🧩 Architect", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3C4043))
+            ) {
+                Text("Close", color = Color.White, fontSize = 11.sp)
+            }
+        }
+    )
+}
