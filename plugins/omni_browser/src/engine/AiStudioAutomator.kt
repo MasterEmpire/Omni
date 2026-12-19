@@ -50,6 +50,7 @@ data class ActivePuppetSession(
     var onTurnCompleteWithImagesCallback: ((String, String, Int, Boolean, String, List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null,
         var onThreadSwappedCallback: ((Boolean, String) -> Unit)? = null,
     var onThreadExportedCallback: ((Boolean, String) -> Unit)? = null,
+    var onSysPromptSetCallback: ((Boolean, String) -> Unit)? = null,
     @Volatile var lastSwapAtMs: Long = 0L,
     @Volatile var lastTurnCompletedAtMs: Long = 0L,
     @Volatile var swapCount: Int = 0,
@@ -531,6 +532,14 @@ if (capturedImages.isNotEmpty()) {
                         sessionInstance.onThreadExportedCallback = null
                     }
                 }
+                @JavascriptInterface
+                fun onPuppetSysPromptSet(success: Boolean, infoJson: String) {
+                    touchHeadlessWebView(sessionInstance.webView)
+                    mainHandler.post {
+                        sessionInstance.onSysPromptSetCallback?.invoke(success, infoJson)
+                        sessionInstance.onSysPromptSetCallback = null
+                    }
+                }
             }, "OmniAutomator")
             addJavascriptInterface(
                 com.omni.plugin.browser.models.OmniAnalyticsBridge(
@@ -746,6 +755,24 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             null
         )
     }
+    fun setSystemPromptSession(
+        sessionId: String,
+        sysPrompt: String,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val session = sessions[sessionId]
+        if (session == null) {
+            onDone(false, "{\"ok\":false,\"error\":\"Session '$sessionId' is not active.\"}")
+            return
+        }
+        touchHeadlessWebView(session.webView)
+        session.onSysPromptSetCallback = onDone
+        val quoted = JSONObject.quote(sysPrompt)
+        session.webView.evaluateJavascript(
+            "if (window.__omniPuppet && window.__omniPuppet.setSystemPrompt) { window.__omniPuppet.setSystemPrompt($quoted); } else if (window.OmniAutomator && window.OmniAutomator.onPuppetSysPromptSet) { window.OmniAutomator.onPuppetSysPromptSet(false, JSON.stringify({ok:false,error:'Puppet not ready'})); }",
+            null
+        )
+    }
     fun newChatSession(
         sessionId: String,
         onDone: (Boolean, String?) -> Unit
@@ -816,6 +843,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         saveDir: String = "Images",
         includeBase64: Boolean = false,
         releaseImageMemory: Boolean = true,
+        instantMode: Boolean = false,
         onCompleteWithImages: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val session = sessions[sessionId]
@@ -853,7 +881,8 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             put("label", label)
             put("deltaMode", onDelta != null)
             put("releaseImageMemory", releaseImageMemory)
-        }
+            put("instantMode", instantMode)
+        }</find>
 
         bridge.log("AI_STUDIO_TURN_DISPATCH", "[$sessionId] prof=${session.profileId} model=${session.model} label='$label' promptLen=${prompt.length} attach=${attachments.size} url=${getSessionUrl(sessionId)}")
         val script = "if (window.__omniPuppet) { window.__omniPuppet.executeTurn(${turnObj}); }"
