@@ -964,6 +964,7 @@ class OmniBrowser : PluginEntry() {
                     }
                 }
                 "full_source" -> state.captureFullWebSource()
+                "export_chat" -> state.exportCurrentAiStudioChat()
                 "local_ide" -> state.openLocalIdeAsNeighbor()
                 "autopilot" -> state.toggleLiveAutoPilot()
                 "studio_lab" -> state.showStudioLabDialog = true
@@ -1351,6 +1352,9 @@ class OmniBrowser : PluginEntry() {
                 onCaptureFullSource = {
                     state.captureFullWebSource()
                 },
+                onExportChat = {
+                    state.exportCurrentAiStudioChat()
+                },
                 isLiveAutoPilotEnabled = state.isLiveAutoPilotEnabled,
                 onToggleLiveAutoPilot = { state.toggleLiveAutoPilot() },
                 isAutoPilotConfirmEnabled = state.isAutoPilotConfirmEnabled,
@@ -1623,6 +1627,31 @@ class OmniBrowser : PluginEntry() {
                 )
             }
 
+            if (state.showExportChatDialog) {
+                com.omni.plugin.browser.ui.dialogs.ExportAiStudioChatDialog(
+                    isExporting = state.isExportingChat,
+                    chatTitle = state.exportChatTitle,
+                    modelName = state.exportChatModel,
+                    turnCount = state.exportChatTurnCount,
+                    skippedThoughts = state.exportChatSkippedThoughts,
+                    includeThoughts = state.exportChatIncludeThoughts,
+                    jsonText = state.exportChatJson,
+                    errorText = state.exportChatError,
+                    diagJson = state.exportChatDiagJson,
+                    onToggleIncludeThoughts = { state.exportCurrentAiStudioChat(includeThoughts = it) },
+                    onCopyJson = {
+                        bridge.copyToClipboard(state.exportChatJson)
+                        bridge.showToast("Copied ${state.exportChatTurnCount} turn(s) as JSON")
+                    },
+                    onSaveFile = { state.saveExportedChatToFile() },
+                    onOpenInThreadArchitect = { state.openExportedChatInThreadArchitect() },
+                    onCopyDiag = {
+                        bridge.copyToClipboard(state.exportChatDiagJson)
+                        bridge.showToast("Copied debug diagnostics!")
+                    },
+                    onDismiss = { state.showExportChatDialog = false }
+                )
+            }
             if (state.showStudioLabDialog) {
                 com.omni.plugin.browser.ui.dialogs.StudioLabDialog(
                     bridge = bridge,
