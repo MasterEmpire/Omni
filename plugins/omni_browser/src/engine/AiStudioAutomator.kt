@@ -14,6 +14,7 @@ import androidx.webkit.WebViewFeature
 import com.omni.hub.api.HostBridge
 import com.omni.plugin.browser.utils.AI_STUDIO_HEADLESS_TURBO_SCRIPT
 import com.omni.plugin.browser.utils.AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT
+import com.omni.plugin.browser.utils.AI_STUDIO_THREAD_SWAP_SCRIPT
 import com.omni.plugin.browser.utils.BOT_BYPASS_POLYFILL
 import com.omni.plugin.browser.utils.DOM_SNAPSHOT_SCRIPT
 import com.omni.plugin.browser.engine.buildAiStudioPuppetScript
@@ -47,7 +48,12 @@ data class ActivePuppetSession(
     var onTurnCompleteMetaCallback: ((String, String, Int, Boolean) -> Unit)? = null,
     var onTurnCompleteTelemetryCallback: ((String, String, Int, Boolean, String) -> Unit)? = null,
     var onTurnCompleteWithImagesCallback: ((String, String, Int, Boolean, String, List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null,
-    var onTurnErrorCallback: ((String) -> Unit)? = null,
+        var onThreadSwappedCallback: ((Boolean, String) -> Unit)? = null,
+    var onThreadExportedCallback: ((Boolean, String) -> Unit)? = null,
+    @Volatile var lastSwapAtMs: Long = 0L,
+    @Volatile var lastTurnCompletedAtMs: Long = 0L,
+    @Volatile var swapCount: Int = 0,
+var onTurnErrorCallback: ((String) -> Unit)? = null,
     var isAborted: Boolean = false
 )
 
@@ -261,6 +267,7 @@ class AiStudioAutomator(
                 try {
                     WebViewCompat.addDocumentStartJavaScript(this, AI_STUDIO_HEADLESS_TURBO_SCRIPT, setOf("https://aistudio.google.com"))
                     WebViewCompat.addDocumentStartJavaScript(this, AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT, setOf("https://aistudio.google.com"))
+                    WebViewCompat.addDocumentStartJavaScript(this, AI_STUDIO_THREAD_SWAP_SCRIPT, setOf("https://aistudio.google.com"))
                     bridge.log("WIRE_SETUP", "Registered Turbo & Wire scripts at document-start for [$sessionId]")
                 } catch (e: Exception) {
                     bridge.log("WIRE_SETUP_ERR", "addDocumentStartJavaScript failed for [$sessionId]: ${e.message}")
@@ -481,7 +488,8 @@ class AiStudioAutomator(
                                 }
                             }
                         }
-                        if (capturedImages.isNotEmpty()) {
+                                            sessionInstance.lastTurnCompletedAtMs = System.currentTimeMillis()
+if (capturedImages.isNotEmpty()) {
                             try {
                                 sessionInstance.webView.clearCache(false)
                             } catch (_: Exception) {}
@@ -491,6 +499,7 @@ class AiStudioAutomator(
 
                 @JavascriptInterface
                 fun onPuppetTurnError(err: String) {
+                    sessionInstance.lastTurnCompletedAtMs = System.currentTimeMillis()
                     sessionInstance.turnImages.clear()
                     mainHandler.post {
                         sessionInstance.onTurnErrorCallback?.invoke(err)
@@ -500,6 +509,26 @@ class AiStudioAutomator(
                 fun onTurnUrl(url: String) {
                     if (url.isNotBlank()) {
                         sessionInstance.currentUrl = url
+                    }
+                }
+                @JavascriptInterface
+                fun onPuppetThreadSwapped(success: Boolean, infoJson: String) {
+                    touchHeadlessWebView(sessionInstance.webView)
+                    if (success) {
+                        sessionInstance.lastSwapAtMs = System.currentTimeMillis()
+                        sessionInstance.swapCount++
+                    }
+                    mainHandler.post {
+                        sessionInstance.onThreadSwappedCallback?.invoke(success, infoJson)
+                        sessionInstance.onThreadSwappedCallback = null
+                    }
+                }
+                @JavascriptInterface
+                fun onPuppetThreadExported(success: Boolean, infoJson: String) {
+                    touchHeadlessWebView(sessionInstance.webView)
+                    mainHandler.post {
+                        sessionInstance.onThreadExportedCallback?.invoke(success, infoJson)
+                        sessionInstance.onThreadExportedCallback = null
                     }
                 }
             }, "OmniAutomator")
@@ -589,7 +618,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     if (url != null && url.contains("aistudio.google.com")) {
                         view?.evaluateJavascript("window.__omniProfileId = ${JSONObject.quote(profileId)};", null)
                         bridge.log("AI_STUDIO_INJECT", "Injecting Puppet Core Engine into [$sessionId] ($url)")
-                        val script = buildAiStudioPuppetScript() + "\nwindow.__omniPuppet.init();"
+                        val script = AI_STUDIO_THREAD_SWAP_SCRIPT + "\n" + buildAiStudioPuppetScript() + "\nwindow.__omniPuppet.init();"
                         view?.evaluateJavascript(script, null)
                     }
                 }
@@ -650,6 +679,73 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         }
     }
 
+    fun checkProfileHealthBlock(profileId: String): String? {
+        return try {
+            val analytics = com.omni.plugin.browser.storage.VaultManager(context, bridge).loadAiAnalytics()
+            val entry = analytics[profileId] ?: return null
+            if (entry.needsVerification) {
+                return "Profile '$profileId' requires Google verification. Unlock it in Health Deck first."
+            }
+            if (com.omni.plugin.browser.utils.isQuotaCurrentlyActive(entry.lastQuotaHitTimestamp)) {
+                return "Profile '$profileId' hit quota today (resets at PT midnight)."
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun swapThreadSession(
+        sessionId: String,
+        optsJson: String,
+        safePacing: Boolean = true,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val session = sessions[sessionId]
+        if (session == null) {
+            onDone(false, "{\"ok\":false,\"error\":\"Session '$sessionId' is not active.\"}")
+            return
+        }
+        touchHeadlessWebView(session.webView)
+        val dispatch = {
+            if (!sessions.containsKey(sessionId) || session.isAborted) {
+                onDone(false, "{\"ok\":false,\"error\":\"Session closed before swap.\"}")
+            } else {
+                session.onThreadSwappedCallback = onDone
+                session.webView.evaluateJavascript(
+                    "if (window.__omniPuppet && window.__omniPuppet.swapThread) { window.__omniPuppet.swapThread($optsJson); } else if (window.OmniAutomator && window.OmniAutomator.onPuppetThreadSwapped) { window.OmniAutomator.onPuppetThreadSwapped(false, JSON.stringify({ok:false,error:'Puppet not ready'})); }",
+                    null
+                )
+            }
+        }
+        val lastEventMs = maxOf(session.lastSwapAtMs, session.lastTurnCompletedAtMs)
+        val minGapMs = if (safePacing) (1400L..2600L).random() else 0L
+        val elapsed = System.currentTimeMillis() - lastEventMs
+        if (safePacing && lastEventMs > 0L && elapsed < minGapMs) {
+            val waitMs = minGapMs - elapsed
+            bridge.log("SIM_PACING", "[$sessionId] Pacing thread swap by ${waitMs}ms to avoid rapid-fire spikes")
+            mainHandler.postDelayed({ dispatch() }, waitMs)
+        } else {
+            dispatch()
+        }
+    }
+
+    fun exportThreadSession(
+        sessionId: String,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val session = sessions[sessionId]
+        if (session == null) {
+            onDone(false, "{\"ok\":false,\"error\":\"Session '$sessionId' is not active.\"}")
+            return
+        }
+        touchHeadlessWebView(session.webView)
+        session.onThreadExportedCallback = onDone
+        session.webView.evaluateJavascript(
+            "if (window.__omniPuppet && window.__omniPuppet.exportThread) { window.__omniPuppet.exportThread(); } else if (window.OmniAutomator && window.OmniAutomator.onPuppetThreadExported) { window.OmniAutomator.onPuppetThreadExported(false, JSON.stringify({ok:false,error:'Puppet not ready'})); }",
+            null
+        )
+    }
     fun newChatSession(
         sessionId: String,
         onDone: (Boolean, String?) -> Unit
