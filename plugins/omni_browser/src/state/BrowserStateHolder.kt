@@ -2622,7 +2622,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
                     wv.evaluateJavascript(
                         "(function(){ try { " +
                         "if (!document.querySelector('textarea[formcontrolname=\"promptText\"], textarea[aria-label=\"Enter a prompt\"], textarea')) return 'NO_TA'; " +
-                        "if (!document.querySelector('ms-chat-session')) return 'NO_CHAT'; " +
+                        "if (!document.querySelector('ms-chat-session, ms-chat-view, ms-playground, ms-prompt-box, ms-zero-state, app-root')) return 'NO_SHELL'; " +
                         "return 'READY'; } catch(e) { return 'ERR'; } })()"
                     ) { res ->
                         readyDeferred.complete(res?.replace("\"", "") == "READY")
@@ -2737,13 +2737,15 @@ poolManager.pool.remove(targetId)?.let { wv ->
                         bridge.showToast("Loaded $injected turn(s) on $profName$tailHint")
                         bridge.log("SIM_TAB_HYDRATE", "Tab [$newTabId] hydrated: $statusJson")
                     } else {
-                        bridge.showToast("AI Studio opened, but thread swap failed")
+                        val errHint = try { org.json.JSONObject(statusJson).optString("error", "store not found") } catch (_: Exception) { "store not found" }
+                        bridge.showToast("Thread swap failed: $errHint")
                         bridge.log("SIM_TAB_HYDRATE_ERR", "Tab [$newTabId] swap failed: $statusJson")
                     }
                     break
                 }
                 if (!hydrated) {
-                    bridge.log("SIM_TAB_HYDRATE_WARN", "Visible tab [$newTabId] timed out waiting for AI Studio chat store.")
+                    bridge.showToast("Timed out waiting for AI Studio UI")
+                    bridge.log("SIM_TAB_HYDRATE_WARN", "Visible tab [$newTabId] timed out waiting for AI Studio prompt UI.")
                 }
             }
         } catch (e: Exception) {
