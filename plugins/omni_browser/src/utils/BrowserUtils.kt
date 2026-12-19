@@ -1537,11 +1537,12 @@ val AI_STUDIO_HEADLESS_TURBO_SCRIPT = """
 """.trimIndent()
 val AI_STUDIO_THREAD_SWAP_SCRIPT = """
 (function() {
-    if (window.__omniThreadSwap && window.__omniThreadSwap.__v === 2) return;
+    if (window.__omniThreadSwap && window.__omniThreadSwap.__v === 3) return;
 
     var state = {
         bg: null,
         col: null,
+        acSig: null,
         entitiesSig: null,
         zdSig: null,
         chunkTypeKey: 'Eb',
@@ -1628,18 +1629,21 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
     }
 
     function locateStore() {
-        if (state.bg && state.col && state.entitiesSig && state.zdSig) {
+        try {
+        if (state.bg && state.col && state.acSig && state.entitiesSig && state.zdSig) {
             try {
-                if (state.entitiesSig() instanceof Map && Array.isArray(state.zdSig())) {
+                var curEnt = state.entitiesSig();
+                var curAc = state.acSig();
+                if (curEnt instanceof Map && Array.isArray(curAc) && curAc[0] === state.col && Array.isArray(state.zdSig())) {
                     return { store: state, diag: null };
                 }
-            } catch(_) {
-                state.bg = null;
-                state.col = null;
-                state.entitiesSig = null;
-                state.zdSig = null;
-                state.virginResetSignals = [];
-            }
+            } catch(_) {}
+            state.bg = null;
+            state.col = null;
+            state.acSig = null;
+            state.entitiesSig = null;
+            state.zdSig = null;
+            state.virginResetSignals = [];
         }
 
         var seedInfo = collectSeeds();
@@ -1874,7 +1878,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             if (colMatch) {
                 var zdMatch = findZdOn(colMatch.col, entMapCheck);
                 if (zdMatch) {
-                    chosen = { cand: cand, col: colMatch.col, acKey: colMatch.acKey, zdSig: zdMatch.sig, zdKey: zdMatch.key, entMap: entMapCheck };
+                    chosen = { cand: cand, col: colMatch.col, acKey: colMatch.acKey, acSig: cand.obj[colMatch.acKey], zdSig: zdMatch.sig, zdKey: zdMatch.key, entMap: entMapCheck };
                     break;
                 }
             }
@@ -1905,13 +1909,18 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
 
         var diag = {
-            fail: chosen ? 'OK' : (candidates.length === 0 ? 'NO_BG' : 'NO_COL_OR_ZD'),
+            fail: chosen ? 'OK' : (lvList.length === 0 ? 'NO_LVIEW' : (candidates.length === 0 ? 'NO_BG' : 'NO_COL_OR_ZD')),
+            url: String(location.href || '').slice(0, 90),
             hits: candidates.length,
             hitDetails: hitDetails,
             textHits: textInputKeyHits,
+            mapSigs: mapSignals,
+            sigKeys: sigKeysSample,
             injectors: injectorsFound,
             services: seenSvc.size,
             lvCount: lvList.length,
+            domModelTurns: countDomModelTurns(),
+            ctxTypes: seedInfo.ctxTypes,
             lViewStats: window.__omniLViewStats || null
         };
 
@@ -1956,8 +1965,9 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             }
         }
 
-        state.bg = bg;
+                state.bg = bg;
         state.col = col;
+        state.acSig = chosen.acSig;
         state.entitiesSig = entitiesSig;
         state.zdSig = zdSig;
         state.virginResetSignals = virginReset;
@@ -1965,7 +1975,20 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             try { window.__omniUnhookLView(); } catch(_) {}
         }
         return { store: state, diag: diag };
+        } catch(fatalLocateErr) {
+            return {
+                store: null,
+                diag: {
+                    fail: 'EXCEPTION',
+                    err: String(fatalLocateErr && fatalLocateErr.stack ? fatalLocateErr.stack : fatalLocateErr).slice(0, 500),
+                    url: String(location.href || '').slice(0, 90),
+                    domModelTurns: countDomModelTurns(),
+                    lViewStats: window.__omniLViewStats || null
+                }
+            };
+        }
     }
+
     function makeId(idx) {
         try {
             if (window.crypto && window.crypto.randomUUID) {
@@ -1976,7 +1999,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
     }
 
     window.__omniThreadSwap = {
-        __v: 2,
+        __v: 3,</find>
         probe: function() {
             var res = locateStore();
             if (!res.store) {
@@ -2079,37 +2102,66 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             };
         },
 
-        exportThread: function() {
-            var res = locateStore();
-            if (!res.store) {
-                return { ok: false, error: 'Could not locate AI Studio store', diag: res.diag };
+        exportThread: function(opts) {
+            opts = opts || {};
+            var includeThoughts = !!opts.includeThoughts;
+            try {
+                var res = locateStore();
+                if (!res.store) {
+                    return { ok: false, error: 'Could not locate AI Studio store', diag: res.diag };
+                }
+                var s = res.store;
+                var entMap = s.entitiesSig();
+                var ids = s.zdSig() || [];
+                var outTurns = [];
+                var skippedThoughts = 0;
+                var includedThoughts = 0;
+                for (var i = 0; i < ids.length; i++) {
+                    var c = entMap.get(ids[i]);
+                    if (!c || c.id === 'text-input-chunk-id') continue;
+                    var isThought = !!c.thought;
+                    if (isThought && !includeThoughts) {
+                        skippedThoughts++;
+                        continue;
+                    }
+                    var txt = (c.text !== undefined && c.text !== null) ? String(c.text) : '';
+                    if (!txt.trim()) continue;
+                    var entry = {
+                        role: c.role === 'model' ? 'model' : 'user',
+                        text: txt
+                    };
+                    if (isThought) {
+                        entry.thought = true;
+                        includedThoughts++;
+                    }
+                    outTurns.push(entry);
+                }
+                var sysPrompt = '';
+                try { if (typeof s.col.systemInstructions === 'function') sysPrompt = String(s.col.systemInstructions() || ''); } catch(_) {}
+                var model = '';
+                try { if (s.col.Ga && typeof s.col.Ga.model === 'function') model = String(s.col.Ga.model() || ''); } catch(_) {}
+                return {
+                    ok: true,
+                    model: model,
+                    sysPrompt: sysPrompt,
+                    temporaryChat: isTemporaryChatNow(),
+                    turnCount: outTurns.length,
+                    skippedThoughts: skippedThoughts,
+                    includedThoughts: includedThoughts,
+                    turns: outTurns
+                };
+            } catch(exportErr) {
+                return {
+                    ok: false,
+                    error: 'Export exception: ' + (exportErr && exportErr.message ? exportErr.message : String(exportErr)),
+                    diag: {
+                        fail: 'EXPORT_EXCEPTION',
+                        err: String(exportErr && exportErr.stack ? exportErr.stack : exportErr).slice(0, 500),
+                        url: String(location.href || '').slice(0, 90),
+                        lViewStats: window.__omniLViewStats || null
+                    }
+                };
             }
-            var s = res.store;
-            var entMap = s.entitiesSig();
-            var ids = s.zdSig() || [];
-            var outTurns = [];
-            for (var i = 0; i < ids.length; i++) {
-                var c = entMap.get(ids[i]);
-                if (!c || c.id === 'text-input-chunk-id') continue;
-                if (c.thought) continue;
-                var txt = (c.text !== undefined && c.text !== null) ? String(c.text) : '';
-                if (!txt.trim()) continue;
-                outTurns.push({
-                    role: c.role === 'model' ? 'model' : 'user',
-                    text: txt
-                });
-            }
-            var sysPrompt = '';
-            try { if (typeof s.col.systemInstructions === 'function') sysPrompt = String(s.col.systemInstructions() || ''); } catch(_) {}
-            var model = '';
-            try { if (s.col.Ga && typeof s.col.Ga.model === 'function') model = String(s.col.Ga.model() || ''); } catch(_) {}
-            return {
-                ok: true,
-                model: model,
-                sysPrompt: sysPrompt,
-                temporaryChat: isTemporaryChatNow(),
-                turns: outTurns
-            };
         },
 
         prefillPrompt: function(text) {
