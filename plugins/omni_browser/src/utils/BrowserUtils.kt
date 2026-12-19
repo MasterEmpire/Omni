@@ -1537,7 +1537,7 @@ val AI_STUDIO_HEADLESS_TURBO_SCRIPT = """
 """.trimIndent()
 val AI_STUDIO_THREAD_SWAP_SCRIPT = """
 (function() {
-    if (window.__omniThreadSwap && window.__omniThreadSwap.__v === 3) return;
+    if (window.__omniThreadSwap && window.__omniThreadSwap.__v === 4) return;
 
     var state = {
         bg: null,
@@ -1999,7 +1999,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
     }
 
     window.__omniThreadSwap = {
-        __v: 3,
+        __v: 4,
         probe: function() {
             var res = locateStore();
             if (!res.store) {
@@ -2164,6 +2164,23 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             }
         },
 
+        setSystemPrompt: function(sysPrompt) {
+            try {
+                var res = locateStore();
+                if (!res.store) {
+                    return { ok: false, error: 'Could not locate AI Studio store', diag: res.diag };
+                }
+                var s = res.store;
+                var txt = String(sysPrompt || '');
+                if (isWritableSignal(s.col.systemInstructions)) {
+                    s.col.systemInstructions.set(txt);
+                    return { ok: true, len: txt.length };
+                }
+                return { ok: false, error: 'systemInstructions signal unavailable' };
+            } catch(e) {
+                return { ok: false, error: e && e.message ? e.message : String(e) };
+            }
+        },
         prefillPrompt: function(text) {
             try {
                 var val = String(text || '');
