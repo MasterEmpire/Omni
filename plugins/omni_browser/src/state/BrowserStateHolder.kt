@@ -2615,6 +2615,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
             coroutineScope.launch {
                 val maxTicks = 120 // ~36s max
                 var hydrated = false
+                var attemptedSwap = false
                 for (tick in 0 until maxTicks) {
                     delay(300)
                     val wv = poolManager.pool[newTabId] ?: break
@@ -2712,6 +2713,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
                         "window.__omniLastTabSwap = JSON.stringify(swapRes); " +
                         "} catch(e) { window.__omniLastTabSwap = JSON.stringify({ok:false,error:e.message}); } })(); 'STARTED';"
 
+                    attemptedSwap = true
                     wv.evaluateJavascript(wrapped) { injectDeferred.complete(it ?: "") }
                     injectDeferred.await()
 
@@ -2743,7 +2745,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
                     }
                     break
                 }
-                if (!hydrated) {
+                if (!hydrated && !attemptedSwap) {
                     bridge.showToast("Timed out waiting for AI Studio UI")
                     bridge.log("SIM_TAB_HYDRATE_WARN", "Visible tab [$newTabId] timed out waiting for AI Studio prompt UI.")
                 }
