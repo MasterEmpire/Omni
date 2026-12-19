@@ -950,7 +950,20 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
                 if (!Array.isArray(part)) continue;
                 var isThought = !!jspbGet(part, 13);
                 var txt = jspbGet(part, 2);
+                if (rec.chunkCount <= 2) {
+                    var nonNullFields = [];
+                    for (var fi = 0; fi < part.length; fi++) {
+                        if (part[fi] !== null && part[fi] !== undefined) {
+                            nonNullFields.push((fi + 1) + ':' + (typeof part[fi] === 'boolean' ? String(part[fi]) : typeof part[fi]));
+                        }
+                    }
+                    wireLog('WIRE_PART_SHAPE', 'Stream #' + rec.id + ' chunk #' + rec.chunkCount + ' isThought=' + isThought + ' fields=[' + nonNullFields.join(',') + ']');
+                }
                 if (typeof txt === 'string' && txt.length > 0) {
+                    if (!isThought && !rec.output && /^thinking(?:\.{1,3}|…)?$/i.test(txt.trim())) {
+                        wireLog('WIRE_SKIP_PLACEHOLDER', 'Stream #' + rec.id + ' skipped placeholder text: ' + JSON.stringify(txt));
+                        continue;
+                    }
                     if (isThought) {
                         if (!rec.firstThoughtAt) rec.firstThoughtAt = Date.now();
                         rec.thoughts += txt;
