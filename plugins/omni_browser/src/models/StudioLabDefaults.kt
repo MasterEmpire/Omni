@@ -103,6 +103,9 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
                         exportThread: function() {
                             return rpcCall('studioExportThreadSession', [sId]);
                         },
+                        setSystemPrompt: function(sysPrompt) {
+                            return rpcCall('studioSetSystemPromptSession', [sId, String(sysPrompt || '')]);
+                        },
                         newChat: function() {
                             return rpcCall('studioNewChatSession', [sId]);
                         },
