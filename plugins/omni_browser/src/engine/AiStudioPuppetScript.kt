@@ -326,6 +326,10 @@ fun buildAiStudioPuppetScript(): String {
                 return !inString && braceCount === 0 && bracketCount === 0;
             }
 
+            function isThinkingPlaceholder(txt) {
+                const t = String(txt || '').trim();
+                return /^thinking(?:\.{1,3}|…)?$/i.test(t);
+            }
             function getScreenText(turnEl) {
                 if (!turnEl) {
                     hostLog('SCRAPE_WARN', 'getScreenText called with null turn element.');
@@ -363,6 +367,7 @@ fun buildAiStudioPuppetScript(): String {
                     }
                     document.body.removeChild(tempDiv);
 
+                    if (isThinkingPlaceholder(text)) return '';
                     return text;
                 } catch(e) {
                     hostLog('SCRAPE_ERR', 'Exception in getScreenText: ' + e.message);
@@ -370,10 +375,10 @@ fun buildAiStudioPuppetScript(): String {
                 }
             }
 
-                        function hasTurnAnswerContent(turnEl) {
+            function hasTurnAnswerContent(turnEl) {
                 if (!turnEl) return false;
                 const hasText = Array.from(turnEl.querySelectorAll('ms-text-chunk, ms-code-block, ms-cmark-node, pre code, .rendered-markdown'))
-                    .some(el => !el.closest('ms-thought-chunk'));
+                    .some(el => !el.closest('ms-thought-chunk') && !isThinkingPlaceholder(el.textContent));
                 if (hasText) return true;
                 return Array.from(turnEl.querySelectorAll('ms-image-chunk img.loaded-image, ms-image-chunk img[src^="data:image/"], ms-image-chunk img[src^="blob:"], img.loaded-image'))
                     .some(el => !el.closest('ms-thought-chunk'));
@@ -1240,20 +1245,21 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                     });
 
                     function emitTurnUpdate() {
+                        const safeOutput = isThinkingPlaceholder(currentTurnOutput) ? '' : currentTurnOutput;
                         if (useDeltaMode && window.OmniAutomator && window.OmniAutomator.onPuppetTurnDelta) {
                             const dt = latestTurnThoughts.slice(emittedThoughtsLen);
-                            const doStr = currentTurnOutput.slice(emittedOutputLen);
+                            const doStr = safeOutput.slice(emittedOutputLen);
                             if (dt.length > 0 || doStr.length > 0) {
                                 const isFirstAny = (emittedThoughtsLen === 0 && emittedOutputLen === 0);
                                 emittedThoughtsLen = latestTurnThoughts.length;
-                                emittedOutputLen = currentTurnOutput.length;
+                                emittedOutputLen = safeOutput.length;
                                 window.OmniAutomator.onPuppetTurnDelta(dt, doStr, isFirstAny);
                             }
                         } else if (window.OmniAutomator && window.OmniAutomator.onPuppetTurnProgress) {
-                            if (latestTurnThoughts.length !== emittedThoughtsLen || currentTurnOutput.length !== emittedOutputLen) {
+                            if (latestTurnThoughts.length !== emittedThoughtsLen || safeOutput.length !== emittedOutputLen) {
                                 emittedThoughtsLen = latestTurnThoughts.length;
-                                emittedOutputLen = currentTurnOutput.length;
-                                window.OmniAutomator.onPuppetTurnProgress(latestTurnThoughts, currentTurnOutput);
+                                emittedOutputLen = safeOutput.length;
+                                window.OmniAutomator.onPuppetTurnProgress(latestTurnThoughts, safeOutput);
                             }
                         }
                     }
@@ -1301,7 +1307,7 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                                     idleTicks = 0;
                                 }
                                 const wireText = wire.stitchedOutput || wire.output || '';
-                                if (wireText && wireText.length > currentTurnOutput.length) {
+                                if (wireText && !isThinkingPlaceholder(wireText) && (wireText.length > currentTurnOutput.length || isThinkingPlaceholder(currentTurnOutput))) {
                                     currentTurnOutput = wireText;
                                     idleTicks = 0;
                                 }
@@ -1528,8 +1534,9 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                                 }
                             }
 
-                            // Fallback DOM scraping strictly scoped to new turns (>= baselineModelTurnCount)
-                            if (!wire || (!wire.active && !wire.done)) {
+                            // Fallback DOM scraping strictly scoped to new turns (>= baselineModelTurnCount),
+                            // held back during the first 4s so DOM placeholders cannot race ahead of wire
+                            if ((!wire && totalTurnTicks >= 16) || (wire && !wire.active && !wire.done && totalTurnTicks >= 16)) {
                                 const allModelContainers = getModelTurnNodes();
                                 const newModelContainers = allModelContainers.slice(baselineModelTurnCount);
 
