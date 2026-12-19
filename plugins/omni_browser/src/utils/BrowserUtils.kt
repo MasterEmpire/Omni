@@ -1643,46 +1643,101 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
 
         var seedInfo = collectSeeds();
-        var seen = new Set();
-        var elSeen = new Set();
-        var queue = [];
+        var lViewById = window.__omniLViewById || null;
+        var lvList = [];
+        var lvSeen = new Set();
+
+        function addLv(lv) {
+            if (Array.isArray(lv) && !lvSeen.has(lv)) {
+                lvSeen.add(lv);
+                lvList.push(lv);
+            }
+        }
+
+        // Prioritize LViews tied to mounted prompt/shell elements first
+        for (var i = 0; i < seedInfo.els.length; i++) {
+            var el = seedInfo.els[i];
+            if (!el) continue;
+            var ctx = el.__ngContext__;
+            if (ctx === undefined || ctx === null) continue;
+            if (Array.isArray(ctx)) addLv(ctx);
+            else if (typeof ctx === 'object' && Array.isArray(ctx.lView)) addLv(ctx.lView);
+            else if (typeof ctx === 'number' && lViewById && lViewById[ctx]) addLv(lViewById[ctx]);
+        }
+        if (lViewById) {
+            var lvKeys = Object.keys(lViewById);
+            for (var lvi = 0; lvi < lvKeys.length; lvi++) {
+                addLv(lViewById[lvKeys[lvi]]);
+            }
+        }
+
+        var services = [];
+        var seenSvc = new Set();
+        var seenMap = new Set();
         var injectorsFound = 0;
         var mapSignals = [];
         var textInputKeyHits = [];
         var sigKeysSample = [];
-        var ctxHits = 0;
 
-        var lViewById = window.__omniLViewById || null;
-
-        function pushObj(o, d, front) {
-            if (!o || typeof o !== 'object' || seen.has(o)) return;
+        function addSvc(o, d) {
+            if (!o || typeof o !== 'object') return;
             if (o instanceof Node || o === window || o === document) return;
-            if (seen.size >= 4000) return;
-            seen.add(o);
-            if (front) queue.unshift({ obj: o, depth: d });
-            else queue.push({ obj: o, depth: d });
+            if (Array.isArray(o) || o instanceof Map || o instanceof Set) return;
+            if (seenSvc.has(o) || seenSvc.size >= 6000) return;
+            seenSvc.add(o);
+            services.push({ obj: o, depth: d });
         }
 
-        for (var i = 0; i < seedInfo.els.length; i++) {
-            var el = seedInfo.els[i];
-            if (!el || elSeen.has(el)) continue;
-            elSeen.add(el);
-            var ctx = el.__ngContext__;
-            if (ctx === undefined || ctx === null) continue;
-            ctxHits++;
-            if (Array.isArray(ctx)) {
-                pushObj(ctx, 0, false);
-            } else if (typeof ctx === 'object' && Array.isArray(ctx.lView)) {
-                pushObj(ctx.lView, 0, false);
-            } else if (typeof ctx === 'number' && lViewById && lViewById[ctx]) {
-                pushObj(lViewById[ctx], 0, false);
+        function drainMap(m) {
+            if (!(m instanceof Map) || seenMap.has(m)) return;
+            seenMap.add(m);
+            injectorsFound++;
+            try {
+                m.forEach(function(rec) {
+                    if (rec && typeof rec === 'object') {
+                        if (rec.value && typeof rec.value === 'object' && rec.value !== rec) {
+                            addSvc(rec.value, 0);
+                        } else {
+                            addSvc(rec, 0);
+                        }
+                    }
+                });
+            } catch(_) {}
+        }
+
+        // Go straight to Angular Ivy header slots: 8=CONTEXT, 9=INJECTOR, 10..13=ENVIRONMENT/R3Injector
+        for (var li = 0; li < lvList.length; li++) {
+            var lv = lvList[li];
+            if (lv[8] && typeof lv[8] === 'object') {
+                addSvc(lv[8], 0);
             }
-        }
-
-        if (lViewById) {
-            var lvKeys = Object.keys(lViewById);
-            for (var lvi = 0; lvi < lvKeys.length; lvi++) {
-                pushObj(lViewById[lvKeys[lvi]], 0, false);
+            for (var slot = 9; slot <= 13 && slot < lv.length; slot++) {
+                var slotObj = lv[slot];
+                if (!slotObj || typeof slotObj !== 'object') continue;
+                if (slotObj instanceof Map) {
+                    drainMap(slotObj);
+                    continue;
+                }
+                addSvc(slotObj, 0);
+                var sKeys;
+                try { sKeys = Object.keys(slotObj); } catch(_) { continue; }
+                for (var sk = 0; sk < sKeys.length; sk++) {
+                    var sv;
+                    try { sv = slotObj[sKeys[sk]]; } catch(_) { continue; }
+                    if (sv instanceof Map) {
+                        drainMap(sv);
+                    } else if (sv && typeof sv === 'object' && !(sv instanceof Node) && !Array.isArray(sv) && !(sv instanceof Set)) {
+                        addSvc(sv, 0);
+                        // Check 1 level deeper for env.injector.records (works even if Closure minified key names)
+                        var innerKeys;
+                        try { innerKeys = Object.keys(sv); } catch(_) { continue; }
+                        for (var ik = 0; ik < innerKeys.length; ik++) {
+                            var iv;
+                            try { iv = sv[innerKeys[ik]]; } catch(_) { continue; }
+                            if (iv instanceof Map) drainMap(iv);
+                        }
+                    }
+                }
             }
         }
 
@@ -1691,38 +1746,13 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         var fallbackBg = null;
         var fallbackEntitiesSig = null;
 
-        while (queue.length > 0 && !bg) {
-            var item = queue.shift();
-            var obj = item.obj;
-            var depth = item.depth;
-
-            if (Array.isArray(obj)) {
-                var len = Math.min(obj.length, 160);
-                for (var idx = 0; idx < len; idx++) {
-                    var av = obj[idx];
-                    if (av && typeof av === 'object') {
-                        pushObj(av, depth + 1);
-                    }
-                }
-                continue;
-            }
-
-            // Inspect Angular R3Injector.records Map where root singletons live (prioritized)
-            if (obj.records instanceof Map) {
-                injectorsFound++;
-                try {
-                    obj.records.forEach(function(rec) {
-                        if (rec && rec.value && typeof rec.value === 'object' && rec.value !== rec) {
-                            pushObj(rec.value, depth + 1, true);
-                        }
-                    });
-                } catch(_) {}
-            }
-
-            if (depth > 4) continue;
-
+        for (var si = 0; si < services.length && !bg; si++) {
+            var cur = services[si];
+            var obj = cur.obj;
+            var depth = cur.depth;
             var keys;
             try { keys = Object.keys(obj); } catch(_) { continue; }
+
             for (var kIdx = 0; kIdx < keys.length; kIdx++) {
                 var k = keys[kIdx];
                 var val;
@@ -1755,13 +1785,13 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                             }
                         }
                     }
-                } else if (val && typeof val === 'object' && !(val instanceof Set) && !Array.isArray(val)) {
+                } else if (val && typeof val === 'object' && depth < 1) {
                     if (val instanceof Map) {
                         if (val.has('text-input-chunk-id')) {
                             textInputKeyHits.push('RAW_MAP:' + k + ':size=' + val.size);
                         }
-                    } else if (depth < 4) {
-                        pushObj(val, depth + 1);
+                    } else if (!(val instanceof Set) && !Array.isArray(val)) {
+                        addSvc(val, depth + 1);
                     }
                 }
             }
@@ -1773,24 +1803,22 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
 
         var diag = {
-            url: String(location.href || '').slice(0, 90),
-            ctxTypes: seedInfo.ctxTypes,
-            ctxHits: ctxHits,
             lViewStats: window.__omniLViewStats || null,
-            visited: seen.size,
+            lvCount: lvList.length,
             injectors: injectorsFound,
+            services: seenSvc.size,
+            bgFound: !!bg,
             textHits: textInputKeyHits,
             mapSigs: mapSignals,
             sigKeys: sigKeysSample,
-            msTags: seedInfo.msTags,
-            bgFound: !!bg
+            url: String(location.href || '').slice(0, 80),
+            msTags: seedInfo.msTags
         };
 
         if (!bg || !entitiesSig) {
             return { store: null, diag: diag };
         }
 
-        // Auto-detect minified chunk type key (currently Eb) from template chunk
         var entMap = entitiesSig();
         var tpl = entMap.get('text-input-chunk-id');
         if (!tpl) {
@@ -1809,7 +1837,6 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             }
         }
 
-        // Find ac()[0] chat column
         var col = null;
         var bgKeys = Object.keys(bg);
         for (var bIdx = 0; bIdx < bgKeys.length; bIdx++) {
@@ -1817,17 +1844,14 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             if (isWritableSignal(bv)) {
                 try {
                     var arr = bv();
-                    if (Array.isArray(arr) && arr[0] && typeof arr[0] === 'object') {
-                        if (typeof arr[0].systemInstructions === 'function') {
-                            col = arr[0];
-                            break;
-                        }
+                    if (Array.isArray(arr) && arr[0] && typeof arr[0] === 'object' && typeof arr[0].systemInstructions === 'function') {
+                        col = arr[0];
+                        break;
                     }
                 } catch(_) {}
             }
         }
         if (!col) {
-            // Fallback: find writable array signal whose first element holds writable array + object signals
             for (var b2 = 0; b2 < bgKeys.length; b2++) {
                 var bv2 = bg[bgKeys[b2]];
                 if (isWritableSignal(bv2)) {
@@ -1891,7 +1915,6 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
         return { store: state, diag: diag };
     }
-
     function makeId(idx) {
         try {
             if (window.crypto && window.crypto.randomUUID) {
