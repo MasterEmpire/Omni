@@ -1494,6 +1494,339 @@ val AI_STUDIO_HEADLESS_TURBO_SCRIPT = """
     };
 })();
 """.trimIndent()
+val AI_STUDIO_THREAD_SWAP_SCRIPT = """
+(function() {
+    if (window.__omniThreadSwap) return;
+
+    var state = {
+        bg: null,
+        col: null,
+        entitiesSig: null,
+        zdSig: null,
+        chunkTypeKey: 'Eb',
+        virginResetSignals: []
+    };
+
+    function isWritableSignal(fn) {
+        return typeof fn === 'function' && typeof fn.set === 'function' && typeof fn.update === 'function';
+    }
+
+    function countDomModelTurns() {
+        try {
+            var raw = Array.from(document.querySelectorAll('.chat-turn-container.model, ms-chat-turn .chat-turn-container.model, [data-turn-role="Model"]'));
+            return raw.filter(function(el, idx) {
+                return raw.indexOf(el) === idx && !raw.some(function(other) { return other !== el && other.contains(el); });
+            }).length;
+        } catch(_) {
+            return 0;
+        }
+    }
+
+    function locateStore() {
+        if (state.bg && state.col && state.entitiesSig && state.zdSig) {
+            try {
+                if (state.entitiesSig() instanceof Map && Array.isArray(state.zdSig())) {
+                    return state;
+                }
+            } catch(_) {
+                state.bg = null;
+                state.col = null;
+                state.entitiesSig = null;
+                state.zdSig = null;
+                state.virginResetSignals = [];
+            }
+        }
+
+        var host = document.querySelector('ms-chat-session');
+        if (!host || !host.__ngContext__) return null;
+        var ctx = host.__ngContext__;
+        var lview = Array.isArray(ctx) ? ctx : (ctx && Array.isArray(ctx.lView) ? ctx.lView : null);
+        if (!lview) return null;
+
+        var seen = new Set();
+        var queue = [];
+        for (var i = 0; i < lview.length; i++) {
+            var item = lview[i];
+            if (item && typeof item === 'object') queue.push({ obj: item, depth: 0 });
+        }
+
+        var bg = null;
+        var entitiesSig = null;
+
+        while (queue.length > 0 && !bg) {
+            var cur = queue.shift();
+            var obj = cur.obj;
+            var depth = cur.depth;
+            if (!obj || typeof obj !== 'object' || seen.has(obj)) continue;
+            seen.add(obj);
+            if (obj instanceof Node || obj === window || obj === document) continue;
+
+            var keys;
+            try { keys = Object.keys(obj); } catch(_) { continue; }
+            for (var kIdx = 0; kIdx < keys.length; kIdx++) {
+                var k = keys[kIdx];
+                var val;
+                try { val = obj[k]; } catch(_) { continue; }
+                if (isWritableSignal(val)) {
+                    try {
+                        var inner = val();
+                        if (inner instanceof Map && inner.has('text-input-chunk-id')) {
+                            bg = obj;
+                            entitiesSig = val;
+                            break;
+                        }
+                    } catch(_) {}
+                } else if (depth < 3 && val && typeof val === 'object' && !(val instanceof Map) && !(val instanceof Set) && !Array.isArray(val)) {
+                    queue.push({ obj: val, depth: depth + 1 });
+                }
+            }
+        }
+
+        if (!bg || !entitiesSig) return null;
+
+        var tpl = entitiesSig().get('text-input-chunk-id');
+        if (tpl && typeof tpl === 'object') {
+            var tplKeys = Object.keys(tpl);
+            for (var tIdx = 0; tIdx < tplKeys.length; tIdx++) {
+                if (tpl[tplKeys[tIdx]] === 'text') {
+                    state.chunkTypeKey = tplKeys[tIdx];
+                    break;
+                }
+            }
+        }
+
+        var col = null;
+        var bgKeys = Object.keys(bg);
+        for (var bIdx = 0; bIdx < bgKeys.length; bIdx++) {
+            var bv = bg[bgKeys[bIdx]];
+            if (isWritableSignal(bv)) {
+                try {
+                    var arr = bv();
+                    if (Array.isArray(arr) && arr[0] && typeof arr[0].systemInstructions === 'function') {
+                        col = arr[0];
+                        break;
+                    }
+                } catch(_) {}
+            }
+        }
+        if (!col) return null;
+
+        var zdSig = (isWritableSignal(col.zd) && Array.isArray(col.zd())) ? col.zd : null;
+        if (!zdSig) {
+            var entMap = entitiesSig();
+            var cKeys = Object.keys(col);
+            for (var cIdx = 0; cIdx < cKeys.length; cIdx++) {
+                var cs = col[cKeys[cIdx]];
+                if (isWritableSignal(cs)) {
+                    try {
+                        var cv = cs();
+                        if (Array.isArray(cv) && (cv.length === 0 || entMap.has(cv[0]))) {
+                            zdSig = cs;
+                            break;
+                        }
+                    } catch(_) {}
+                }
+            }
+        }
+        if (!zdSig) return null;
+
+        var virginReset = [];
+        var colKeys = Object.keys(col);
+        for (var rIdx = 0; rIdx < colKeys.length; rIdx++) {
+            var rk = colKeys[rIdx];
+            var rs = col[rk];
+            if (rs !== zdSig && isWritableSignal(rs)) {
+                try {
+                    if (rs() === undefined) {
+                        virginReset.push({ key: rk, sig: rs });
+                    }
+                } catch(_) {}
+            }
+        }
+
+        state.bg = bg;
+        state.col = col;
+        state.entitiesSig = entitiesSig;
+        state.zdSig = zdSig;
+        state.virginResetSignals = virginReset;
+        return state;
+    }
+
+    function makeId(idx) {
+        try {
+            if (window.crypto && window.crypto.randomUUID) {
+                return window.crypto.randomUUID().toUpperCase();
+            }
+        } catch(_) {}
+        return 'SIM-' + Date.now() + '-' + idx + '-' + Math.random().toString(16).slice(2, 10);
+    }
+
+    function isTemporaryChatNow() {
+        return !!(
+            document.querySelector('ms-incognito-mode-indicator') ||
+            document.querySelector('.incognito-container') ||
+            (document.querySelector('.page-title') ? (document.querySelector('.page-title').textContent || '') : '').toLowerCase().indexOf('temporary chat') !== -1
+        );
+    }
+
+    window.__omniThreadSwap = {
+        probe: function() {
+            var s = locateStore();
+            if (!s) {
+                return { ok: false, error: 'Store not mounted yet', domModelTurns: countDomModelTurns(), isTemporaryChat: isTemporaryChatNow() };
+            }
+            var curIds = [];
+            try { curIds = s.zdSig() || []; } catch(_) {}
+            return {
+                ok: true,
+                chunkTypeKey: s.chunkTypeKey,
+                resetKeys: s.virginResetSignals.map(function(x) { return x.key; }),
+                totalTurns: curIds.length,
+                domModelTurns: countDomModelTurns(),
+                hasSystemInstructions: isWritableSignal(s.col.systemInstructions),
+                isTemporaryChat: isTemporaryChatNow()
+            };
+        },
+
+        swap: function(opts) {
+            opts = opts || {};
+            var s = locateStore();
+            if (!s) {
+                return { ok: false, error: 'Could not locate AI Studio Angular store on ms-chat-session' };
+            }
+
+            var rawTurns = Array.isArray(opts.turns) ? opts.turns : [];
+            var nextEntities = new Map();
+            var oldTpl = s.entitiesSig().get('text-input-chunk-id');
+            var freshInput = {};
+            if (oldTpl && typeof oldTpl === 'object') {
+                Object.assign(freshInput, oldTpl, { text: '' });
+            } else {
+                freshInput.id = 'text-input-chunk-id';
+                freshInput[s.chunkTypeKey] = 'text';
+                freshInput.role = 'user';
+                freshInput.text = '';
+            }
+            nextEntities.set('text-input-chunk-id', freshInput);
+
+            var nextIds = [];
+            var baseTs = Date.now() - (rawTurns.length * 1000);
+            for (var i = 0; i < rawTurns.length; i++) {
+                var t = rawTurns[i];
+                if (!t) continue;
+                var txt = (t.text !== undefined && t.text !== null) ? String(t.text) : '';
+                if (!txt.trim()) continue;
+                var rawRole = String(t.role || 'user').toLowerCase();
+                var role = (rawRole === 'model' || rawRole === 'assistant') ? 'model' : 'user';
+                var id = makeId(i);
+                var entry = {
+                    id: id,
+                    role: role,
+                    text: txt,
+                    timestamp: baseTs + (i * 1000),
+                    tokenCount: 0,
+                    uc: 1,
+                    thought: false
+                };
+                entry[s.chunkTypeKey] = 'text';
+                nextEntities.set(id, entry);
+                nextIds.push(id);
+            }
+
+            // Reset leftover turn/server tokens (NOa, Io, Kz, iY) back to virgin undefined
+            var wiped = [];
+            for (var vIdx = 0; vIdx < s.virginResetSignals.length; vIdx++) {
+                var vr = s.virginResetSignals[vIdx];
+                try { vr.sig.set(undefined); wiped.push(vr.key); } catch(_) {}
+            }
+            ['NOa', 'Io', 'Kz', 'iY'].forEach(function(k) {
+                if (isWritableSignal(s.col[k])) {
+                    try { s.col[k].set(undefined); if (wiped.indexOf(k) === -1) wiped.push(k); } catch(_) {}
+                }
+            });
+
+            if (typeof opts.sysPrompt === 'string' && isWritableSignal(s.col.systemInstructions)) {
+                try { s.col.systemInstructions.set(opts.sysPrompt); } catch(_) {}
+            }
+
+            if (isWritableSignal(s.bg.wf)) try { s.bg.wf.set([]); } catch(_) {}
+            if (isWritableSignal(s.bg.chatHistory)) try { s.bg.chatHistory.set([]); } catch(_) {}
+            if (isWritableSignal(s.bg.error)) try { s.bg.error.set(undefined); } catch(_) {}
+            if (isWritableSignal(s.bg.V)) try { s.bg.V.set(-1); } catch(_) {}
+
+            s.entitiesSig.set(nextEntities);
+            s.zdSig.set(nextIds);
+            if (isWritableSignal(s.bg.F)) try { s.bg.F.set(Date.now()); } catch(_) {}
+
+            if (opts.resetWire !== false && window.__omniWire && window.__omniWire.resetAll) {
+                try { window.__omniWire.resetAll(); } catch(_) {}
+            }
+
+            return {
+                ok: true,
+                injectedTurns: nextIds.length,
+                chunkTypeKey: s.chunkTypeKey,
+                resetKeys: wiped,
+                isTemporaryChat: isTemporaryChatNow()
+            };
+        },
+
+        exportThread: function() {
+            var s = locateStore();
+            if (!s) {
+                return { ok: false, error: 'Could not locate AI Studio store' };
+            }
+            var entMap = s.entitiesSig();
+            var ids = s.zdSig() || [];
+            var outTurns = [];
+            for (var i = 0; i < ids.length; i++) {
+                var c = entMap.get(ids[i]);
+                if (!c || c.id === 'text-input-chunk-id') continue;
+                if (c.thought) continue;
+                var txt = (c.text !== undefined && c.text !== null) ? String(c.text) : '';
+                if (!txt.trim()) continue;
+                outTurns.push({
+                    role: c.role === 'model' ? 'model' : 'user',
+                    text: txt
+                });
+            }
+            var sysPrompt = '';
+            try { if (typeof s.col.systemInstructions === 'function') sysPrompt = String(s.col.systemInstructions() || ''); } catch(_) {}
+            var model = '';
+            try { if (s.col.Ga && typeof s.col.Ga.model === 'function') model = String(s.col.Ga.model() || ''); } catch(_) {}
+            return {
+                ok: true,
+                model: model,
+                sysPrompt: sysPrompt,
+                temporaryChat: isTemporaryChatNow(),
+                turns: outTurns
+            };
+        },
+
+        prefillPrompt: function(text) {
+            try {
+                var val = String(text || '');
+                var all = Array.from(document.querySelectorAll('textarea[formcontrolname="promptText"], textarea[aria-label="Enter a prompt"], textarea'));
+                var el = all.length > 0 ? all[all.length - 1] : null;
+                if (!el) return false;
+                el.focus();
+                var desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+                if (desc && desc.set) desc.set.call(el, val);
+                else el.value = val;
+                el.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+                try {
+                    el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: val }));
+                } catch(_) {}
+                el.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+                el.scrollTop = el.scrollHeight;
+                return true;
+            } catch(_) {
+                return false;
+            }
+        }
+    };
+})();
+""".trimIndent()
 val AI_STUDIO_READ_ALOUD_SCRIPT = """
 (function() {
     if (window.__omniVoiceInstalled) {
