@@ -1108,7 +1108,10 @@ object LiveAutoPilotEngine {
                             if (latestWire.httpStatus === 429 || latestWire.statusCode === 8 || lowerErr.includes('quota') || lowerErr.includes('resource_exhausted')) {
                                 if (!latestWire.__quotaReported) {
                                     latestWire.__quotaReported = true;
-                                    if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportQuotaHit) {
+                                    var wqType = latestWire.quotaType === 'IMAGE' ? 'IMAGE' : 'TEXT';
+                                    if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportTypedQuotaHit) {
+                                        window.OmniAnalyticsBridge.reportTypedQuotaHit(window.__omniProfileId || 'default', wqType, String(latestWire.error).slice(0, 120));
+                                    } else if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportQuotaHit) {
                                         window.OmniAnalyticsBridge.reportQuotaHit(window.__omniProfileId || 'default', String(latestWire.error).slice(0, 120));
                                     }
                                 }
