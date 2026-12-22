@@ -16,6 +16,9 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 data class ResolvedAudioStream(
     val url: String,
@@ -102,8 +105,118 @@ object NewPipeAudioResolver {
         }
     }
 
+    fun warmUp() {
+        runCatching { ensureInitialized() }
+    }
+
     fun invalidate(videoId: String) {
         cache.remove(videoId)
+    }
+
+    fun downloadAudioStream(
+        stream: ResolvedAudioStream,
+        targetDir: File,
+        baseFilename: String,
+        onProgress: (Float) -> Unit = {},
+        isCancelled: () -> Boolean = { false },
+        logger: (String, String) -> Unit = { _, _ -> }
+    ): File? {
+        val ext = when {
+            stream.formatName.contains("M4A", ignoreCase = true) || stream.formatName.contains("MP4", ignoreCase = true) -> "m4a"
+            stream.formatName.contains("WEBM", ignoreCase = true) || stream.formatName.contains("OPUS", ignoreCase = true) -> "webm"
+            else -> "m4a"
+        }
+        targetDir.mkdirs()
+        val finalFile = File(targetDir, "$baseFilename.$ext")
+        val partFile = File(targetDir, ".$baseFilename.${System.currentTimeMillis()}.part")
+        val chunkSize = 512L * 1024L
+
+        try {
+            FileOutputStream(partFile).use { out ->
+                var offset = 0L
+                var totalLen = -1L
+                var usePlainGet = false
+                var finished = false
+
+                while (!finished) {
+                    if (isCancelled()) {
+                        partFile.delete()
+                        return null
+                    }
+                    val reqBuilder = OkHttpRequest.Builder()
+                        .url(stream.url)
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0")
+                    if (!usePlainGet) {
+                        val end = if (totalLen > 0L) minOf(offset + chunkSize - 1L, totalLen - 1L) else (offset + chunkSize - 1L)
+                        reqBuilder.header("Range", "bytes=$offset-$end")
+                    }
+
+                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.code == 416) {
+                            finished = true
+                            return@use
+                        }
+                        if (!resp.isSuccessful) {
+                            throw IOException("HTTP ${resp.code}")
+                        }
+                        val contentRange = resp.header("Content-Range")
+                        if (resp.code == 206 && contentRange != null) {
+                            val slashIdx = contentRange.lastIndexOf('/')
+                            if (slashIdx >= 0) {
+                                contentRange.substring(slashIdx + 1).trim().toLongOrNull()?.let {
+                                    if (it > 0L) totalLen = it
+                                }
+                            }
+                        } else if (resp.code == 200) {
+                            usePlainGet = true
+                            val cl = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                            if (cl > 0L) totalLen = cl
+                        }
+
+                        val bodyStream = resp.body?.byteStream() ?: throw IOException("Empty response body")
+                        val buf = ByteArray(16 * 1024)
+                        var readInChunk = 0L
+                        while (true) {
+                            if (isCancelled()) {
+                                partFile.delete()
+                                return null
+                            }
+                            val n = bodyStream.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            offset += n
+                            readInChunk += n
+                            if (totalLen > 0L) {
+                                onProgress((offset.toFloat() / totalLen.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+
+                        if (usePlainGet || readInChunk == 0L || (totalLen > 0L && offset >= totalLen)) {
+                            finished = true
+                        }
+                    }
+                }
+                out.flush()
+            }
+
+            if (partFile.length() < 4096L) {
+                val len = partFile.length()
+                partFile.delete()
+                logger("AUDIO_DL_ERR", "Downloaded file too small ($len bytes)")
+                return null
+            }
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                partFile.copyTo(finalFile, overwrite = true)
+                partFile.delete()
+            }
+            onProgress(1f)
+            return finalFile
+        } catch (e: Exception) {
+            logger("AUDIO_DL_ERR", "Direct download failed for '$baseFilename': ${e.message}")
+            runCatching { partFile.delete() }
+            return null
+        }
     }
 
     fun resolveBestAudio(
