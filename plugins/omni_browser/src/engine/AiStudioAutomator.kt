@@ -55,6 +55,7 @@ data class ActivePuppetSession(
     @Volatile var lastTurnCompletedAtMs: Long = 0L,
     @Volatile var swapCount: Int = 0,
 var onTurnErrorCallback: ((String) -> Unit)? = null,
+    @Volatile var isImageSession: Boolean = false,
     var isAborted: Boolean = false
 )
 
@@ -239,7 +240,8 @@ class AiStudioAutomator(
             sessionId = sessionId,
             profileId = profileId,
             model = model,
-            webView = WebView(context.applicationContext)
+            webView = WebView(context.applicationContext),
+            isImageSession = com.omni.plugin.browser.utils.isImageModelOrConfig(model = model)
         )
 
         val autoWv = sessionInstance.webView.apply {
@@ -548,9 +550,10 @@ if (capturedImages.isNotEmpty()) {
                             context, bridge, pId.ifEmpty { profileId }, isHeadless = true
                         )
                     },
-                    onQuotaHit = { pId, reason ->
+                    onQuotaHit = { pId, qType, reason ->
+                        val resolvedQType = if (sessionInstance.isImageSession || qType == "IMAGE") "IMAGE" else "TEXT"
                         com.omni.plugin.browser.storage.VaultManager.recordQuotaHit(
-                            context, bridge, pId.ifEmpty { profileId }, reason
+                            context, bridge, pId.ifEmpty { profileId }, reason, resolvedQType
                         )
                     },
                     onLog = { tag, msg -> bridge.log(tag, msg) },
@@ -688,15 +691,18 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         }
     }
 
-    fun checkProfileHealthBlock(profileId: String): String? {
+    fun checkProfileHealthBlock(profileId: String, quotaType: String = "TEXT"): String? {
         return try {
             val analytics = com.omni.plugin.browser.storage.VaultManager(context, bridge).loadAiAnalytics()
             val entry = analytics[profileId] ?: return null
             if (entry.needsVerification) {
                 return "Profile '$profileId' requires Google verification. Unlock it in Health Deck first."
             }
-            if (com.omni.plugin.browser.utils.isQuotaCurrentlyActive(entry.lastQuotaHitTimestamp)) {
-                return "Profile '$profileId' hit quota today (resets at PT midnight)."
+            val normType = if (quotaType.equals("IMAGE", ignoreCase = true)) "IMAGE" else "TEXT"
+            val qTs = if (normType == "IMAGE") entry.lastImageQuotaHitTimestamp else entry.lastTextQuotaHitTimestamp
+            if (com.omni.plugin.browser.utils.isQuotaCurrentlyActive(qTs)) {
+                val label = if (normType == "IMAGE") "Image" else "Text"
+                return "Profile '$profileId' hit $label quota today (resets at PT midnight)."
             }
             null
         } catch (_: Exception) {
@@ -826,6 +832,14 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
 
         val script = "if (window.__omniPuppet) { window.__omniPuppet.configure(${configObj}); }"
         session.webView.evaluateJavascript(script, null)
+        val effectiveModel = model.ifEmpty { session.model }
+        session.isImageSession = com.omni.plugin.browser.utils.isImageModelOrConfig(
+            model = effectiveModel,
+            outputFormat = outputFormat,
+            aspectRatio = aspectRatio,
+            resolution = resolution
+        )
+        session.webView.evaluateJavascript("window.__omniSessionIsImageMode = ${session.isImageSession};", null)
     }
 
     fun executeSessionTurn(
