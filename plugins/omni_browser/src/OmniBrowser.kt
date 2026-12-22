@@ -1078,6 +1078,13 @@ class OmniBrowser : PluginEntry() {
                         activeDownloadsCount = state.trackedDownloadIds.size,
                         canGoBack = state.canGoBack,
                         canGoForward = state.canGoForward,
+                        onCopyUrl = {
+                            val rawToCopy = state.urlInputText.trim().ifEmpty { state.currentUrl }
+                            if (rawToCopy.isNotEmpty() && rawToCopy != "about:blank") {
+                                bridge.copyToClipboard(sanitizeUrlForCopy(rawToCopy))
+                                bridge.showToast("📋 Copied link!")
+                            }
+                        },
                         onTopBarDragStart = { state.onTopBarDragStart() },
                         onTopBarDrag = { state.onTopBarDrag(it) },
                         onTopBarDragEnd = { state.onTopBarDragEnd() },
@@ -1278,6 +1285,7 @@ class OmniBrowser : PluginEntry() {
                     onDismiss = { state.showMenu = false },
                     canGoBack = state.canGoBack,
                     canGoForward = state.canGoForward,
+                    isLoading = state.isLoading,
                     currentUrl = state.currentUrl,
                                         dataSaverMode = state.dataSaverMode,
                     onToggleDataSaver = { state.toggleDataSaver() },
@@ -1318,6 +1326,7 @@ class OmniBrowser : PluginEntry() {
                         }
                     }
                 },
+                onStopLoading = { state.stopLoadingCurrentPage() },
                 onNewTab = { state.createNewTab() },
                 onOpenTabSwitcher = { state.openTabSwitcher(focusManager) },
                 onQuickToggleTab = { state.togglePreviousTab() },
