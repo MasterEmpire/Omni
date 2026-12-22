@@ -641,7 +641,6 @@ class OmniMusicPlugin : PluginEntry() {
                         window.OmniBridge.onNativeStateChange(state, dur, cur);
 
                         if (state === 1) {
-                            if (player.setPlaybackQuality) player.setPlaybackQuality('small');
                             startTicker();
                         } else {
                             stopTicker();
@@ -691,7 +690,6 @@ class OmniMusicPlugin : PluginEntry() {
                                 startSeconds: start,
                                 suggestedQuality: 'small'
                             });
-                            if (player.setPlaybackQuality) player.setPlaybackQuality('small');
                         }
                     }
 
@@ -711,16 +709,22 @@ class OmniMusicPlugin : PluginEntry() {
         stallWatchdogRunnable = null
     }
 
-    private fun armStallWatchdog(reasonState: Int) {
+    private fun armStallWatchdog(
+        reasonState: Int,
+        timeoutMs: Long? = null,
+        allowDuringRecovery: Boolean = false
+    ) {
         stallWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
         if (userRequestedPause || isOfflineDeckActive || currentPlayingTrack == null) return
+        val delayMs = timeoutMs ?: if (reasonState == -1) 3_500L else 5_500L
         val watchdog = Runnable {
-            if (!isPluginStopped && !isOfflineDeckActive && !userRequestedPause && !isPlaying && !isRecovering && currentPlayingTrack != null) {
+            val recoveryOk = allowDuringRecovery || !isRecovering
+            if (!isPluginStopped && !isOfflineDeckActive && !userRequestedPause && !isPlaying && recoveryOk && currentPlayingTrack != null) {
                 scheduleStreamRecovery("Stalled in state $reasonState")
             }
         }
         stallWatchdogRunnable = watchdog
-        mainHandler.postDelayed(watchdog, 10_000L)
+        mainHandler.postDelayed(watchdog, delayMs)
     }
 
     private fun scheduleStreamRecovery(reason: String) {
@@ -742,7 +746,7 @@ class OmniMusicPlugin : PluginEntry() {
         isRecovering = true
         trackWasSeeked = true
         val resumeAt = lastKnownGoodPosSec.coerceAtLeast(playbackProgressSec).coerceAtLeast(0f)
-        val delayMs = if (recoveryAttempts == 1) 700L else 1400L
+        val delayMs = if (recoveryAttempts == 1) 250L else 350L
         val attempt = recoveryAttempts
 
         activeBridge?.log(
@@ -756,8 +760,10 @@ class OmniMusicPlugin : PluginEntry() {
                 return@Runnable
             }
             val wv = playerWebView ?: return@Runnable
-            if (attempt <= 2 && isPlayerReady) {
+            val useHardRebuild = (attempt >= 2) || !isPlayerReady
+            if (!useHardRebuild) {
                 wv.evaluateJavascript("javascript:loadTrack('${track.id}', $resumeAt);", null)
+                armStallWatchdog(-99, timeoutMs = 5_000L, allowDuringRecovery = true)
             } else {
                 val ctx = activeContext ?: return@Runnable
                 val appOrigin = "https://" + ctx.packageName
@@ -765,8 +771,8 @@ class OmniMusicPlugin : PluginEntry() {
                 pendingTrackToPlay = null
                 val startInt = resumeAt.toInt().coerceAtLeast(0)
                 wv.loadDataWithBaseURL(appOrigin, buildPlayerHtml(appOrigin, track.id, startInt), "text/html", "UTF-8", null)
+                armStallWatchdog(-99, timeoutMs = 9_500L, allowDuringRecovery = true)
             }
-            armStallWatchdog(-99)
         }
         recoveryRunnable = task
         mainHandler.postDelayed(task, delayMs)
