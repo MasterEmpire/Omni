@@ -270,7 +270,7 @@ class OmniStudioLabBridge(
             val unverifiedFiltered = profiles.filter { !(analytics[it.id]?.needsVerification ?: false) }
             val candidateBase = if (unverifiedFiltered.isNotEmpty()) unverifiedFiltered else profiles
             val healthy = candidateBase.filter { prof ->
-                val qTime = analytics[prof.id]?.lastQuotaHitTimestamp ?: 0L
+                val qTime = analytics[prof.id]?.lastTextQuotaHitTimestamp ?: 0L
                 !com.omni.plugin.browser.utils.isQuotaCurrentlyActive(qTime, now)
             }
             val pool = if (healthy.isNotEmpty()) healthy else candidateBase
@@ -373,8 +373,10 @@ class OmniStudioLabBridge(
                 val arr = JSONArray()
                 profiles.forEach { prof ->
                     val a = analytics[prof.id]
-                    val qTime = a?.lastQuotaHitTimestamp ?: 0L
-                    val isExhausted = com.omni.plugin.browser.utils.isQuotaCurrentlyActive(qTime, now)
+                    val qTextTime = a?.lastTextQuotaHitTimestamp ?: 0L
+                    val qImageTime = a?.lastImageQuotaHitTimestamp ?: 0L
+                    val isTextExhausted = com.omni.plugin.browser.utils.isQuotaCurrentlyActive(qTextTime, now)
+                    val isImageExhausted = com.omni.plugin.browser.utils.isQuotaCurrentlyActive(qImageTime, now)
                     val needsVerify = a?.needsVerification ?: false
                     arr.put(
                         JSONObject().apply {
@@ -383,12 +385,18 @@ class OmniStudioLabBridge(
                             put("color", String.format("#%06X", (0xFFFFFF and prof.colorValue.toInt())))
                             put("promptsSentToday", a?.effectivePromptsToday(today) ?: 0)
                             put("totalPromptsLifetime", a?.totalPromptsLifetime ?: 0)
-                            put("lastQuotaHitTimestamp", qTime)
-                            put("isQuotaExhausted", isExhausted)
+                            put("lastQuotaHitTimestamp", a?.lastQuotaHitTimestamp ?: 0L)
+                            put("lastTextQuotaHitTimestamp", qTextTime)
+                            put("lastImageQuotaHitTimestamp", qImageTime)
+                            put("isQuotaExhausted", isTextExhausted)
+                            put("isTextQuotaExhausted", isTextExhausted)
+                            put("isImageQuotaExhausted", isImageExhausted)
                             put("needsVerification", needsVerify)
                             put("verificationRequiredAt", a?.verificationRequiredAt ?: 0L)
                             put("verificationReason", a?.verificationReason ?: "")
-                            put("isAvailable", !isExhausted && !needsVerify)
+                            put("isAvailable", !isTextExhausted && !needsVerify)
+                            put("isTextAvailable", !isTextExhausted && !needsVerify)
+                            put("isImageAvailable", !isImageExhausted && !needsVerify)
                         }
                     )
                 }
@@ -425,9 +433,21 @@ class OmniStudioLabBridge(
                 val resolvedId = resolveProfileId(rawProfile)
                 val model = json.optString("model", "")
                 val tempChat: Boolean? = if (json.has("temporaryChat") && !json.isNull("temporaryChat")) json.optBoolean("temporaryChat") else null
+                val explicitQuotaType = json.optString("quotaType", "").trim()
+                val inferredQuotaType = when {
+                    explicitQuotaType.equals("IMAGE", ignoreCase = true) -> "IMAGE"
+                    explicitQuotaType.equals("TEXT", ignoreCase = true) -> "TEXT"
+                    com.omni.plugin.browser.utils.isImageModelOrConfig(
+                        model = model,
+                        outputFormat = json.optString("outputFormat", ""),
+                        aspectRatio = json.optString("aspectRatio", ""),
+                        resolution = json.optString("resolution", "")
+                    ) -> "IMAGE"
+                    else -> "TEXT"
+                }
                 val bypassHealth = json.optBoolean("bypassHealthGuard", false)
                 if (!bypassHealth) {
-                    val blockMsg = automator.checkProfileHealthBlock(resolvedId)
+                    val blockMsg = automator.checkProfileHealthBlock(resolvedId, inferredQuotaType)
                     if (blockMsg != null) {
                         reject(callId, blockMsg)
                         return@post
@@ -664,7 +684,8 @@ class OmniStudioLabBridge(
                 val resolvedId = resolveProfileId(rawProf)
                 val bypassHealth = json.optBoolean("bypassHealthGuard", false)
                 if (!bypassHealth) {
-                    val blockMsg = automator.checkProfileHealthBlock(resolvedId)
+                    val qType = if (com.omni.plugin.browser.utils.isImageModelOrConfig(model = json.optString("model", ""))) "IMAGE" else "TEXT"
+                    val blockMsg = automator.checkProfileHealthBlock(resolvedId, qType)
                     if (blockMsg != null) {
                         reject(callId, blockMsg)
                         return@post
