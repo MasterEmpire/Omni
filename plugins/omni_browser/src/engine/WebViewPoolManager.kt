@@ -43,7 +43,7 @@ interface WebViewEventListener {
     fun onFilesPulled(dumpText: String, fileCount: Int)
     fun onSyncFavoriteIde(content: String): Boolean
     fun onAiPromptSent(profileId: String)
-    fun onAiQuotaHit(profileId: String, reason: String)
+    fun onAiQuotaHit(profileId: String, reason: String, quotaType: String = "TEXT")
     fun onAiVerificationLock(profileId: String, reason: String)
     fun onAiGenerationStateChanged(tabId: String, isGenerating: Boolean)
     fun onFocusViolation(tabId: String)
@@ -511,9 +511,9 @@ class WebViewPoolManager(
                         listener.onAiPromptSent(pId)
                     }
                 },
-                onQuotaHit = { pId, reason ->
+                onQuotaHit = { pId, qType, reason ->
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        listener.onAiQuotaHit(pId, reason)
+                        listener.onAiQuotaHit(pId, reason, qType)
                     }
                 },
                 onLog = { tag, msg -> bridge.log(tag, msg) },
