@@ -1158,14 +1158,7 @@ class OmniBrowser : PluginEntry() {
 
                                     val targetProfId = if (item.isGlobalProfile) "default" else state.selectedProfileId
 
-                                    if (state.isHomeOverlayOpen && state.currentUrl != "about:blank") {
-                                        state.isHomeOverlayOpen = false
-                                        state.createNewTab(targetUrl = targetUrl, targetProfileId = targetProfId)
-                                    } else if (item.isGlobalProfile && activeProf.id != "default") {
-                                        state.createNewTab(targetUrl = targetUrl, targetProfileId = "default")
-                                    } else {
-                                        state.navigateTo(targetUrl)
-                                    }
+                                    state.openShortcutOrAppUrl(targetUrl = targetUrl, targetProfileId = targetProfId)
                                 },
                                 onShortcutLongClick = { item ->
                                     bridge.vibrate(40L)
@@ -1441,6 +1434,8 @@ class OmniBrowser : PluginEntry() {
                     },
                     onToggleFavorite = { state.toggleTabFavorite(it) },
                     onFavoriteSelectedTabs = { state.favoriteSelectedTabs() },
+                    sleepingTabIds = state.sleepingTabIds,
+                    onEvictSelectedTabs = { state.evictSelectedTabs() },
                     onReorderTabs = { from, to -> state.reorderTabs(from, to) },
                     onSaveTabOrder = { state.saveCurrentTabOrder() },
                     modifier = Modifier.fillMaxSize().zIndex(10f)
@@ -2161,16 +2156,6 @@ class OmniBrowser : PluginEntry() {
                             }
                         },
                         modifier = Modifier.fillMaxSize()
-                    )
-
-                    ImmersiveFloatingControlsPill(
-                        visible = true,
-                        onRotateClick = { state.toggleFullscreenRotation() },
-                        onExitClick = { state.exitCustomFullscreen() },
-                        draggable = true,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 12.dp, end = 12.dp)
                     )
                 }
             }
