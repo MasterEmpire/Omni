@@ -334,7 +334,7 @@ class WebViewPoolManager(
     fun evictSelectedTabs(
         tabIds: Set<String>,
         tabs: List<BrowserTab>,
-        onTabStateSaved: (String, Bundle) -> Unit,
+        onTabEvicted: (String) -> Unit,
         containerLayout: FrameLayout?
     ): Int {
         if (tabIds.isEmpty()) return 0
@@ -344,18 +344,15 @@ class WebViewPoolManager(
             val wv = pool.remove(tab.id) ?: continue
             cleanupTabResources(tab.id, "manual_evicted")
             try {
-                if (tab.url.isNotBlank() && tab.url != "about:blank") {
-                    val bundle = Bundle()
-                    wv.saveState(bundle)
-                    onTabStateSaved(tab.id, bundle)
-                }
                 wv.stopLoading()
                 wv.onPause()
                 containerLayout?.removeView(wv)
                 (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.loadUrl("about:blank")
                 wv.destroy()
+                onTabEvicted(tab.id)
                 evicted++
-                bridge.log("TAB_EVICT", "💤 Manually evicted tab from RAM: ${tab.id} (${tab.title})")
+                bridge.log("TAB_EVICT", "Manually evicted tab from RAM: ${tab.id} (${tab.title})")
             } catch (_: Exception) {}
         }
         if (evicted > 0) {
