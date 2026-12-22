@@ -104,7 +104,8 @@ class OmniMusicPlugin : PluginEntry() {
     @Volatile private var recoveryAttempts = 0
     @Volatile private var lastRecoveryAtMs = 0L
     @Volatile private var isRecovering = false
-    @Volatile private var isBgAnchored = false
+    @Volatile private var lastBackgroundedAtMs = 0L
+    @Volatile private var bgPauseNudgeDoneForTrack = false
     private var recoveryRunnable: Runnable? = null
     private var stallWatchdogRunnable: Runnable? = null
     private var playerHostContainer: FrameLayout? = null
@@ -219,11 +220,18 @@ class OmniMusicPlugin : PluginEntry() {
                         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                             when (event) {
                                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
-                                    restoreWebViewFromBgAnchor()
+                                    if (!isOfflineDeckActive && (isPlaying || isRecovering) && !userRequestedPause) {
+                                        playerWebView?.onResume()
+                                        playerWebView?.resumeTimers()
+                                    }
                                     recorder.checkPendingReArmOnResume(context, bridge)
                                 }
                                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
-                                    parkWebViewInBgAnchor(context, bridge)
+                                    lastBackgroundedAtMs = System.currentTimeMillis()
+                                    if (!isOfflineDeckActive && (isPlaying || isRecovering) && !userRequestedPause) {
+                                        playerWebView?.onResume()
+                                        playerWebView?.resumeTimers()
+                                    }
                                 }
                                 else -> {}
                             }
@@ -297,8 +305,6 @@ class OmniMusicPlugin : PluginEntry() {
         exoPlayer?.release()
         exoPlayer = null
         cancelRecoveryAndWatchdog()
-        isBgAnchored = false
-        activeBridge?.dismissOverlay(BG_ANCHOR_TAG)
         playerHostContainer?.removeAllViews()
         playerHostContainer = null
         playerWebView?.let { wv ->
@@ -369,7 +375,6 @@ class OmniMusicPlugin : PluginEntry() {
         cancelRecoveryAndWatchdog()
         isRecovering = false
         userRequestedPause = true
-        restoreWebViewFromBgAnchor()
         isOfflineDeckActive = true
         activeVaultTrack = track
         vaultPositionMs = 0L
@@ -412,12 +417,18 @@ class OmniMusicPlugin : PluginEntry() {
                     super.onWindowVisibilityChanged(visibility)
                 } else {
                     if (visibility != View.VISIBLE) {
+                        lastBackgroundedAtMs = System.currentTimeMillis()
                         activeBridge?.log("MUSIC_BG_SHIELD", "🛡️ Intercepted OS background visibility ($visibility) -> Spoofed View.VISIBLE")
                     }
                     super.onWindowVisibilityChanged(View.VISIBLE)
                 }
             }
         }.apply {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                try {
+                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                } catch (_: Exception) {}
+            }
             (parent as? android.view.ViewGroup)?.removeView(this)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -471,6 +482,42 @@ class OmniMusicPlugin : PluginEntry() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     activeBridge?.log("MUSIC_WEBVIEW", "📄 Host HTML page finished loading: $url")
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                    activeBridge?.log("MUSIC_RENDER_CRASH", "💥 Music WebView renderer died (didCrash=${detail?.didCrash()}). Rebuilding...")
+                    isPlayerReady = false
+                    playerHostContainer?.removeAllViews()
+                    try {
+                        (view?.parent as? android.view.ViewGroup)?.removeView(view)
+                        view?.destroy()
+                    } catch (_: Exception) {}
+                    playerWebView = null
+                    val track = currentPlayingTrack
+                    if (!isPluginStopped && !isOfflineDeckActive && !userRequestedPause && track != null) {
+                        val resumeAt = lastKnownGoodPosSec.coerceAtLeast(playbackProgressSec).coerceAtLeast(0f)
+                        trackWasSeeked = true
+                        mainHandler.postDelayed({
+                            if (!isPluginStopped && !isOfflineDeckActive && !userRequestedPause) {
+                                activeContext?.let { ctx ->
+                                    val wv = getOrCreateWebView(ctx)
+                                    playerHostContainer?.let { host ->
+                                        host.removeAllViews()
+                                        host.addView(
+                                            wv,
+                                            FrameLayout.LayoutParams(
+                                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                                FrameLayout.LayoutParams.MATCH_PARENT
+                                            )
+                                        )
+                                    }
+                                    val appOrigin = "https://" + ctx.packageName
+                                    wv.loadDataWithBaseURL(appOrigin, buildPlayerHtml(appOrigin, track.id, resumeAt.toInt().coerceAtLeast(0)), "text/html", "UTF-8", null)
+                                }
+                            }
+                        }, 600L)
+                    }
+                    return true
                 }
             }
 
@@ -725,74 +772,6 @@ class OmniMusicPlugin : PluginEntry() {
         mainHandler.postDelayed(task, delayMs)
     }
 
-    private fun parkWebViewInBgAnchor(context: Context, bridge: HostBridge) {
-        if (isBgAnchored || isPluginStopped || isOfflineDeckActive || !bridge.canDrawOverlays()) return
-        val wv = playerWebView ?: return
-        if ((!isPlaying && !isRecovering) || userRequestedPause) return
-
-        try {
-            val appCtx = context.applicationContext
-            val anchor = FrameLayout(appCtx).apply {
-                alpha = 0.01f
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            }
-            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-            anchor.addView(
-                wv,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            )
-            val shown = bridge.showOverlay(
-                tag = BG_ANCHOR_TAG,
-                view = anchor,
-                width = 3,
-                height = 3,
-                gravity = android.view.Gravity.TOP or android.view.Gravity.START,
-                x = 0,
-                y = 0,
-                focusable = false,
-                touchable = false
-            )
-            if (shown) {
-                isBgAnchored = true
-                wv.onResume()
-                wv.resumeTimers()
-                bridge.log("MUSIC_BG_ANCHOR", "🛡️ Parked player WebView into live 3x3 bg anchor")
-            } else {
-                restoreWebViewFromBgAnchor()
-            }
-        } catch (e: Exception) {
-            bridge.log("MUSIC_BG_ANCHOR_ERR", "Park failed: ${e.message}")
-            restoreWebViewFromBgAnchor()
-        }
-    }
-
-    private fun restoreWebViewFromBgAnchor() {
-        if (!isBgAnchored) return
-        val wv = playerWebView ?: run {
-            isBgAnchored = false
-            return
-        }
-        isBgAnchored = false
-        activeBridge?.dismissOverlay(BG_ANCHOR_TAG)
-        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-        playerHostContainer?.let { host ->
-            host.removeAllViews()
-            host.addView(
-                wv,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            )
-        }
-        wv.onResume()
-        wv.resumeTimers()
-        activeBridge?.log("MUSIC_BG_ANCHOR", "✅ Restored player WebView from background anchor")
-    }
-
     @SuppressLint("SetJavaScriptEnabled")
     @Composable
     private fun PersistentPlayerComponent(context: Context, modifier: Modifier = Modifier) {
@@ -801,7 +780,7 @@ class OmniMusicPlugin : PluginEntry() {
                 val wv = getOrCreateWebView(ctx)
                 val host = playerHostContainer ?: FrameLayout(ctx).also { playerHostContainer = it }
                 (host.parent as? android.view.ViewGroup)?.removeView(host)
-                if (!isBgAnchored && wv.parent !== host) {
+                if (wv.parent !== host) {
                     (wv.parent as? android.view.ViewGroup)?.removeView(wv)
                     host.removeAllViews()
                     host.addView(
@@ -815,19 +794,17 @@ class OmniMusicPlugin : PluginEntry() {
                 host
             },
             update = { host ->
-                if (!isBgAnchored) {
-                    val wv = playerWebView
-                    if (wv != null && wv.parent !== host) {
-                        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
-                        host.removeAllViews()
-                        host.addView(
-                            wv,
-                            FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            )
+                val wv = playerWebView
+                if (wv != null && wv.parent !== host) {
+                    (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                    host.removeAllViews()
+                    host.addView(
+                        wv,
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
                         )
-                    }
+                    )
                 }
             },
             modifier = modifier
@@ -882,15 +859,14 @@ class OmniMusicPlugin : PluginEntry() {
                     1 -> { // Playing
                         isPlaying = true
                         isRecovering = false
+                        bgPauseNudgeDoneForTrack = false
                         stallWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
                         stallWatchdogRunnable = null
                         if (duration > 0f) trackDurationSec = duration
                         activeBridge?.acquireWakeLock("OmniMusicPlayback")
-                        if (!recorder.isArmed) {
-                            currentPlayingTrack?.let { track ->
-                                activeBridge?.startMediaPlayback(track.title, track.artist, true) { shouldPlay ->
-                                    if (shouldPlay) play() else pause()
-                                }
+                        currentPlayingTrack?.let { track ->
+                            activeBridge?.startMediaPlayback(track.title, track.artist, true) { shouldPlay ->
+                                if (shouldPlay) play() else pause()
                             }
                         }
                     }
@@ -898,11 +874,22 @@ class OmniMusicPlugin : PluginEntry() {
                         isPlaying = false
                         stallWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
                         stallWatchdogRunnable = null
+                        val sinceBgMs = System.currentTimeMillis() - lastBackgroundedAtMs
+                        if (!userRequestedPause && !isOfflineDeckActive && currentPlayingTrack != null && !bgPauseNudgeDoneForTrack && sinceBgMs in 0..2500L) {
+                            bgPauseNudgeDoneForTrack = true
+                            activeBridge?.log("MUSIC_RECOVER", "🩹 Unrequested pause ${sinceBgMs}ms after backgrounding -> sending one-shot resume")
+                            mainHandler.postDelayed({
+                                if (!isPluginStopped && !isOfflineDeckActive && !userRequestedPause && !isPlaying) {
+                                    playerWebView?.evaluateJavascript("javascript:playVideo();", null)
+                                }
+                            }, 350L)
+                            return@post
+                        }
                         if (!recorder.isArmed && !isRecovering) {
                             activeBridge?.releaseWakeLock()
-                            currentPlayingTrack?.let { track ->
-                                activeBridge?.updateMediaPlayback(track.title, track.artist, false)
-                            }
+                        }
+                        currentPlayingTrack?.let { track ->
+                            activeBridge?.updateMediaPlayback(track.title, track.artist, false)
                         }
                     }
                     3, -1 -> { // Buffering or Unstarted
@@ -1018,6 +1005,7 @@ class OmniMusicPlugin : PluginEntry() {
         isRecovering = false
         recoveryAttempts = 0
         lastKnownGoodPosSec = 0f
+        bgPauseNudgeDoneForTrack = false
         recorder.onTrackSwitched(track)
         trackWasSeeked = false
         currentPlayingTrack = track
@@ -3166,7 +3154,4 @@ class OmniMusicPlugin : PluginEntry() {
         }
     }
 
-    companion object {
-        private const val BG_ANCHOR_TAG = "omni_music_bg_anchor"
-    }
 }
