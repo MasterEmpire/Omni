@@ -134,16 +134,32 @@ class GroqVocabService(
             return@withContext Result.failure(IllegalStateException("No Groq or Gemini API key configured. Add a Groq API key in Settings."))
         }
 
-        val prompt = buildPrompt(topic, excludePhrases, count)
-
-        if (cleanGroq.isNotEmpty()) {
-            val groqRes = fetchFromGroq(cleanGroq, prompt, topic)
-            if (groqRes.isSuccess) return@withContext groqRes
-            if (cleanGemini.isEmpty()) return@withContext groqRes
-            bridge.log("VOCAB_GROQ", "Groq failed (${groqRes.exceptionOrNull()?.message}), falling back to Gemini key...")
+        suspend fun requestBatch(targetCount: Int, extraExclude: Collection<String>): Result<List<VocabCard>> {
+            val prompt = buildPrompt(topic, extraExclude, targetCount)
+            if (cleanGroq.isNotEmpty()) {
+                val groqRes = fetchFromGroq(cleanGroq, prompt, topic, targetCount)
+                if (groqRes.isSuccess) return groqRes
+                if (cleanGemini.isEmpty()) return groqRes
+                bridge.log("VOCAB_GROQ", "Groq failed (${groqRes.exceptionOrNull()?.message}), falling back to Gemini key...")
+            }
+            return fetchFromGemini(cleanGemini, prompt, topic, targetCount)
         }
 
-        fetchFromGemini(cleanGemini, prompt, topic)
+        val firstRes = requestBatch(count, excludePhrases)
+        val firstCards = firstRes.getOrElse { return@withContext firstRes }
+        if (firstCards.size >= 10 || count < 10) {
+            return@withContext Result.success(firstCards)
+        }
+
+        // Auto top-up if the model skimped (< 10 cards) so decks always come back rich
+        val remaining = (count - firstCards.size).coerceAtLeast(10)
+        bridge.log("VOCAB_GROQ", "First batch returned only ${firstCards.size} card(s); auto-fetching $remaining more...")
+        val combinedExclude = excludePhrases + firstCards.map { it.phrase }
+        val topUpRes = requestBatch(remaining, combinedExclude)
+        val merged = topUpRes.getOrNull()?.let { extra ->
+            (firstCards + extra).distinctBy { it.phrase.lowercase(Locale.US) }
+        } ?: firstCards
+        Result.success(merged)
     }
 
     private fun buildPrompt(topic: String, excludePhrases: Collection<String>, count: Int): String {
@@ -151,26 +167,27 @@ class GroqVocabService(
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-            .takeLast(60)
+            .takeLast(80)
             .joinToString(", ")
 
         return buildString {
-            appendLine("Generate $count fresh, practical, natural modern English expressions, idioms, phrasal verbs, or sharp vocabulary words for the topic: \"$topic\".")
+            appendLine("Generate AT LEAST $count distinct, fresh, practical, natural modern English expressions, idioms, phrasal verbs, or sharp vocabulary words for the topic: \"$topic\".")
+            appendLine("STRICT REQUIREMENT: The \"cards\" array MUST contain $count items (never stop early at 3, 4, or 5 items). Keep each field punchy and concise (1 short sentence per field) so all $count items fit cleanly.")
             appendLine("Avoid boring textbook definitions and avoid overused beginner clichés.")
             if (avoidList.isNotEmpty()) {
                 appendLine("Do NOT repeat any of these already-seen phrases: $avoidList")
             }
-            appendLine("Return ONLY valid JSON with a top-level \"cards\" array. Each item must have:")
+            appendLine("Return ONLY valid JSON with a top-level \"cards\" array of $count objects. Each object must have:")
             appendLine("- \"phrase\": short English expression or word")
-            appendLine("- \"meaning\": clear 1-sentence plain-English meaning")
+            appendLine("- \"meaning\": clear, concise 1-sentence plain-English meaning")
             appendLine("- \"tone\": short label like \"Casual\", \"Sharp / Work\", \"Slang\", or \"Expressive\"")
-            appendLine("- \"example1\": natural spoken sentence using the phrase")
-            appendLine("- \"example2\": a second realistic example in a slightly different situation")
-            appendLine("- \"distractors\": array of 3 plausible-sounding WRONG meanings (similar length to meaning) for a multiple-choice quiz")
+            appendLine("- \"example1\": short natural spoken sentence using the phrase")
+            appendLine("- \"example2\": a second short realistic example in a different situation")
+            appendLine("- \"distractors\": array of 3 concise plausible-sounding WRONG meanings (similar length to meaning)")
         }
     }
 
-    private fun fetchFromGroq(apiKey: String, prompt: String, topic: String): Result<List<VocabCard>> {
+    private fun fetchFromGroq(apiKey: String, prompt: String, topic: String, targetCount: Int): Result<List<VocabCard>> {
         val candidates = buildList {
             discoveredGroqModel?.let { add(it) }
             DEFAULT_GROQ_MODELS.forEach { if (it !in this) add(it) }
@@ -180,7 +197,7 @@ class GroqVocabService(
         var triedDiscovery = false
 
         for (modelId in candidates) {
-            val res = callGroqChat(apiKey, modelId, prompt, topic)
+            val res = callGroqChat(apiKey, modelId, prompt, topic, targetCount)
             if (res.isSuccess) return res
             val errMsg = res.exceptionOrNull()?.message ?: "Unknown Groq error"
             lastError = errMsg
@@ -195,7 +212,7 @@ class GroqVocabService(
                 val liveModel = discoverBestGroqModel(apiKey)
                 if (liveModel != null && liveModel !in candidates) {
                     discoveredGroqModel = liveModel
-                    val retryRes = callGroqChat(apiKey, liveModel, prompt, topic)
+                    val retryRes = callGroqChat(apiKey, liveModel, prompt, topic, targetCount)
                     if (retryRes.isSuccess) return retryRes
                     lastError = retryRes.exceptionOrNull()?.message ?: lastError
                 }
@@ -209,18 +226,18 @@ class GroqVocabService(
         return Result.failure(IllegalStateException(lastError))
     }
 
-    private fun callGroqChat(apiKey: String, modelId: String, prompt: String, topic: String): Result<List<VocabCard>> {
+    private fun callGroqChat(apiKey: String, modelId: String, prompt: String, topic: String, targetCount: Int): Result<List<VocabCard>> {
         var conn: HttpURLConnection? = null
         return try {
             val payload = JSONObject().apply {
                 put("model", modelId)
                 put("temperature", 0.9)
-                put("max_tokens", 3200)
+                put("max_tokens", 8192)
                 put("response_format", JSONObject().put("type", "json_object"))
                 put("messages", JSONArray().apply {
                     put(JSONObject().apply {
                         put("role", "system")
-                        put("content", "You are a sharp native English coach. Always respond with valid JSON matching the requested schema.")
+                        put("content", "You are a sharp native English coach. Always return valid JSON with a \"cards\" array containing the FULL requested number of items ($targetCount items). Never stop early or output a short list.")
                     })
                     put(JSONObject().apply {
                         put("role", "user")
@@ -312,7 +329,7 @@ class GroqVocabService(
         }
     }
 
-    private fun fetchFromGemini(apiKey: String, prompt: String, topic: String): Result<List<VocabCard>> {
+    private fun fetchFromGemini(apiKey: String, prompt: String, topic: String, targetCount: Int): Result<List<VocabCard>> {
         var conn: HttpURLConnection? = null
         return try {
             val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
@@ -324,6 +341,7 @@ class GroqVocabService(
                 put("generationConfig", JSONObject().apply {
                     put("responseMimeType", "application/json")
                     put("temperature", 0.9)
+                    put("maxOutputTokens", 8192)
                 })
             }
 
