@@ -109,6 +109,8 @@ fun TabSwitcherScreen(
     onToggleFavorite: (String) -> Unit = {},
     onFavoriteSelectedTabs: () -> Unit = {},
     onReorderTabs: (Int, Int) -> Unit = { _, _ -> },
+    sleepingTabIds: Set<String> = emptySet(),
+    onEvictSelectedTabs: () -> Unit = {},
     onSaveTabOrder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -258,6 +260,20 @@ fun TabSwitcherScreen(
                                     onClick = {
                                         showTabMenu = false
                                         onFavoriteSelectedTabs()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (selectedTabIds.isNotEmpty()) "💤 Sleep / Evict RAM (${selectedTabIds.size})" else "💤 Sleep / Evict RAM",
+                                            color = if (selectedTabIds.isNotEmpty()) Color(0xFF00E5FF) else Color(0xFF5F6368),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    enabled = selectedTabIds.isNotEmpty(),
+                                    onClick = {
+                                        showTabMenu = false
+                                        onEvictSelectedTabs()
                                     }
                                 )
                                 DropdownMenuItem(
@@ -774,6 +790,22 @@ fun TabSwitcherScreen(
                                             )
                                         }
                                     }
+                                    if (sleepingTabIds.contains(tab.id) && tab.url != "about:blank") {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFF161B22).copy(alpha = 0.88f),
+                                            border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.55f)),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "💤",
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
 
                                     // Selection Checkmark Badge
                                     if (isSelectionMode) {
@@ -1264,136 +1296,209 @@ fun TabGroupsListView(
             }
         }
     } else {
-        LazyColumn(
-            modifier = modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(tabGroups, key = { it.id }) { group ->
-                var expanded by remember { mutableStateOf(false) }
-                val dateStr = remember(group.createdAt) {
-                    SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(group.createdAt))
+        var searchQuery by remember { mutableStateOf("") }
+        val trimmedQuery = searchQuery.trim()
+        val isSearching = trimmedQuery.isNotEmpty()
+        val filteredEntries = remember(tabGroups, trimmedQuery) {
+            if (trimmedQuery.isEmpty()) {
+                tabGroups.map { it to it.tabs }
+            } else {
+                val q = trimmedQuery.lowercase(Locale.US)
+                tabGroups.mapNotNull { group ->
+                    val titleMatch = group.title.lowercase(Locale.US).contains(q)
+                    val tabMatches = group.tabs.filter { item ->
+                        item.title.lowercase(Locale.US).contains(q) ||
+                            item.url.lowercase(Locale.US).contains(q)
+                    }
+                    when {
+                        titleMatch -> group to group.tabs
+                        tabMatches.isNotEmpty() -> group to tabMatches
+                        else -> null
+                    }
                 }
+            }
+        }
 
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22)),
-                    border = BorderStroke(1.dp, Color(group.colorValue).copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
+        Column(modifier = modifier) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search stashed tabs or groups...", color = Color(0xFF8B949E), fontSize = 12.sp) },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF58A6FF), modifier = Modifier.size(18.dp))
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear Search", tint = Color(0xFF8B949E), modifier = Modifier.size(16.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF161B22),
+                    unfocusedContainerColor = Color(0xFF161B22),
+                    focusedTextColor = Color(0xFFE8EAED),
+                    unfocusedTextColor = Color(0xFFE8EAED),
+                    focusedBorderColor = Color(0xFF58A6FF),
+                    unfocusedBorderColor = Color(0xFF30363D)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+
+            if (filteredEntries.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f).clickable { expanded = !expanded }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(group.colorValue))
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            group.title,
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = Color(group.colorValue).copy(alpha = 0.2f)
-                                        ) {
-                                            Text(
-                                                "${group.tabs.size} tabs",
-                                                color = Color(group.colorValue),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        "Stashed $dateStr • 0 RAM",
-                                        color = Color(0xFF8B949E),
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Button(
-                                    onClick = { onRestoreGroup(group.id) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF238636)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.height(30.dp)
-                                ) {
-                                    Text("Restore All", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                IconButton(
-                                    onClick = { onDeleteGroup(group.id) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete Group", tint = Color(0xFFF85149), modifier = Modifier.size(16.dp))
-                                }
-
-                                IconButton(
-                                    onClick = { expanded = !expanded },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = Color(0xFF8B949E)
-                                    )
-                                }
-                            }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("🔍", fontSize = 36.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text("No stashed tabs match \"$trimmedQuery\"", color = Color(0xFFE8EAED), fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(10.dp))
+                        TextButton(onClick = { searchQuery = "" }) {
+                            Text("Clear Search", color = Color(0xFF58A6FF), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filteredEntries, key = { it.first.id }) { (group, visibleTabs) ->
+                        var expanded by remember { mutableStateOf(false) }
+                        val isExpanded = isSearching || expanded
+                        val dateStr = remember(group.createdAt) {
+                            SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(group.createdAt))
                         }
 
-                        if (expanded) {
-                            Spacer(Modifier.height(8.dp))
-                            HorizontalDivider(color = Color(0xFF21262D))
-                            Spacer(Modifier.height(6.dp))
-
-                            group.tabs.forEach { item ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22)),
+                            border = BorderStroke(1.dp, Color(group.colorValue).copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            item.title,
-                                            color = Color(0xFFC9D1D9),
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f).clickable { expanded = !expanded }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(group.colorValue))
                                         )
-                                        Text(
-                                            item.url.take(45),
-                                            color = Color(0xFF8B949E),
-                                            fontSize = 10.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    group.title,
+                                                    color = Color.White,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = Color(group.colorValue).copy(alpha = 0.2f)
+                                                ) {
+                                                    Text(
+                                                        if (isSearching && visibleTabs.size != group.tabs.size) "${visibleTabs.size}/${group.tabs.size} match" else "${group.tabs.size} tabs",
+                                                        color = Color(group.colorValue),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                "Stashed $dateStr • 0 RAM",
+                                                color = Color(0xFF8B949E),
+                                                fontSize = 10.sp
+                                            )
+                                        }
                                     }
 
-                                    TextButton(
-                                        onClick = { onRestoreSingleTab(group.id, item) },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(26.dp)
-                                    ) {
-                                        Text("+ Restore", color = Color(0xFF58A6FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Button(
+                                            onClick = { onRestoreGroup(group.id) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF238636)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("Restore All", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+
+                                        IconButton(
+                                            onClick = { onDeleteGroup(group.id) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete Group", tint = Color(0xFFF85149), modifier = Modifier.size(16.dp))
+                                        }
+
+                                        IconButton(
+                                            onClick = { expanded = !expanded },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = Color(0xFF8B949E)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (isExpanded) {
+                                    Spacer(Modifier.height(8.dp))
+                                    HorizontalDivider(color = Color(0xFF21262D))
+                                    Spacer(Modifier.height(6.dp))
+
+                                    visibleTabs.forEach { item ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    item.title,
+                                                    color = Color(0xFFC9D1D9),
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    item.url.take(45),
+                                                    color = Color(0xFF8B949E),
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            TextButton(
+                                                onClick = { onRestoreSingleTab(group.id, item) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(26.dp)
+                                            ) {
+                                                Text("+ Restore", color = Color(0xFF58A6FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
                                     }
                                 }
                             }
