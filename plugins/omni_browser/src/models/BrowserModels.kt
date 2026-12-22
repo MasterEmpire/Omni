@@ -240,12 +240,15 @@ data class DailyAiStats(
     val prompts: Int = 0,
     val tabsOpened: Int = 0,
     val quotaHits: Int = 0,
+    val textQuotaHits: Int = 0,
+    val imageQuotaHits: Int = 0,
     val headlessPrompts: Int = 0
 )
 
 data class QuotaEventRecord(
     val timestamp: Long,
-    val reason: String = ""
+    val reason: String = "",
+    val quotaType: String = "TEXT"
 )
 
 data class VerificationEventRecord(
@@ -264,6 +267,10 @@ data class ProfileAiAnalytics(
     val lastPromptTimestamp: Long = 0L,
     val lastQuotaHitTimestamp: Long = 0L,
     val lastQuotaReason: String = "",
+    val lastTextQuotaHitTimestamp: Long = 0L,
+    val lastTextQuotaReason: String = "",
+    val lastImageQuotaHitTimestamp: Long = 0L,
+    val lastImageQuotaReason: String = "",
     val lastActiveDay: String = "",
     val needsVerification: Boolean = false,
     val verificationRequiredAt: Long = 0L,
@@ -306,7 +313,7 @@ class OmniFocusBridge(
 
 class OmniAnalyticsBridge(
     private val onPromptSent: (profileId: String) -> Unit,
-    private val onQuotaHit: (profileId: String, reason: String) -> Unit,
+    private val onQuotaHit: (profileId: String, quotaType: String, reason: String) -> Unit,
     private val onLog: (tag: String, message: String) -> Unit,
     private val onVerificationLock: (profileId: String, reason: String) -> Unit = { _, _ -> }
 ) {
@@ -317,7 +324,15 @@ class OmniAnalyticsBridge(
 
     @android.webkit.JavascriptInterface
     fun reportQuotaHit(profileId: String, reason: String) {
-        onQuotaHit(profileId, reason)
+        val lower = reason.lowercase()
+        val inferredType = if (lower.contains("imagen") || lower.contains("image generation") || lower.contains("image model")) "IMAGE" else "TEXT"
+        onQuotaHit(profileId, inferredType, reason)
+    }
+
+    @android.webkit.JavascriptInterface
+    fun reportTypedQuotaHit(profileId: String, quotaType: String, reason: String) {
+        val norm = if (quotaType.equals("IMAGE", ignoreCase = true)) "IMAGE" else "TEXT"
+        onQuotaHit(profileId, norm, reason)
     }
 
     @android.webkit.JavascriptInterface
