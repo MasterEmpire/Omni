@@ -122,8 +122,13 @@ class MusicAudioRecorder {
         val vaultDir = getVaultDirectory(context)
         val baseName = buildVaultFilename(artist, title)
         val m4a = File(vaultDir, "$baseName.m4a")
+        val webm = File(vaultDir, "$baseName.webm")
+        val opus = File(vaultDir, "$baseName.opus")
         val wav = File(vaultDir, "$baseName.wav")
-        return (m4a.exists() && m4a.length() > 1000L) || (wav.exists() && wav.length() > 44L)
+        return (m4a.exists() && m4a.length() > 1000L) ||
+            (webm.exists() && webm.length() > 1000L) ||
+            (opus.exists() && opus.length() > 1000L) ||
+            (wav.exists() && wav.length() > 44L)
     }
 
     /**
@@ -717,7 +722,7 @@ class MusicAudioRecorder {
         }
     }
 
-    private fun fetchArtworkBytes(trackId: String): ByteArray? {
+    fun fetchArtworkBytes(trackId: String): ByteArray? {
         val urls = listOf(
             "https://img.youtube.com/vi/$trackId/maxresdefault.jpg",
             "https://img.youtube.com/vi/$trackId/hqdefault.jpg"
@@ -768,7 +773,7 @@ class MusicAudioRecorder {
         return buildBox("data", payload.array())
     }
 
-    private fun injectMp4Metadata(m4aFile: File, title: String, artist: String, coverBytes: ByteArray?) {
+    fun injectMp4Metadata(m4aFile: File, title: String, artist: String, coverBytes: ByteArray?) {
         if (!m4aFile.exists() || m4aFile.length() < 16) return
         try {
             val ilstPayload = ByteArrayOutputStream()
@@ -944,7 +949,14 @@ class MusicAudioRecorder {
         cleanOrphanedTempFiles(staging)
 
         return dir.listFiles()
-            ?.filter { it.isFile && (it.name.endsWith(".m4a", true) || it.name.endsWith(".wav", true)) }
+            ?.filter {
+                it.isFile && (
+                    it.name.endsWith(".m4a", true) ||
+                        it.name.endsWith(".webm", true) ||
+                        it.name.endsWith(".opus", true) ||
+                        it.name.endsWith(".wav", true)
+                    )
+            }
             ?.map { file ->
                 var dur = 0L
                 var artBytes: ByteArray? = null
@@ -961,7 +973,11 @@ class MusicAudioRecorder {
                 } finally {
                     try { mmr.release() } catch (_: Exception) {}
                 }
-                val base = file.name.removeSuffix(".m4a").removeSuffix(".wav")
+                val base = file.name
+                    .removeSuffix(".m4a")
+                    .removeSuffix(".webm")
+                    .removeSuffix(".opus")
+                    .removeSuffix(".wav")
                 val parts = base.split(" - ", limit = 2)
                 val finalArtist = metaArtist.ifBlank { parts.getOrNull(0) ?: "Unknown Artist" }
                 val finalTitle = metaTitle.ifBlank { parts.getOrNull(1) ?: base }
