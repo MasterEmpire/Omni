@@ -873,6 +873,14 @@ private fun extractTxJson(raw: String, fallbackOutFile: File?): String? {
     return null
 }
 
+private fun pyQuote(value: String): String {
+    return "\"" + value
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r") + "\""
+}
+
 private fun buildWrappedPythonScript(
     userCode: String,
     notesJson: String,
@@ -885,8 +893,8 @@ private fun buildWrappedPythonScript(
     val sb = StringBuilder()
     sb.appendLine("import json, base64, time, os")
     if (useFileSandbox && sandboxDir != null) {
-        val notesPath = JSONObject.quote(File(sandboxDir, "notes_in.json").absolutePath)
-        val foldersPath = JSONObject.quote(File(sandboxDir, "folders_in.json").absolutePath)
+        val notesPath = pyQuote(File(sandboxDir, "notes_in.json").absolutePath)
+        val foldersPath = pyQuote(File(sandboxDir, "folders_in.json").absolutePath)
         sb.appendLine("with open($notesPath, 'r', encoding='utf-8') as _f:")
         sb.appendLine("    notes = json.load(_f)")
         sb.appendLine("with open($foldersPath, 'r', encoding='utf-8') as _f:")
@@ -899,7 +907,7 @@ private fun buildWrappedPythonScript(
     }
     sb.appendLine("deleted_note_ids = []")
     sb.appendLine("deleted_folder_ids = []")
-    sb.appendLine("_omni_out_path = ${if (outFilePath != null) JSONObject.quote(outFilePath) else "None"}")
+    sb.appendLine("_omni_out_path = ${if (outFilePath != null) pyQuote(outFilePath) else "None"}")
     sb.appendLine("_omni_commit = False")
     sb.appendLine("_orig_notes = {str(n['id']): json.dumps(n, sort_keys=True, ensure_ascii=False) for n in notes if isinstance(n, dict) and n.get('id')}")
     sb.appendLine("_orig_folders = {str(f['id']): json.dumps(f, sort_keys=True, ensure_ascii=False) for f in folders if isinstance(f, dict) and f.get('id')}")
