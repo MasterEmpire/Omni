@@ -64,6 +64,7 @@ import com.omni.plugin.music.engine.DiscoveryShelf
 import com.omni.plugin.music.engine.MoodTile
 import com.omni.plugin.music.engine.MusicDiscoveryEngine
 import com.omni.plugin.music.engine.NewPipeAudioResolver
+import com.omni.plugin.music.engine.ResolvedAudioStream
 import com.omni.plugin.music.models.*
 import com.omni.plugin.music.recorder.MusicAudioRecorder
 import kotlinx.coroutines.CoroutineScope
@@ -125,6 +126,10 @@ class OmniMusicPlugin : PluginEntry() {
     @Volatile private var directStreamBitrateKbps = 128
     @Volatile private var hasRetriedDirectStream = false
     private var directResolveJob: kotlinx.coroutines.Job? = null
+    private var autoDownloadEnabled by mutableStateOf(false)
+    private var activeDownloadTrackId by mutableStateOf<String?>(null)
+    private var activeDownloadProgress by mutableFloatStateOf(0f)
+    private var activeDownloadJob: kotlinx.coroutines.Job? = null
     private var autoPlayNextEnabled by mutableStateOf(true)
     private var isShuffleEnabled by mutableStateOf(false)
     private var playQueue by mutableStateOf(MusicDiscoveryEngine.allCuratedTracks)
@@ -191,6 +196,7 @@ class OmniMusicPlugin : PluginEntry() {
         recorder.attach(context, bridge)
         bridge.log("MUSIC_INIT", "🚀 Initializing Omni Music Discovery Hub...")
         loadStatsFromDisk(context)
+        ioScope.launch { NewPipeAudioResolver.warmUp() }
 
         bridge.setOnBackPressedHandler {
             when {
@@ -348,6 +354,8 @@ class OmniMusicPlugin : PluginEntry() {
         cancelRecoveryAndWatchdog()
         directResolveJob?.cancel()
         directResolveJob = null
+        activeDownloadJob?.cancel()
+        activeDownloadJob = null
         playerHostContainer?.removeAllViews()
         playerHostContainer = null
         playerWebView?.let { wv ->
@@ -528,6 +536,10 @@ class OmniMusicPlugin : PluginEntry() {
                     ep.prepare()
                     ep.playWhenReady = !userRequestedPause
                     activeBridge?.log("AUDIO_EXO", "▶️ Streaming '${track.title}' natively via ExoPlayer (${resolved.bitrateKbps} kbps ${resolved.formatName}, ${resolved.source})")
+                    val allowAutoSave = autoDownloadEnabled && (!recordMusicModeOnly || appMode == AppMode.MUSIC)
+                    if (allowAutoSave && !isTrackSavedInVault(track) && activeDownloadTrackId != track.id) {
+                        downloadTrackDirect(track, preResolved = resolved, silentIfExists = true)
+                    }
                 } else {
                     activeBridge?.log("AUDIO_FALLBACK", "⚠️ No direct audio URL for '${track.title}'. Falling back to IFrame.")
                     activeBridge?.showToast("Audio-only unavailable — using web player")
@@ -552,6 +564,84 @@ class OmniMusicPlugin : PluginEntry() {
         }
     }
 
+    private fun downloadTrackDirect(
+        track: TrackItem,
+        preResolved: ResolvedAudioStream? = null,
+        silentIfExists: Boolean = false
+    ) {
+        val ctx = activeContext ?: return
+        if (recorder.isTrackInVault(ctx, track.artist, track.title)) {
+            if (!silentIfExists) activeBridge?.showToast("Already saved in Vault")
+            return
+        }
+        if (activeDownloadTrackId == track.id) {
+            if (!silentIfExists) activeBridge?.showToast("Already downloading...")
+            return
+        }
+
+        activeDownloadJob?.cancel()
+        activeDownloadTrackId = track.id
+        activeDownloadProgress = 0f
+        if (!silentIfExists) activeBridge?.showToast("⬇ Downloading ${track.title}...")
+
+        activeDownloadJob = ioScope.launch {
+            try {
+                val stream = preResolved ?: NewPipeAudioResolver.resolveBestAudio(track.id) { tag, msg ->
+                    activeBridge?.log(tag, msg)
+                }
+                if (stream == null || stream.url.isBlank()) {
+                    withContext(Dispatchers.Main) {
+                        activeBridge?.showToast("Download failed: could not resolve audio")
+                    }
+                    return@launch
+                }
+
+                val vaultDir = recorder.getVaultDirectory(ctx)
+                val baseName = recorder.buildVaultFilename(track.artist, track.title)
+                val savedFile = NewPipeAudioResolver.downloadAudioStream(
+                    stream = stream,
+                    targetDir = vaultDir,
+                    baseFilename = baseName,
+                    onProgress = { frac ->
+                        mainHandler.post {
+                            if (activeDownloadTrackId == track.id) {
+                                activeDownloadProgress = frac
+                            }
+                        }
+                    },
+                    isCancelled = { isPluginStopped },
+                    logger = { tag, msg -> activeBridge?.log(tag, msg) }
+                )
+
+                if (savedFile != null && savedFile.exists()) {
+                    if (savedFile.name.endsWith(".m4a", ignoreCase = true)) {
+                        val art = recorder.fetchArtworkBytes(track.id)
+                        recorder.injectMp4Metadata(savedFile, track.title, track.artist, art)
+                    }
+                    val mbSize = String.format(Locale.US, "%.1f", savedFile.length() / (1024.0 * 1024.0))
+                    activeBridge?.log("AUDIO_DL", "✅ Direct download saved: ${savedFile.name} ($mbSize MB)")
+                    withContext(Dispatchers.Main) {
+                        recorder.savedCount++
+                        reloadVault(ctx)
+                        activeBridge?.showToast("💾 Saved: ${track.title} ($mbSize MB)")
+                    }
+                } else if (!isPluginStopped) {
+                    withContext(Dispatchers.Main) {
+                        activeBridge?.showToast("Download failed for ${track.title}")
+                    }
+                }
+            } catch (e: Exception) {
+                activeBridge?.log("AUDIO_DL_ERR", "Download error: ${e.message}")
+            } finally {
+                withContext(Dispatchers.Main) {
+                    if (activeDownloadTrackId == track.id) {
+                        activeDownloadTrackId = null
+                        activeDownloadProgress = 0f
+                    }
+                }
+            }
+        }
+    }
     private fun playVaultTrack(context: Context, track: VaultTrack) {
         directResolveJob?.cancel()
         isResolvingStream = false
@@ -1243,7 +1333,8 @@ class OmniMusicPlugin : PluginEntry() {
         val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
         val ctx = activeContext
         val bridge = activeBridge
-        val shouldPromptNow = (!isAutoAdvance || recorder.needsReArmAfterRevoke) &&
+        val shouldPromptNow = isVideoMode &&
+            (!isAutoAdvance || recorder.needsReArmAfterRevoke) &&
             allowRecording &&
             !recorder.isArmed &&
             !recorder.userDeclinedThisSession &&
@@ -1484,6 +1575,7 @@ class OmniMusicPlugin : PluginEntry() {
             if (statsFile.exists()) {
                 val json = JSONObject(statsFile.readText(Charsets.UTF_8))
                 allTimeDataUsedBytes = json.optLong("allTimeDataUsedBytes", 0L)
+                autoDownloadEnabled = json.optBoolean("autoDownloadEnabled", false)
                 allTimeDataSavedBytes = json.optLong("allTimeDataSavedBytes", 0L)
                 totalPlayTimeSec = json.optLong("totalPlayTimeSec", 0L)
 
@@ -1544,6 +1636,7 @@ class OmniMusicPlugin : PluginEntry() {
             val statsFile = File(dir, "music_stats.json")
             val json = JSONObject().apply {
                 put("allTimeDataUsedBytes", allTimeDataUsedBytes)
+                put("autoDownloadEnabled", autoDownloadEnabled)
                 put("allTimeDataSavedBytes", allTimeDataSavedBytes)
                 put("totalPlayTimeSec", totalPlayTimeSec)
 
@@ -1609,7 +1702,19 @@ class OmniMusicPlugin : PluginEntry() {
                     Column {
                         if (hasAnyActiveDeck && currentTab != 1) {
                             val title = if (isOfflineDeckActive) activeVaultTrack!!.title else currentPlayingTrack!!.title
-                            val subtitle = if (isOfflineDeckActive) "${activeVaultTrack!!.artist} • Offline Vault" else "${currentPlayingTrack!!.artist} • ${appMode.label}"
+                            val subtitle = when {
+                                isOfflineDeckActive -> "💾 Offline Vault • 0 KB Data"
+                                isResolvingStream -> "⏳ Resolving live audio..."
+                                isDirectStreamActive -> "⚡ ${directStreamInfoLabel.ifBlank { "ExoPlayer Audio" }}"
+                                isIFrameFallbackActive -> "⚠️ Web Fallback"
+                                isVideoMode -> "🎬 Video Player"
+                                else -> "${currentPlayingTrack!!.artist} • ${appMode.label}"
+                            }
+                            val subtitleColor = when {
+                                isOfflineDeckActive -> Color(0xFF58A6FF)
+                                isResolvingStream || isIFrameFallbackActive -> Color(0xFFD29922)
+                                else -> Color(0xFF1DB954)
+                            }
                             val thumb = if (isOfflineDeckActive) "" else currentPlayingTrack!!.thumbnailUrl
                             val playing = if (isOfflineDeckActive) isVaultPlaying else isPlaying
                             val progress = if (isOfflineDeckActive) {
@@ -1621,9 +1726,11 @@ class OmniMusicPlugin : PluginEntry() {
                             MiniPlayerBar(
                                 title = title,
                                 subtitle = subtitle,
+                                subtitleColor = subtitleColor,
                                 thumbUrl = thumb,
                                 coverBytes = if (isOfflineDeckActive) activeVaultTrack?.coverBytes else null,
                                 isPlaying = playing,
+                                isLoading = !isOfflineDeckActive && isResolvingStream,
                                 progress = progress,
                                 onPlayPause = {
                                     if (isOfflineDeckActive) {
@@ -1793,7 +1900,41 @@ class OmniMusicPlugin : PluginEntry() {
 
                 HorizontalDivider(color = Color(0xFF30363D))
 
-                // 2. Tape Recorder Controls
+                                // Direct Vault Downloads (No Recording Needed)
+                Text("DIRECT VAULT DOWNLOADS", color = Color(0xFF8B949E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF0D1117),
+                    border = BorderStroke(1.dp, if (autoDownloadEnabled) Color(0xFF1DB954).copy(alpha = 0.55f) else Color(0xFF30363D))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                autoDownloadEnabled = !autoDownloadEnabled
+                                saveStatsToDisk(bridge.getPluginDir())
+                                bridge.showToast(if (autoDownloadEnabled) "⬇ Auto-save enabled (direct download)" else "Auto-save disabled")
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto-Save Played Songs", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Direct HTTP download • No recording popup", color = Color(0xFF8B949E), fontSize = 9.sp)
+                        }
+                        Switch(
+                            checked = autoDownloadEnabled,
+                            onCheckedChange = { enabled ->
+                                autoDownloadEnabled = enabled
+                                saveStatsToDisk(bridge.getPluginDir())
+                                bridge.showToast(if (enabled) "⬇ Auto-save enabled (direct download)" else "Auto-save disabled")
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color(0xFF1DB954))
+                        )
+                    }
+                }
+// 2. Tape Recorder Controls
                 Text("TAPE RECORDER", color = Color(0xFF8B949E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -2633,6 +2774,7 @@ class OmniMusicPlugin : PluginEntry() {
                             modifier = Modifier.clickable {
                                 if (!isVideoMode) {
                                     isVideoMode = true
+                                    activeBridge?.log("MUSIC_MODE", "🎬 User switched to VIDEO mode")
                                     val resumeSec = playbackProgressSec.toInt().coerceAtLeast(0)
                                     if (isDirectStreamActive) {
                                         switchDirectToIFrameFallback(track, startSec = resumeSec)
@@ -2655,6 +2797,7 @@ class OmniMusicPlugin : PluginEntry() {
                             modifier = Modifier.clickable {
                                 if (isVideoMode) {
                                     isVideoMode = false
+                                    activeBridge?.log("MUSIC_MODE", "🎵 User switched to AUDIO (ExoPlayer) mode")
                                     val resumeMs = (playbackProgressSec * 1000f).toLong().coerceAtLeast(0L)
                                     playerWebView?.let { wv ->
                                         wv.stopLoading()
@@ -2742,6 +2885,35 @@ class OmniMusicPlugin : PluginEntry() {
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val isSaved = isTrackSavedInVault(track)
+                    val isDlThis = activeDownloadTrackId == track.id
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSaved) Color(0xFF1DB954).copy(alpha = 0.2f) else Color(0xFF161B22),
+                        border = BorderStroke(1.dp, if (isSaved || isDlThis) Color(0xFF1DB954) else Color(0xFF30363D)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !isSaved && !isDlThis) {
+                                downloadTrackDirect(track, silentIfExists = false)
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isSaved -> Text("✓", color = Color(0xFF1DB954), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                isDlThis -> Text(
+                                    "${(activeDownloadProgress * 100f).roundToInt()}%",
+                                    color = Color(0xFF1DB954),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                else -> Text("⬇", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                     val isLiked = favoriteIds.contains(track.id)
                     IconButton(onClick = { toggleFavorite(track) }, modifier = Modifier.size(36.dp)) {
                         Text(if (isLiked) "❤️" else "🤍", fontSize = 19.sp)
@@ -3266,9 +3438,11 @@ class OmniMusicPlugin : PluginEntry() {
     private fun MiniPlayerBar(
         title: String,
         subtitle: String,
+        subtitleColor: Color = Color(0xFF1DB954),
         thumbUrl: String,
         coverBytes: ByteArray?,
         isPlaying: Boolean,
+        isLoading: Boolean = false,
         progress: Float,
         onPlayPause: () -> Unit,
         onNext: () -> Unit,
@@ -3303,18 +3477,22 @@ class OmniMusicPlugin : PluginEntry() {
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(subtitle, color = Color(0xFF1DB954), fontSize = 10.sp, maxLines = 1)
+                            Text(subtitle, color = subtitleColor, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onPlayPause, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Close else Icons.Default.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                        IconButton(onClick = onPlayPause, enabled = !isLoading, modifier = Modifier.size(34.dp)) {
+                            if (isLoading) {
+                                CircularProgressIndicator(color = Color(0xFF1DB954), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Close else Icons.Default.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                         IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
                             Text("⏭", color = Color.White, fontSize = 16.sp)
