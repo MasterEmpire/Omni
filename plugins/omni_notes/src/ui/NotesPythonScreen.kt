@@ -953,3 +953,4 @@ private fun buildWrappedPythonScript(
     sb.appendLine("except SystemExit:")
     sb.appendLine("    _omni_emit_changes()")
     return sb.toString()
+}
