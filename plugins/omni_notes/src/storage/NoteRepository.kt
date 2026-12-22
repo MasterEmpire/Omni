@@ -13,6 +13,7 @@ import com.omni.hub.api.HostBridge
 import com.omni.plugin.notes.model.ChecklistEntry
 import com.omni.plugin.notes.model.DefaultCreateAction
 import com.omni.plugin.notes.model.NoteFolder
+import com.omni.plugin.notes.model.NoteColor
 import com.omni.plugin.notes.model.NoteItem
 import com.omni.plugin.notes.model.NoteSecurity
 import com.omni.plugin.notes.model.NoteSortOrder
@@ -46,6 +47,24 @@ data class ColorNoteImportResult(
     val decryptedCount: Int,
     val lockedSkippedOrFailedCount: Int
 )
+data class PythonBatchPreview(
+    val createdNotes: List<NoteItem>,
+    val updatedNotes: List<NoteItem>,
+    val trashedNoteIds: Set<String>,
+    val deletedNoteIds: Set<String>,
+    val createdFolders: List<NoteFolder>,
+    val updatedFolders: List<NoteFolder>,
+    val deletedFolderIds: Set<String>,
+    val ignoredLockedIds: Set<String>
+) {
+    val hasChanges: Boolean
+        get() = createdNotes.isNotEmpty() ||
+            updatedNotes.isNotEmpty() ||
+            deletedNoteIds.isNotEmpty() ||
+            createdFolders.isNotEmpty() ||
+            updatedFolders.isNotEmpty() ||
+            deletedFolderIds.isNotEmpty()
+}
 
 object NoteRepository {
     private const val NOTES_FILE = "notes_db.json"
@@ -55,6 +74,10 @@ object NoteRepository {
     private const val VAULT_PREV_BACKUP_NAME = "omni_notes_backup.prev.json"
     private const val VAULT_FOLDERS_BACKUP_NAME = "omni_notes_folders_backup.json"
     private const val VAULT_SETTINGS_BACKUP_NAME = "omni_notes_settings_backup.json"
+    private const val PRE_PYTHON_NOTES_FILE = "pre_python_notes.json"
+    private const val PRE_PYTHON_FOLDERS_FILE = "pre_python_folders.json"
+    var pythonUndoRevision by mutableIntStateOf(0)
+    @Volatile private var lastPythonUndoSnapshot: Pair<List<NoteItem>, List<NoteFolder>>? = null
 
     private val dbLock = Any()
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -1164,6 +1187,297 @@ object NoteRepository {
                 decryptedCount = decryptedOk,
                 lockedSkippedOrFailedCount = lockedFailed
             )
+        }
+    }
+
+    fun getPythonSandboxDir(): File {
+        val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        return File(File(docsDir, ".omni_runtime"), "notes_python").apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
+    fun serializeNotesForPython(items: List<NoteItem>): String {
+        val arr = JSONArray()
+        items.forEach { n ->
+            if (n.isLocked) return@forEach
+            val checkArr = JSONArray()
+            n.checklist.forEach { c ->
+                checkArr.put(
+                    JSONObject().apply {
+                        put("id", c.id)
+                        put("text", c.text)
+                        put("isChecked", c.isChecked)
+                    }
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", n.id)
+                    put("title", n.title)
+                    put("content", n.content)
+                    put("marginContent", n.marginContent)
+                    put("type", n.type.name)
+                    put("checklist", checkArr)
+                    put("colorId", n.colorId)
+                    put("isPinned", n.isPinned)
+                    put("isLocked", false)
+                    put("sortIndex", n.sortIndex)
+                    if (n.folderId != null) put("folderId", n.folderId) else put("folderId", JSONObject.NULL)
+                    put("status", n.status.name)
+                    if (n.reminderAtMs != null) put("reminderAtMs", n.reminderAtMs) else put("reminderAtMs", JSONObject.NULL)
+                    put("reminderTriggered", n.reminderTriggered)
+                    put("createdAtMs", n.createdAtMs)
+                    put("updatedAtMs", n.updatedAtMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun serializeFoldersForPython(items: List<NoteFolder>): String {
+        val arr = JSONArray()
+        items.forEach { f ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", f.id)
+                    put("name", f.name)
+                    put("colorId", f.colorId)
+                    put("icon", f.icon)
+                    put("lastUsedAtMs", f.lastUsedAtMs)
+                    put("createdAtMs", f.createdAtMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parsePythonNoteObject(obj: JSONObject, fallbackIdx: Int): NoteItem? {
+        val now = System.currentTimeMillis()
+        val rawId = obj.optString("id", "").trim()
+        val id = if (rawId.isNotEmpty() && !rawId.equals("null", true)) rawId else "py_${now}_$fallbackIdx"
+        val title = if (obj.isNull("title")) "" else obj.optString("title", "")
+        val content = if (obj.isNull("content")) "" else obj.optString("content", "")
+        val marginContent = if (obj.isNull("marginContent")) "" else obj.optString("marginContent", "")
+        val type = runCatching { NoteType.valueOf(obj.optString("type", "TEXT").uppercase()) }.getOrDefault(NoteType.TEXT)
+        val status = runCatching { NoteStatus.valueOf(obj.optString("status", "ACTIVE").uppercase()) }.getOrDefault(NoteStatus.ACTIVE)
+        val colorId = NoteColor.fromId(obj.optString("colorId", NoteColor.YELLOW.id)).id
+        val folderId = if (obj.has("folderId") && !obj.isNull("folderId")) {
+            obj.optString("folderId", "").trim().takeIf { it.isNotEmpty() && !it.equals("null", true) }
+        } else null
+        val reminderAtMs = if (obj.has("reminderAtMs") && !obj.isNull("reminderAtMs")) {
+            obj.optLong("reminderAtMs", 0L).takeIf { it > 0L }
+        } else null
+        val createdAtMs = obj.optLong("createdAtMs", now).takeIf { it > 0L } ?: now
+        val updatedAtMs = obj.optLong("updatedAtMs", now).takeIf { it > 0L } ?: now
+
+        val checklist = mutableListOf<ChecklistEntry>()
+        val chkArr = obj.optJSONArray("checklist")
+        if (chkArr != null) {
+            for (i in 0 until chkArr.length()) {
+                val item = chkArr.opt(i)
+                when (item) {
+                    is JSONObject -> {
+                        val cId = item.optString("id", "").trim().ifEmpty { "chk_${id}_$i" }
+                        val cText = if (item.isNull("text")) "" else item.optString("text", "")
+                        checklist.add(ChecklistEntry(cId, cText, item.optBoolean("isChecked", false)))
+                    }
+                    is String -> checklist.add(ChecklistEntry("chk_${id}_$i", item, false))
+                }
+            }
+        }
+
+        return NoteItem(
+            id = id,
+            title = title,
+            content = content,
+            marginContent = marginContent,
+            type = type,
+            checklist = checklist,
+            colorId = colorId,
+            isPinned = if (status == NoteStatus.TRASH) false else obj.optBoolean("isPinned", false),
+            isLocked = false,
+            sortIndex = obj.optInt("sortIndex", 0),
+            folderId = folderId,
+            status = status,
+            pinHash = null,
+            reminderAtMs = reminderAtMs,
+            reminderTriggered = obj.optBoolean("reminderTriggered", false),
+            createdAtMs = createdAtMs,
+            updatedAtMs = updatedAtMs
+        )
+    }
+
+    private fun parsePythonFolderObject(obj: JSONObject, fallbackIdx: Int): NoteFolder? {
+        val now = System.currentTimeMillis()
+        val rawId = obj.optString("id", "").trim()
+        val id = if (rawId.isNotEmpty() && !rawId.equals("null", true)) rawId else "fld_py_${now}_$fallbackIdx"
+        val name = if (obj.isNull("name")) "" else obj.optString("name", "").trim()
+        if (name.isEmpty()) return null
+        val colorId = NoteColor.fromId(obj.optString("colorId", NoteColor.BLUE.id)).id
+        val icon = obj.optString("icon", "📁").ifBlank { "📁" }
+        val lastUsedAtMs = obj.optLong("lastUsedAtMs", now).takeIf { it > 0L } ?: now
+        val createdAtMs = obj.optLong("createdAtMs", now).takeIf { it > 0L } ?: now
+        return NoteFolder(id, name, colorId, icon, lastUsedAtMs, createdAtMs)
+    }
+
+    fun computePythonPreview(txJson: String, scopeIds: Set<String>): PythonBatchPreview {
+        val root = JSONObject(txJson)
+        val currentNotes = snapshotNotes()
+        val currentFolders = snapshotFolders()
+        val notesById = currentNotes.associateBy { it.id }
+        val foldersById = currentFolders.associateBy { it.id }
+
+        val createdNotes = mutableListOf<NoteItem>()
+        val updatedNotes = mutableListOf<NoteItem>()
+        val trashedNoteIds = linkedSetOf<String>()
+        val deletedNoteIds = linkedSetOf<String>()
+        val ignoredLockedIds = linkedSetOf<String>()
+
+        val notesArr = root.optJSONArray("notes") ?: JSONArray()
+        for (i in 0 until notesArr.length()) {
+            val obj = notesArr.optJSONObject(i) ?: continue
+            val parsed = parsePythonNoteObject(obj, i) ?: continue
+            val existing = notesById[parsed.id]
+            when {
+                existing == null -> createdNotes.add(parsed)
+                existing.isLocked -> ignoredLockedIds.add(existing.id)
+                !scopeIds.contains(existing.id) -> continue
+                existing != parsed -> {
+                    updatedNotes.add(parsed)
+                    if (existing.status != NoteStatus.TRASH && parsed.status == NoteStatus.TRASH) {
+                        trashedNoteIds.add(parsed.id)
+                    }
+                }
+            }
+        }
+
+        val delNotesArr = root.optJSONArray("deleted_note_ids") ?: JSONArray()
+        for (i in 0 until delNotesArr.length()) {
+            val id = delNotesArr.optString(i, "").trim()
+            if (id.isEmpty()) continue
+            val existing = notesById[id] ?: continue
+            if (existing.isLocked) {
+                ignoredLockedIds.add(id)
+            } else if (scopeIds.contains(id)) {
+                deletedNoteIds.add(id)
+            }
+        }
+
+        val createdFolders = mutableListOf<NoteFolder>()
+        val updatedFolders = mutableListOf<NoteFolder>()
+        val deletedFolderIds = linkedSetOf<String>()
+
+        val foldersArr = root.optJSONArray("folders") ?: JSONArray()
+        for (i in 0 until foldersArr.length()) {
+            val obj = foldersArr.optJSONObject(i) ?: continue
+            val parsed = parsePythonFolderObject(obj, i) ?: continue
+            val existing = foldersById[parsed.id]
+            when {
+                existing == null -> createdFolders.add(parsed)
+                existing != parsed -> updatedFolders.add(parsed)
+            }
+        }
+
+        val delFoldersArr = root.optJSONArray("deleted_folder_ids") ?: JSONArray()
+        for (i in 0 until delFoldersArr.length()) {
+            val id = delFoldersArr.optString(i, "").trim()
+            if (id.isNotEmpty() && foldersById.containsKey(id)) {
+                deletedFolderIds.add(id)
+            }
+        }
+
+        return PythonBatchPreview(
+            createdNotes = createdNotes,
+            updatedNotes = updatedNotes,
+            trashedNoteIds = trashedNoteIds,
+            deletedNoteIds = deletedNoteIds,
+            createdFolders = createdFolders,
+            updatedFolders = updatedFolders,
+            deletedFolderIds = deletedFolderIds,
+            ignoredLockedIds = ignoredLockedIds
+        )
+    }
+
+    fun applyPythonPreview(bridge: HostBridge, preview: PythonBatchPreview) {
+        if (!preview.hasChanges) return
+        synchronized(dbLock) {
+            syncFromDiskIfNewerLocked(bridge)
+            val preNotes = notes.toList()
+            val preFolders = folders.toList()
+            lastPythonUndoSnapshot = Pair(preNotes, preFolders)
+            val pluginDir = File(bridge.getPluginDir())
+            writeNotesStreaming(File(pluginDir, PRE_PYTHON_NOTES_FILE), preNotes)
+            writeFoldersStreaming(File(pluginDir, PRE_PYTHON_FOLDERS_FILE), preFolders)
+
+            val folderMap = folders.associateBy { it.id }.toMutableMap()
+            preview.deletedFolderIds.forEach { folderMap.remove(it) }
+            preview.updatedFolders.forEach { folderMap[it.id] = it }
+            preview.createdFolders.forEach { folderMap[it.id] = it }
+            folders.clear()
+            folders.addAll(folderMap.values)
+
+            val lockedIds = notes.filter { it.isLocked }.map { it.id }.toSet()
+            val updatesById = preview.updatedNotes
+                .filterNot { lockedIds.contains(it.id) }
+                .associateBy { it.id }
+            val safeDeletes = preview.deletedNoteIds.filterNot { lockedIds.contains(it) }.toSet()
+
+            val nextNotes = mutableListOf<NoteItem>()
+            preview.createdNotes
+                .filterNot { lockedIds.contains(it.id) }
+                .forEach { created ->
+                    val cleanedFolder = if (created.folderId in preview.deletedFolderIds) null else created.folderId
+                    nextNotes.add(created.copy(folderId = cleanedFolder))
+                }
+            notes.forEach { existing ->
+                if (existing.isLocked) {
+                    nextNotes.add(existing)
+                } else if (safeDeletes.contains(existing.id)) {
+                    // explicitly deleted unlocked note
+                } else {
+                    val updated = updatesById[existing.id] ?: existing
+                    val cleanedFolder = if (updated.folderId in preview.deletedFolderIds) null else updated.folderId
+                    nextNotes.add(updated.copy(folderId = cleanedFolder, isLocked = false, pinHash = null))
+                }
+            }
+
+            notes.clear()
+            notes.addAll(nextNotes)
+            saveFoldersInternal(bridge)
+            saveNotesInternal(bridge)
+            pythonUndoRevision++
+        }
+    }
+
+    fun hasPythonUndoAvailable(bridge: HostBridge): Boolean {
+        if (lastPythonUndoSnapshot != null) return true
+        val pluginDir = File(bridge.getPluginDir())
+        return File(pluginDir, PRE_PYTHON_NOTES_FILE).exists()
+    }
+
+    fun undoLastPythonRun(bridge: HostBridge): Boolean {
+        return synchronized(dbLock) {
+            val pluginDir = File(bridge.getPluginDir())
+            val notesBackupFile = File(pluginDir, PRE_PYTHON_NOTES_FILE)
+            val foldersBackupFile = File(pluginDir, PRE_PYTHON_FOLDERS_FILE)
+            val restored = lastPythonUndoSnapshot ?: if (notesBackupFile.exists()) {
+                val n = runCatching { readNotesStreaming(notesBackupFile) }.getOrNull() ?: return@synchronized false
+                val f = if (foldersBackupFile.exists()) runCatching { readFoldersStreaming(foldersBackupFile) }.getOrDefault(folders.toList()) else folders.toList()
+                Pair(n, f)
+            } else null ?: return@synchronized false
+
+            notes.clear()
+            notes.addAll(restored.first)
+            folders.clear()
+            folders.addAll(restored.second)
+            lastPythonUndoSnapshot = null
+            runCatching { notesBackupFile.delete() }
+            runCatching { foldersBackupFile.delete() }
+            saveFoldersInternal(bridge)
+            saveNotesInternal(bridge)
+            pythonUndoRevision++
+            true
         }
     }
 }
