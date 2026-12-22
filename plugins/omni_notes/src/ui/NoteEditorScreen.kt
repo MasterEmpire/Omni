@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
@@ -613,10 +616,38 @@ fun NoteEditorScreen(
                 }
 
                 if (isEditMode) {
+                    var editTextLayout by remember(noteId) { mutableStateOf<TextLayoutResult?>(null) }
+                    var editorViewportHeightPx by remember(noteId) { mutableIntStateOf(0) }
+                    var isContentFocused by remember(noteId) { mutableStateOf(false) }
+                    val cursorBottomBufferPx = with(density) { 48.dp.toPx() }
+
+                    LaunchedEffect(contentFieldValue.selection, contentFieldValue.text, editTextLayout, editorViewportHeightPx, isContentFocused) {
+                        val layout = editTextLayout ?: return@LaunchedEffect
+                        if (!isContentFocused || editorViewportHeightPx <= 0) return@LaunchedEffect
+                        withFrameNanos { }
+                        val safeOffset = contentFieldValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
+                        val cursorRect = layout.getCursorRect(safeOffset)
+                        val cursorTop = topPadPx + cursorRect.top
+                        val cursorBottom = topPadPx + cursorRect.bottom + cursorBottomBufferPx
+                        val currentScroll = textScrollState.value
+                        val visibleBottom = currentScroll + editorViewportHeightPx
+                        when {
+                            cursorBottom > visibleBottom -> {
+                                val target = (cursorBottom - editorViewportHeightPx).toInt().coerceIn(0, textScrollState.maxValue)
+                                textScrollState.animateScrollTo(target)
+                            }
+                            cursorTop - topPadPx < currentScroll -> {
+                                val target = (cursorTop - topPadPx).toInt().coerceIn(0, textScrollState.maxValue)
+                                textScrollState.animateScrollTo(target)
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .onSizeChanged { editorViewportHeightPx = it.height }
                             .then(paperModifier)
                             .verticalScroll(textScrollState)
                     ) {
@@ -664,6 +695,7 @@ fun NoteEditorScreen(
                                     isDirty = true
                                 }
                             },
+                            onTextLayout = { editTextLayout = it },
                             textStyle = TextStyle(
                                 color = primaryText,
                                 fontSize = 15.sp,
@@ -683,7 +715,9 @@ fun NoteEditorScreen(
                                     inner()
                                 }
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { isContentFocused = it.isFocused }
                         )
                     }
                 } else {
