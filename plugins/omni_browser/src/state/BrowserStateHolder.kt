@@ -2560,7 +2560,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
         try {
             val labFile = File(bridge.getPluginDir(), "ide/vault_python_lab/index.html")
             val needsSeed = !labFile.exists() || labFile.length() == 0L ||
-                !runCatching { labFile.readText(Charsets.UTF_8).contains("omni-python-lab-v2") }.getOrDefault(false)
+                !runCatching { labFile.readText(Charsets.UTF_8).contains("omni-python-lab-v3") }.getOrDefault(false)
             if (needsSeed) {
                 labFile.parentFile?.mkdirs()
                 labFile.writeText(com.omni.plugin.browser.models.DEFAULT_PYTHON_LAB_HTML, Charsets.UTF_8)
