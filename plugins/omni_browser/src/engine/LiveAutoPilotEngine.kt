@@ -262,7 +262,25 @@ object LiveAutoPilotEngine {
                                 }
                                 window.__omniLastDomQuotaTxt = snippet;
                                 window.__omniLastDomQuotaAt = now;
-                                if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportQuotaHit) {
+                                var domQType = 'TEXT';
+                                try {
+                                    var loc = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+                                    var modelEl = document.querySelector('ms-model-setting mat-select, mat-select[aria-label*="Model"], ms-model-switcher button');
+                                    var modelTxt = modelEl ? (modelEl.textContent || '').toLowerCase() : '';
+                                    var arEl = document.querySelector('mat-select[aria-label="Aspect ratio"]');
+                                    var imgToggle = Array.from(document.querySelectorAll('ms-button-toggle button[role="radio"][aria-checked="true"]'))
+                                        .some(function(btn) { return (btn.textContent || '').toLowerCase().indexOf('images') !== -1; });
+                                    if (window.__omniSessionIsImageMode === true ||
+                                        lower.indexOf('imagen') !== -1 || lower.indexOf('image generation') !== -1 ||
+                                        loc.indexOf('imagen') !== -1 || loc.indexOf('-image') !== -1 || loc.indexOf('nano-banana') !== -1 ||
+                                        modelTxt.indexOf('imagen') !== -1 || modelTxt.indexOf('image') !== -1 || modelTxt.indexOf('banana') !== -1 ||
+                                        (arEl && arEl.offsetParent !== null) || imgToggle) {
+                                        domQType = 'IMAGE';
+                                    }
+                                } catch(_) {}
+                                if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportTypedQuotaHit) {
+                                    window.OmniAnalyticsBridge.reportTypedQuotaHit(window.__omniProfileId || 'default', domQType, snippet);
+                                } else if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportQuotaHit) {
                                     window.OmniAnalyticsBridge.reportQuotaHit(window.__omniProfileId || 'default', snippet);
                                 }
                             }
