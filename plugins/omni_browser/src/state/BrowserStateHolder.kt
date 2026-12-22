@@ -1217,9 +1217,9 @@ if ("full_source" in remaining) {
             loadProgress = recordedProg / 100f
             isLoading = true
         }
+        syncSleepingTabIds()
         syncAutoPilotStateForCurrentTab(isExplicitUserToggle = false)
     }
-    // After attachTabWebView updates poolManager.pool, keep sleeping badges synced
 
     fun createNewTab(
         targetUrl: String = "about:blank",
