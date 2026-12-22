@@ -322,8 +322,8 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
 })();
 """.trimIndent()
 val DEFAULT_PYTHON_LAB_HTML = """
-<!-- omni-python-lab-v2 -->
-<!DOCTYPE html>
+<!-- omni-python-lab-v3 -->
+<!DOCTYPE html></find>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -350,6 +350,8 @@ val DEFAULT_PYTHON_LAB_HTML = """
             <span id="status-pill" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#21262D] text-[#8B949E] border border-[#30363D] shrink-0">Idle</span>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
+            <button id="btn-top-paste" title="Paste Code" class="px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#21262D] text-[#8AB4F8] border border-[#30363D] active:scale-95 transition">📋</button>
+            <button id="btn-top-copy" title="Copy Code" class="px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#21262D] text-[#8AB4F8] border border-[#30363D] active:scale-95 transition">📄</button>
             <button id="btn-quick-console" title="Toggle Console" class="relative px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#21262D] text-[#C9D1D9] border border-[#30363D] active:scale-95 transition">
                 <span>📺</span>
                 <span id="unread-dot" class="hidden inline-block w-1.5 h-1.5 rounded-full bg-[#00E5FF] ml-0.5"></span>
@@ -778,6 +780,25 @@ val DEFAULT_PYTHON_LAB_HTML = """
                     }
                 }
                 closeSidebar();
+            });
+            document.getElementById('btn-top-paste').addEventListener('click', function() {
+                if (window.Omni) {
+                    var clip = window.Omni.getClipboard();
+                    if (clip) {
+                        codeInput.value = clip;
+                        updateLineNumbers();
+                        switchTab('editor');
+                        window.Omni.toast('Pasted from clipboard');
+                    } else {
+                        window.Omni.toast('Clipboard is empty');
+                    }
+                }
+            });
+            document.getElementById('btn-top-copy').addEventListener('click', function() {
+                if (window.Omni) {
+                    window.Omni.copy(codeInput.value);
+                    window.Omni.toast('Copied code to clipboard');
+                }
             });
             document.getElementById('btn-clear-code').addEventListener('click', function() {
                 codeInput.value = '';
