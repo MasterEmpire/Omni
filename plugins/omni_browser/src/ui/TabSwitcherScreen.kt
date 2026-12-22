@@ -265,7 +265,7 @@ fun TabSwitcherScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (selectedTabIds.isNotEmpty()) "💤 Sleep / Evict RAM (${selectedTabIds.size})" else "💤 Sleep / Evict RAM",
+                                            if (selectedTabIds.isNotEmpty()) "Sleep / Evict RAM (${selectedTabIds.size})" else "Sleep / Evict RAM",
                                             color = if (selectedTabIds.isNotEmpty()) Color(0xFF00E5FF) else Color(0xFF5F6368),
                                             fontWeight = FontWeight.Bold
                                         )
@@ -781,28 +781,12 @@ fun TabSwitcherScreen(
                                                     .background(Color(tabProfile.colorValue))
                                             )
                                             Spacer(Modifier.width(4.dp))
-                                            Text(
+                                                                                        Text(
                                                 text = tabProfile.name,
                                                 color = Color(0xFFE8EAED),
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    if (sleepingTabIds.contains(tab.id) && tab.url != "about:blank") {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = Color(0xFF161B22).copy(alpha = 0.88f),
-                                            border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.55f)),
-                                            modifier = Modifier
-                                                .align(Alignment.BottomStart)
-                                                .padding(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "💤",
-                                                fontSize = 10.sp,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
