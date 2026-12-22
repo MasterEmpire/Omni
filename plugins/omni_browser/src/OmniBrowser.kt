@@ -105,9 +105,9 @@ class OmniBrowser : PluginEntry() {
             val now = System.currentTimeMillis()
 
             val resolvedProfile = if (requestedProfileId.equals("random", ignoreCase = true)) {
-                val unverified = profiles.filter { !(analytics[it.id]?.needsVerification ?: false) }
-                val base = if (unverified.isNotEmpty()) unverified else profiles
-                val fresh = base.filter { !isQuotaCurrentlyActive(analytics[it.id]?.lastQuotaHitTimestamp ?: 0L, now) }
+                            val unverified = profiles.filter { !(analytics[it.id]?.needsVerification ?: false) }
+            val base = if (unverified.isNotEmpty()) unverified else profiles
+            val fresh = base.filter { !isQuotaCurrentlyActive(analytics[it.id]?.lastTextQuotaHitTimestamp ?: 0L, now) }
                 (if (fresh.isNotEmpty()) fresh else base).random().id
             } else {
                 val matched = profiles.find { it.id.equals(requestedProfileId, ignoreCase = true) }
@@ -256,16 +256,22 @@ class OmniBrowser : PluginEntry() {
             val today = getAnalyticsTodayKey(now)
             val resultList = profiles.map { prof ->
                 val a = analytics[prof.id]
-                val qTime = a?.lastQuotaHitTimestamp ?: 0L
-                val isExhausted = isQuotaCurrentlyActive(qTime, now)
+                val qTextTime = a?.lastTextQuotaHitTimestamp ?: 0L
+                val qImageTime = a?.lastImageQuotaHitTimestamp ?: 0L
+                val isTextExhausted = isQuotaCurrentlyActive(qTextTime, now)
+                val isImageExhausted = isQuotaCurrentlyActive(qImageTime, now)
                 val needsVerify = a?.needsVerification ?: false
                 mapOf<String, Any>(
                     "id" to prof.id,
                     "name" to prof.name,
                     "promptsSentToday" to (a?.effectivePromptsToday(today) ?: 0),
-                    "isQuotaExhausted" to isExhausted,
+                    "isQuotaExhausted" to isTextExhausted,
+                    "isTextQuotaExhausted" to isTextExhausted,
+                    "isImageQuotaExhausted" to isImageExhausted,
                     "needsVerification" to needsVerify,
-                    "isAvailable" to (!isExhausted && !needsVerify)
+                    "isAvailable" to (!isTextExhausted && !needsVerify),
+                    "isTextAvailable" to (!isTextExhausted && !needsVerify),
+                    "isImageAvailable" to (!isImageExhausted && !needsVerify)
                 )
             }
             onResult(resultList)
@@ -556,7 +562,7 @@ class OmniBrowser : PluginEntry() {
             }
             val verifiedProfiles = nonDefaultProfiles.filter { !(analyticsMap[it.id]?.needsVerification ?: false) }
             val freshProfiles = verifiedProfiles.filter { prof ->
-                val qTime = analyticsMap[prof.id]?.lastQuotaHitTimestamp ?: 0L
+                val qTime = analyticsMap[prof.id]?.lastTextQuotaHitTimestamp ?: 0L
                 !isQuotaCurrentlyActive(qTime, nowMs)
             }
 
@@ -610,7 +616,7 @@ class OmniBrowser : PluginEntry() {
                     val targetProfileId = targetProfile.id
                     val liveAnalytic = vaultManager.loadAiAnalytics()[targetProfileId]
                     val curNow = System.currentTimeMillis()
-                    if (liveAnalytic != null && (liveAnalytic.needsVerification || isQuotaCurrentlyActive(liveAnalytic.lastQuotaHitTimestamp, curNow))) {
+                    if (liveAnalytic != null && (liveAnalytic.needsVerification || isQuotaCurrentlyActive(liveAnalytic.lastTextQuotaHitTimestamp, curNow))) {
                         bridge.log("OMNI_SOLVE_ROTATE", "⏭️ Skipping '${targetProfile.name}' ($targetProfileId) — newly locked/quota-hit. Advancing...")
                         attemptSolve(candidateIdx + 1, lastErr)
                         return
@@ -700,9 +706,9 @@ class OmniBrowser : PluginEntry() {
                                     lowerErr.contains("caller does not have")
 
                                 if (isQuotaErr) {
-                                    val existingQTime = vaultManager.loadAiAnalytics()[targetProfileId]?.lastQuotaHitTimestamp ?: 0L
+                                    val existingQTime = vaultManager.loadAiAnalytics()[targetProfileId]?.lastTextQuotaHitTimestamp ?: 0L
                                     if (System.currentTimeMillis() - existingQTime > 15_000L) {
-                                        VaultManager.recordQuotaHit(ctx, bridge, targetProfileId, err)
+                                        VaultManager.recordQuotaHit(ctx, bridge, targetProfileId, err, "TEXT")
                                     }
                                 } else if (isVerifyErr) {
                                     val alreadyLocked = vaultManager.loadAiAnalytics()[targetProfileId]?.needsVerification ?: false
@@ -1431,7 +1437,7 @@ class OmniBrowser : PluginEntry() {
                     onRenameProfile = { prof -> state.editingProfile = prof },
                     onDeleteProfile = { prof -> state.deleteProfile(prof) },
                     aiAnalytics = state.aiAnalytics,
-                    onClearQuotaHit = { state.clearQuotaHit(it) },
+                    onClearQuotaHit = { pId, qType -> state.clearQuotaHit(pId, qType) },
                     onClearVerificationLock = { state.clearVerificationLock(it) },
                     onSelectTab = { state.switchToTab(it) },
                     onCloseTab = { state.closeTab(it) },
