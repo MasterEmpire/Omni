@@ -19,6 +19,14 @@ import kotlin.math.abs
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import okhttp3.Call
+import okhttp3.Response as OkHttpResponse
+import java.io.InputStream
 
 data class ResolvedAudioStream(
     val url: String,
@@ -111,6 +119,9 @@ object NewPipeAudioResolver {
 
     fun invalidate(videoId: String) {
         cache.remove(videoId)
+    }
+    fun createChunkedHttpDataSourceFactory(): DataSource.Factory {
+        return DataSource.Factory { ChunkedYouTubeDataSource(httpClient) }
     }
 
     fun downloadAudioStream(
@@ -350,5 +361,200 @@ object NewPipeAudioResolver {
             }
         }
         return null
+    }
+}
+
+private class ChunkedYouTubeDataSource(
+    private val client: OkHttpClient
+) : BaseDataSource(true) {
+
+    companion object {
+        private const val CHUNK_SIZE = 512L * 1024L
+        private const val FIREFOX_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+    }
+
+    private var currentUri: Uri? = null
+    private var opened = false
+    private var currentPosition = 0L
+    private var totalLength = -1L
+    private var maxEndPosition = -1L
+    private var chunkRemaining = -1L
+    private var serverIgnoresRanges = false
+
+    private var activeCall: Call? = null
+    private var activeResponse: OkHttpResponse? = null
+    private var activeStream: InputStream? = null
+
+    override fun open(dataSpec: DataSpec): Long {
+        currentUri = dataSpec.uri
+        currentPosition = dataSpec.position
+        totalLength = -1L
+        chunkRemaining = -1L
+        serverIgnoresRanges = false
+        maxEndPosition = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            dataSpec.position + dataSpec.length
+        } else {
+            -1L
+        }
+
+        transferInitializing(dataSpec)
+        val hasChunk = openChunkWithRetry(currentPosition)
+        opened = true
+        transferStarted(dataSpec)
+
+        if (!hasChunk) return 0L
+        if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            return if (totalLength > 0L) {
+                minOf(dataSpec.length, (totalLength - currentPosition).coerceAtLeast(0L))
+            } else {
+                dataSpec.length
+            }
+        }
+        return if (totalLength > 0L) {
+            (totalLength - currentPosition).coerceAtLeast(0L)
+        } else {
+            C.LENGTH_UNSET.toLong()
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (maxEndPosition > 0L && currentPosition >= maxEndPosition) return C.RESULT_END_OF_INPUT
+        if (totalLength > 0L && currentPosition >= totalLength) return C.RESULT_END_OF_INPUT
+
+        while (true) {
+            if (activeStream == null || chunkRemaining == 0L) {
+                closeActiveStream()
+                if (serverIgnoresRanges && totalLength <= 0L) return C.RESULT_END_OF_INPUT
+                if (!openChunkWithRetry(currentPosition)) return C.RESULT_END_OF_INPUT
+            }
+
+            var toRead = length
+            if (chunkRemaining > 0L) {
+                toRead = minOf(toRead.toLong(), chunkRemaining).toInt()
+            }
+            if (maxEndPosition > 0L) {
+                val left = (maxEndPosition - currentPosition).coerceAtLeast(0L)
+                if (left == 0L) return C.RESULT_END_OF_INPUT
+                toRead = minOf(toRead.toLong(), left).toInt()
+            }
+
+            val n = activeStream!!.read(buffer, offset, toRead)
+            if (n < 0) {
+                closeActiveStream()
+                if (serverIgnoresRanges) return C.RESULT_END_OF_INPUT
+                continue
+            }
+            currentPosition += n
+            if (chunkRemaining > 0L) chunkRemaining -= n
+            bytesTransferred(n)
+            return n
+        }
+    }
+
+    override fun getUri(): Uri? = currentUri
+
+    override fun close() {
+        try {
+            activeCall?.cancel()
+        } catch (_: Exception) {}
+        activeCall = null
+        closeActiveStream()
+        if (opened) {
+            opened = false
+            transferEnded()
+        }
+        currentUri = null
+        totalLength = -1L
+        maxEndPosition = -1L
+        chunkRemaining = -1L
+        serverIgnoresRanges = false
+    }
+
+    private fun openChunkWithRetry(pos: Long): Boolean {
+        var lastErr: IOException? = null
+        for (attempt in 0..1) {
+            try {
+                return openChunkAt(pos)
+            } catch (e: IOException) {
+                lastErr = e
+                closeActiveStream()
+                if (attempt == 0) {
+                    try { Thread.sleep(120L) } catch (_: InterruptedException) { break }
+                }
+            }
+        }
+        throw lastErr ?: IOException("Chunk load failed")
+    }
+
+    private fun openChunkAt(pos: Long): Boolean {
+        closeActiveStream()
+        if (totalLength > 0L && pos >= totalLength) return false
+        if (maxEndPosition > 0L && pos >= maxEndPosition) return false
+
+        val uri = currentUri ?: throw IOException("Missing URI")
+        var chunkEnd = pos + CHUNK_SIZE - 1L
+        if (totalLength > 0L) chunkEnd = minOf(chunkEnd, totalLength - 1L)
+        if (maxEndPosition > 0L) chunkEnd = minOf(chunkEnd, maxEndPosition - 1L)
+        if (chunkEnd < pos) return false
+
+        val reqBuilder = OkHttpRequest.Builder()
+            .url(uri.toString())
+            .header("User-Agent", FIREFOX_UA)
+        if (!serverIgnoresRanges) {
+            reqBuilder.header("Range", "bytes=$pos-$chunkEnd")
+        }
+
+        val call = client.newCall(reqBuilder.build())
+        activeCall = call
+        val resp = call.execute()
+
+        if (resp.code == 416) {
+            resp.close()
+            totalLength = pos
+            return false
+        }
+        if (!resp.isSuccessful) {
+            val code = resp.code
+            resp.close()
+            throw IOException("HTTP $code")
+        }
+
+        val body = resp.body
+        if (body == null) {
+            resp.close()
+            throw IOException("Empty response body")
+        }
+
+        if (resp.code == 206) {
+            val contentRange = resp.header("Content-Range")
+            if (contentRange != null) {
+                val slashIdx = contentRange.lastIndexOf('/')
+                if (slashIdx >= 0) {
+                    contentRange.substring(slashIdx + 1).trim().toLongOrNull()?.let {
+                        if (it > 0L) totalLength = it
+                    }
+                }
+            }
+            val bodyLen = body.contentLength()
+            chunkRemaining = if (bodyLen > 0L) bodyLen else (chunkEnd - pos + 1L)
+        } else {
+            serverIgnoresRanges = true
+            val bodyLen = body.contentLength()
+            if (pos == 0L && bodyLen > 0L) totalLength = bodyLen
+            chunkRemaining = bodyLen
+        }
+
+        activeResponse = resp
+        activeStream = body.byteStream()
+        return true
+    }
+
+    private fun closeActiveStream() {
+        try { activeStream?.close() } catch (_: Exception) {}
+        try { activeResponse?.close() } catch (_: Exception) {}
+        activeStream = null
+        activeResponse = null
     }
 }
