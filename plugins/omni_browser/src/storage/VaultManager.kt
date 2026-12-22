@@ -62,7 +62,8 @@ data class VaultRestoreData(
     val hiddenMenuItems: List<String>? = null,
     val bottomBarItems: List<String>? = null,
     val topBarItems: List<String>? = null,
-    val topLeftItems: List<String>? = null
+    val topLeftItems: List<String>? = null,
+    val playbooks: List<com.omni.plugin.browser.models.StudioPlaybook>? = null
 )
 
 data class MenuLayoutConfig(
@@ -531,6 +532,7 @@ class VaultManager(
                 mirrorFile("config/menu_layout.json", "menu_layout.json")
                 mirrorFile("config/system_presets.json", "system_presets.json")
                 mirrorFile("config/smart_notes.json", "smart_notes.json")
+                mirrorFile("config/playbooks.json", "playbooks.json")
                 mirrorFile("config/vocab_deck.json", "vocab_deck.json")
                 mirrorFile("config/tab_groups.json", "tab_groups.json")
                 mirrorFile("config/history.json", "history.json")
@@ -567,6 +569,7 @@ class VaultManager(
                 restoreIfMissing("config/menu_layout.json", "menu_layout.json")
                 restoreIfMissing("config/system_presets.json", "system_presets.json")
                 restoreIfMissing("config/smart_notes.json", "smart_notes.json")
+                restoreIfMissing("config/playbooks.json", "playbooks.json")
                 restoreIfMissing("config/vocab_deck.json", "vocab_deck.json")
                 restoreIfMissing("config/tab_groups.json", "tab_groups.json")
                 restoreIfMissing("config/history.json", "history.json")
@@ -1435,6 +1438,7 @@ class VaultManager(
             addFileToZip("config/menu_layout.json", "menu_layout.json")
             addFileToZip("config/system_presets.json", "system_presets.json")
             addFileToZip("config/smart_notes.json", "smart_notes.json")
+            addFileToZip("config/playbooks.json", "playbooks.json")
             addFileToZip("config/vocab_deck.json", "vocab_deck.json")
             addFileToZip("config/tab_groups.json", "tab_groups.json")
             addFileToZip("config/history.json", "history.json")
@@ -1484,6 +1488,7 @@ class VaultManager(
         var loadedTopLeftMenu: List<String>? = null
         var loadedSystemPresets: List<com.omni.plugin.browser.models.SystemInstructionPreset>? = null
         var loadedSmartNotes: List<com.omni.plugin.browser.models.SmartNote>? = null
+        var loadedPlaybooks: List<com.omni.plugin.browser.models.StudioPlaybook>? = null
 
         ZipInputStream(tempFile.inputStream()).use { zis ->
             var entry = zis.nextEntry
@@ -1621,6 +1626,25 @@ class VaultManager(
                         "vocab_deck.json" -> {
                             bridge.saveFile("config/vocab_deck.json", bytes)
                         }
+                        "playbooks.json" -> {
+                            bridge.saveFile("config/playbooks.json", bytes)
+                            val arr = JSONArray(String(bytes, Charsets.UTF_8))
+                            val pbs = mutableListOf<com.omni.plugin.browser.models.StudioPlaybook>()
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.getJSONObject(i)
+                                pbs.add(
+                                    com.omni.plugin.browser.models.StudioPlaybook(
+                                        id = obj.optString("id", UUID.randomUUID().toString()),
+                                        title = obj.getString("title"),
+                                        description = obj.optString("description", ""),
+                                        content = obj.getString("content"),
+                                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                                    )
+                                )
+                            }
+                            if (pbs.isNotEmpty()) loadedPlaybooks = pbs
+                        }
 "ide_index.html" -> {
                             bridge.saveFile("ide/index.html", bytes)
                         }
@@ -1648,7 +1672,8 @@ class VaultManager(
             hiddenMenuItems = loadedHiddenMenu,
             bottomBarItems = loadedBottomMenu,
             topBarItems = loadedTopMenu,
-            topLeftItems = loadedTopLeftMenu
+            topLeftItems = loadedTopLeftMenu,
+            playbooks = loadedPlaybooks
         )
     }
 }
