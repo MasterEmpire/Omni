@@ -331,6 +331,38 @@ class WebViewPoolManager(
         }
         return hibernated
     }
+    fun evictSelectedTabs(
+        tabIds: Set<String>,
+        tabs: List<BrowserTab>,
+        onTabStateSaved: (String, Bundle) -> Unit,
+        containerLayout: FrameLayout?
+    ): Int {
+        if (tabIds.isEmpty()) return 0
+        var evicted = 0
+        val targets = tabs.filter { it.id in tabIds && it.id in pool.keys }
+        for (tab in targets) {
+            val wv = pool.remove(tab.id) ?: continue
+            cleanupTabResources(tab.id, "manual_evicted")
+            try {
+                if (tab.url.isNotBlank() && tab.url != "about:blank") {
+                    val bundle = Bundle()
+                    wv.saveState(bundle)
+                    onTabStateSaved(tab.id, bundle)
+                }
+                wv.stopLoading()
+                wv.onPause()
+                containerLayout?.removeView(wv)
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.destroy()
+                evicted++
+                bridge.log("TAB_EVICT", "💤 Manually evicted tab from RAM: ${tab.id} (${tab.title})")
+            } catch (_: Exception) {}
+        }
+        if (evicted > 0) {
+            try { CookieManager.getInstance().flush() } catch (_: Exception) {}
+        }
+        return evicted
+    }
     fun nukeAllTabs(containerLayout: FrameLayout?): Int {
         var nuked = 0
         val allTabIds = pool.keys.toList()
@@ -419,6 +451,9 @@ class WebViewPoolManager(
                 } catch (e: Exception) {
                     bridge.log("WIRE_SETUP_ERR", "Pool addDocumentStartJavaScript (wire) failed: ${e.message}")
                 }
+                try {
+                    WebViewCompat.addDocumentStartJavaScript(this, AI_STUDIO_HEADLESS_TURBO_SCRIPT, setOf("https://aistudio.google.com"))
+                } catch (_: Exception) {}
                 try {
                     WebViewCompat.addDocumentStartJavaScript(this, BLOB_INTERCEPTOR_SCRIPT, setOf("*"))
                     WebViewCompat.addDocumentStartJavaScript(this, BACKGROUND_MEDIA_SCRIPT, setOf("*"))
@@ -844,6 +879,9 @@ class WebViewPoolManager(
                     if (url != null) listener.onPageStarted(tabId, url)
                     if (url != null && url.contains("aistudio.google.com")) {
                         view?.evaluateJavascript("window.__omniProfileId = ${org.json.JSONObject.quote(profileId)};", null)
+                    }
+                    if (url != null && url.contains("aistudio.google.com")) {
+                        view?.evaluateJavascript(AI_STUDIO_HEADLESS_TURBO_SCRIPT, null)
                     }
                     view?.evaluateJavascript(BOT_BYPASS_POLYFILL, null)
                     view?.evaluateJavascript(BLOB_INTERCEPTOR_SCRIPT, null)
