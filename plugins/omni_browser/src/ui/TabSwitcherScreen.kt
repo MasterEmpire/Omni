@@ -99,7 +99,7 @@ fun TabSwitcherScreen(
     onRenameProfile: (BrowserProfile) -> Unit,
     onDeleteProfile: (BrowserProfile) -> Unit = {},
     aiAnalytics: Map<String, com.omni.plugin.browser.models.ProfileAiAnalytics> = emptyMap(),
-    onClearQuotaHit: (String) -> Unit = {},
+    onClearQuotaHit: (String, String?) -> Unit = { _, _ -> },
     onClearVerificationLock: (String) -> Unit = {},
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -1029,9 +1029,9 @@ fun ProfilesManagerDialog(
                                 val elevation by animateDpAsState(if (isDragging) 12.dp else 0.dp)
                                 val isSelected = prof.id == selectedProfileId
                                 val aData = aiAnalytics[prof.id]
-                                val qTime = aData?.lastQuotaHitTimestamp ?: 0L
                                 val isVerifyLocked = aData?.needsVerification ?: false
-                                val isQuotaActive = isQuotaCurrentlyActive(qTime, now)
+                                val isTextQuotaActive = isQuotaCurrentlyActive(aData?.lastTextQuotaHitTimestamp ?: 0L, now)
+                                val isImageQuotaActive = isQuotaCurrentlyActive(aData?.lastImageQuotaHitTimestamp ?: 0L, now)
                                 val todayCount = aData?.effectivePromptsToday(today) ?: 0
                                 val totalCount = aData?.totalPromptsLifetime ?: 0
                                 val repeatStrikes = (aData?.totalVerificationStrikes ?: 0) > 1
@@ -1103,14 +1103,17 @@ fun ProfilesManagerDialog(
                                             val strikes = aData?.totalVerificationStrikes ?: 0
                                             val statusText = when {
                                                 isVerifyLocked -> "🔒 Verify Gate • $todayCount today" + if (repeatStrikes) " (🚨 ${strikes}x strike!)" else ""
-                                                isQuotaActive -> "🔴 Quota Hit • $todayCount today ($totalCount total)"
+                                                isTextQuotaActive && isImageQuotaActive -> "🔴 Text + 🖼️ Img Quota • $todayCount today ($totalCount total)"
+                                                isTextQuotaActive -> "🔴 Text Quota Hit • $todayCount today ($totalCount total)"
+                                                isImageQuotaActive -> "🖼️ Image Quota Hit • $todayCount today ($totalCount total)"
                                                 else -> "🟢 $todayCount today ($totalCount total)"
                                             }
                                             Text(
                                                 text = statusText,
                                                 color = when {
                                                     isVerifyLocked -> Color(0xFFFF6D00)
-                                                    isQuotaActive -> Color(0xFFF85149)
+                                                    isTextQuotaActive -> Color(0xFFF85149)
+                                                    isImageQuotaActive -> Color(0xFFE3B341)
                                                     else -> Color(0xFF3FB950)
                                                 },
                                                 fontSize = 9.sp,
@@ -1497,7 +1500,7 @@ fun TabGroupsListView(
 fun AiStudioHealthDashboardDialog(
     profiles: List<BrowserProfile>,
     aiAnalytics: Map<String, com.omni.plugin.browser.models.ProfileAiAnalytics>,
-    onClearQuotaHit: (String) -> Unit,
+    onClearQuotaHit: (String, String?) -> Unit,
     onClearVerificationLock: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1545,8 +1548,14 @@ fun AiStudioHealthDashboardDialog(
     val readyAccountsCount = remember(profiles, aiAnalytics, now) {
         profiles.count { prof ->
             val a = aiAnalytics[prof.id]
-            val qTime = a?.lastQuotaHitTimestamp ?: 0L
-            !(a?.needsVerification ?: false) && !isQuotaCurrentlyActive(qTime, now)
+            val qTextTime = a?.lastTextQuotaHitTimestamp ?: 0L
+            !(a?.needsVerification ?: false) && !isQuotaCurrentlyActive(qTextTime, now)
+        }
+    }
+    val imageQuotaLockedCount = remember(profiles, aiAnalytics, now) {
+        profiles.count { prof ->
+            val a = aiAnalytics[prof.id]
+            isQuotaCurrentlyActive(a?.lastImageQuotaHitTimestamp ?: 0L, now)
         }
     }
     val verifyLockedCount = remember(profiles, aiAnalytics) {
@@ -1686,12 +1695,14 @@ fun AiStudioHealthDashboardDialog(
                         label = "Fleet",
                         value = "$readyAccountsCount/${profiles.size}",
                         sub = when {
-                            readyAccountsCount == profiles.size -> "All Ready"
+                            readyAccountsCount == profiles.size && imageQuotaLockedCount == 0 -> "All Ready"
+                            readyAccountsCount == profiles.size -> "$imageQuotaLockedCount Img Quota"
                             verifyLockedCount > 0 -> "$verifyLockedCount Verify Lock"
-                            else -> "${profiles.size - readyAccountsCount} Exhausted"
+                            else -> "${profiles.size - readyAccountsCount} Text Exhausted"
                         },
                         accent = when {
-                            readyAccountsCount == profiles.size -> Color(0xFF3FB950)
+                            readyAccountsCount == profiles.size && imageQuotaLockedCount == 0 -> Color(0xFF3FB950)
+                            readyAccountsCount == profiles.size -> Color(0xFFE3B341)
                             verifyLockedCount > 0 -> Color(0xFFFF6D00)
                             else -> Color(0xFFF85149)
                         },
@@ -1898,7 +1909,9 @@ fun AiStudioHealthDashboardDialog(
                                 val a = aiAnalytics[prof.id] ?: com.omni.plugin.browser.models.ProfileAiAnalytics(profileId = prof.id)
                                 val qTime = a.lastQuotaHitTimestamp
                                 val isVerifyLocked = a.needsVerification
-                                val isQuotaActive = isQuotaCurrentlyActive(qTime, now)
+                                val isTextQuotaActive = isQuotaCurrentlyActive(a.lastTextQuotaHitTimestamp, now)
+                                val isImageQuotaActive = isQuotaCurrentlyActive(a.lastImageQuotaHitTimestamp, now)
+                                val isQuotaActive = isTextQuotaActive || isImageQuotaActive
                                 val todayPrompts = a.effectivePromptsToday(today)
                                 val todayTabs = a.effectiveTabsToday(today)
                                 val todayHeadless = a.dailyHistory[today]?.headlessPrompts ?: 0
@@ -1913,7 +1926,8 @@ fun AiStudioHealthDashboardDialog(
                                         1.dp,
                                         when {
                                             isVerifyLocked -> Color(0xFFFF6D00).copy(alpha = 0.85f)
-                                            isQuotaActive -> Color(0xFFF85149).copy(alpha = 0.65f)
+                                            isTextQuotaActive -> Color(0xFFF85149).copy(alpha = 0.65f)
+                                            isImageQuotaActive -> Color(0xFFE3B341).copy(alpha = 0.65f)
                                             else -> Color(prof.colorValue).copy(alpha = 0.45f)
                                         }
                                     ),
@@ -1931,7 +1945,7 @@ fun AiStudioHealthDashboardDialog(
                                                 Text(prof.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                             }
 
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 if (isVerifyLocked) {
                                                     Surface(
                                                         shape = RoundedCornerShape(8.dp),
@@ -1948,42 +1962,65 @@ fun AiStudioHealthDashboardDialog(
                                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                         )
                                                     }
-                                                } else if (isQuotaActive) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        color = Color(0xFF58A6FF).copy(alpha = 0.16f),
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .clickable { onClearQuotaHit(prof.id) }
-                                                    ) {
-                                                        Text(
-                                                            "Reset Flag",
-                                                            color = Color(0xFF58A6FF),
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                        )
+                                                } else {
+                                                    if (isTextQuotaActive) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = Color(0xFF58A6FF).copy(alpha = 0.16f),
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .clickable { onClearQuotaHit(prof.id, "TEXT") }
+                                                        ) {
+                                                            Text(
+                                                                "Reset Text",
+                                                                color = Color(0xFF58A6FF),
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    if (isImageQuotaActive) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = Color(0xFFE3B341).copy(alpha = 0.18f),
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .clickable { onClearQuotaHit(prof.id, "IMAGE") }
+                                                        ) {
+                                                            Text(
+                                                                "Reset Img",
+                                                                color = Color(0xFFE3B341),
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = when {
                                                         isVerifyLocked -> Color(0xFFFF6D00).copy(alpha = 0.22f)
-                                                        isQuotaActive -> Color(0xFFF85149).copy(alpha = 0.2f)
+                                                        isTextQuotaActive -> Color(0xFFF85149).copy(alpha = 0.2f)
+                                                        isImageQuotaActive -> Color(0xFFE3B341).copy(alpha = 0.2f)
                                                         todayPrompts >= 40 -> Color(0xFFD29922).copy(alpha = 0.2f)
                                                         else -> Color(0xFF3FB950).copy(alpha = 0.2f)
                                                     }
                                                 ) {
                                                     Text(
                                                         text = when {
-                                                            isVerifyLocked -> "🔒 VERIFY LOCKED ($todayPrompts today)"
-                                                            isQuotaActive -> "🔴 QUOTA HIT ($todayPrompts today)"
-                                                            todayPrompts >= 40 -> "🟡 BUSY ($todayPrompts today)"
-                                                            else -> "🟢 READY ($todayPrompts today)"
+                                                            isVerifyLocked -> "🔒 VERIFY ($todayPrompts)"
+                                                            isTextQuotaActive && isImageQuotaActive -> "🔴 TEXT + 🖼️ IMG ($todayPrompts)"
+                                                            isTextQuotaActive -> "🔴 TEXT QUOTA ($todayPrompts)"
+                                                            isImageQuotaActive -> "🖼️ IMG QUOTA ($todayPrompts)"
+                                                            todayPrompts >= 40 -> "🟡 BUSY ($todayPrompts)"
+                                                            else -> "🟢 READY ($todayPrompts)"
                                                         },
                                                         color = when {
                                                             isVerifyLocked -> Color(0xFFFF6D00)
-                                                            isQuotaActive -> Color(0xFFF85149)
+                                                            isTextQuotaActive -> Color(0xFFF85149)
+                                                            isImageQuotaActive -> Color(0xFFE3B341)
                                                             todayPrompts >= 40 -> Color(0xFFD29922)
                                                             else -> Color(0xFF3FB950)
                                                         },
@@ -2273,10 +2310,22 @@ fun AiStudioHealthDashboardDialog(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(pColor))
-                                                    Spacer(Modifier.width(6.dp))
                                                     Text(prof?.name ?: profId, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                    val isImgHit = ev.quotaType.equals("IMAGE", ignoreCase = true)
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = if (isImgHit) Color(0xFFE3B341).copy(alpha = 0.2f) else Color(0xFF58A6FF).copy(alpha = 0.18f)
+                                                    ) {
+                                                        Text(
+                                                            text = if (isImgHit) "🖼️ IMAGE" else "📝 TEXT",
+                                                            color = if (isImgHit) Color(0xFFE3B341) else Color(0xFF58A6FF),
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                        )
+                                                    }
                                                 }
                                                 Text(
                                                     text = fmt.format(Date(ev.timestamp)),
