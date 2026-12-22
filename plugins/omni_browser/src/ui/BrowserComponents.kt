@@ -77,6 +77,7 @@ fun OmniBrowserTopBar(
     activeDownloadsCount: Int = 0,
     canGoBack: Boolean = false,
     canGoForward: Boolean = false,
+    onCopyUrl: () -> Unit = {},
     onTopBarDragStart: () -> Unit = {},
     onTopBarDrag: (Float) -> Unit = {},
     onTopBarDragEnd: () -> Unit = {},
@@ -387,6 +388,25 @@ fun OmniBrowserTopBar(
                             onLongClick = { onActionLongClick(slotId) }
                         )
                     }
+                }
+            }
+            AnimatedVisibility(
+                visible = isSearchFocused && (textFieldValue.text.isNotEmpty() || (currentUrl.isNotEmpty() && currentUrl != "about:blank")),
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally()
+            ) {
+                IconButton(
+                    onClick = onCopyUrl,
+                    modifier = Modifier
+                        .padding(start = 4.dp)
+                        .size(34.dp)
+                ) {
+                    Icon(
+                        BrowserIcons.Copy,
+                        contentDescription = "Copy Link",
+                        tint = profColor,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
         }
@@ -967,6 +987,7 @@ fun BrowserMenuOverlay(
     onDismiss: () -> Unit,
     canGoBack: Boolean,
     canGoForward: Boolean,
+    isLoading: Boolean = false,
     currentUrl: String,
     dataSaverMode: String = "MEDIUM",
     onToggleDataSaver: () -> Unit = {},
@@ -1000,6 +1021,7 @@ fun BrowserMenuOverlay(
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onReloadClick: () -> Unit,
+    onStopLoading: () -> Unit = {},
     onNewTab: () -> Unit,
     onOpenTabSwitcher: () -> Unit = {},
     onQuickToggleTab: () -> Unit = {},
@@ -1227,10 +1249,18 @@ fun BrowserMenuOverlay(
                             )
                         }
                         IconButton(
-                            onClick = { onDismiss(); onReloadClick() },
+                            onClick = {
+                                onDismiss()
+                                if (isLoading) onStopLoading() else onReloadClick()
+                            },
                             modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(BrowserIcons.Reload, contentDescription = "Reload", tint = Color(0xFFE8EAED), modifier = Modifier.size(19.dp))
+                            Icon(
+                                imageVector = if (isLoading) BrowserIcons.Close else BrowserIcons.Reload,
+                                contentDescription = if (isLoading) "Stop Loading" else "Reload",
+                                tint = if (isLoading) Color(0xFFF28B82) else Color(0xFFE8EAED),
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                         IconButton(
                             onClick = { onDismiss(); onNewTab() },
