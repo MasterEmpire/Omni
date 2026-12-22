@@ -183,31 +183,44 @@ class VaultManager(
             context: Context,
             bridge: HostBridge,
             profileId: String,
-            reason: String
+            reason: String,
+            quotaType: String = "TEXT"
         ): Pair<Boolean, Map<String, com.omni.plugin.browser.models.ProfileAiAnalytics>> {
             val today = com.omni.plugin.browser.utils.getAnalyticsTodayKey()
             val now = System.currentTimeMillis()
             val cleanReason = reason.trim().take(160)
+            val normType = if (quotaType.equals("IMAGE", ignoreCase = true)) "IMAGE" else "TEXT"
             synchronized(analyticsLock) {
                 val vault = VaultManager(context, bridge)
                 val map = vault.loadAiAnalytics().toMutableMap()
                 val cur = map[profileId] ?: com.omni.plugin.browser.models.ProfileAiAnalytics(profileId = profileId)
-                if (now - cur.lastQuotaHitTimestamp < 5000L && cur.lastQuotaReason == cleanReason) {
+                val lastTypeTs = if (normType == "IMAGE") cur.lastImageQuotaHitTimestamp else cur.lastTextQuotaHitTimestamp
+                val lastTypeReason = if (normType == "IMAGE") cur.lastImageQuotaReason else cur.lastTextQuotaReason
+                if (now - lastTypeTs < 5000L && lastTypeReason == cleanReason) {
                     return Pair(false, map)
                 }
                 val existingToday = cur.dailyHistory[today] ?: com.omni.plugin.browser.models.DailyAiStats(date = today)
-                val updatedToday = existingToday.copy(quotaHits = existingToday.quotaHits + 1)
+                val updatedToday = existingToday.copy(
+                    quotaHits = existingToday.quotaHits + 1,
+                    textQuotaHits = existingToday.textQuotaHits + if (normType == "TEXT") 1 else 0,
+                    imageQuotaHits = existingToday.imageQuotaHits + if (normType == "IMAGE") 1 else 0
+                )
                 val updated = cur.copy(
                     tabsOpenedToday = updatedToday.tabsOpened,
                     promptsSentToday = updatedToday.prompts,
                     totalQuotaHitsLifetime = cur.totalQuotaHitsLifetime + 1,
                     lastQuotaHitTimestamp = now,
                     lastQuotaReason = cleanReason,
+                    lastTextQuotaHitTimestamp = if (normType == "TEXT") now else cur.lastTextQuotaHitTimestamp,
+                    lastTextQuotaReason = if (normType == "TEXT") cleanReason else cur.lastTextQuotaReason,
+                    lastImageQuotaHitTimestamp = if (normType == "IMAGE") now else cur.lastImageQuotaHitTimestamp,
+                    lastImageQuotaReason = if (normType == "IMAGE") cleanReason else cur.lastImageQuotaReason,
                     lastActiveDay = today,
                     dailyHistory = cur.dailyHistory + (today to updatedToday),
                     quotaHistory = cur.quotaHistory + com.omni.plugin.browser.models.QuotaEventRecord(
                         timestamp = now,
-                        reason = cleanReason
+                        reason = cleanReason,
+                        quotaType = normType
                     )
                 )
                 map[profileId] = updated
@@ -220,13 +233,36 @@ class VaultManager(
         fun clearActiveQuotaFlag(
             context: Context,
             bridge: HostBridge,
-            profileId: String
+            profileId: String,
+            quotaType: String? = null
         ): Map<String, com.omni.plugin.browser.models.ProfileAiAnalytics> {
             synchronized(analyticsLock) {
                 val vault = VaultManager(context, bridge)
                 val map = vault.loadAiAnalytics().toMutableMap()
                 val cur = map[profileId] ?: return map
-                map[profileId] = cur.copy(lastQuotaHitTimestamp = 0L)
+                val updated = when (quotaType?.uppercase(Locale.US)) {
+                    "TEXT" -> cur.copy(
+                        lastTextQuotaHitTimestamp = 0L,
+                        lastTextQuotaReason = "",
+                        lastQuotaHitTimestamp = cur.lastImageQuotaHitTimestamp,
+                        lastQuotaReason = cur.lastImageQuotaReason
+                    )
+                    "IMAGE" -> cur.copy(
+                        lastImageQuotaHitTimestamp = 0L,
+                        lastImageQuotaReason = "",
+                        lastQuotaHitTimestamp = cur.lastTextQuotaHitTimestamp,
+                        lastQuotaReason = cur.lastTextQuotaReason
+                    )
+                    else -> cur.copy(
+                        lastQuotaHitTimestamp = 0L,
+                        lastQuotaReason = "",
+                        lastTextQuotaHitTimestamp = 0L,
+                        lastTextQuotaReason = "",
+                        lastImageQuotaHitTimestamp = 0L,
+                        lastImageQuotaReason = ""
+                    )
+                }
+                map[profileId] = updated
                 vault.saveAiAnalytics(map)
                 onAnalyticsUpdatedListener?.invoke(map)
                 return map
@@ -925,6 +961,8 @@ class VaultManager(
                         put("prompts", stats.prompts)
                         put("tabsOpened", stats.tabsOpened)
                         put("quotaHits", stats.quotaHits)
+                        put("textQuotaHits", stats.textQuotaHits)
+                        put("imageQuotaHits", stats.imageQuotaHits)
                         put("headlessPrompts", stats.headlessPrompts)
                     })
                 }
@@ -933,6 +971,7 @@ class VaultManager(
                     qArr.put(JSONObject().apply {
                         put("timestamp", q.timestamp)
                         put("reason", q.reason)
+                        put("quotaType", q.quotaType)
                     })
                 }
                 val vArr = JSONArray()
@@ -953,6 +992,10 @@ class VaultManager(
                     put("lastPromptTimestamp", a.lastPromptTimestamp)
                     put("lastQuotaHitTimestamp", a.lastQuotaHitTimestamp)
                     put("lastQuotaReason", a.lastQuotaReason)
+                    put("lastTextQuotaHitTimestamp", a.lastTextQuotaHitTimestamp)
+                    put("lastTextQuotaReason", a.lastTextQuotaReason)
+                    put("lastImageQuotaHitTimestamp", a.lastImageQuotaHitTimestamp)
+                    put("lastImageQuotaReason", a.lastImageQuotaReason)
                     put("lastActiveDay", a.lastActiveDay)
                     put("needsVerification", a.needsVerification)
                     put("verificationRequiredAt", a.verificationRequiredAt)
@@ -981,11 +1024,16 @@ class VaultManager(
                     dhObj.keys().forEach { dateKey ->
                         val dObj = dhObj.optJSONObject(dateKey)
                         if (dObj != null) {
+                            val qHits = dObj.optInt("quotaHits", 0)
+                            val tHits = if (dObj.has("textQuotaHits")) dObj.optInt("textQuotaHits", 0) else if (!dObj.has("imageQuotaHits")) qHits else 0
+                            val iHits = dObj.optInt("imageQuotaHits", 0)
                             historyMap[dateKey] = com.omni.plugin.browser.models.DailyAiStats(
                                 date = dateKey,
                                 prompts = dObj.optInt("prompts", 0),
                                 tabsOpened = dObj.optInt("tabsOpened", 0),
-                                quotaHits = dObj.optInt("quotaHits", 0),
+                                quotaHits = qHits,
+                                textQuotaHits = tHits,
+                                imageQuotaHits = iHits,
                                 headlessPrompts = dObj.optInt("headlessPrompts", 0)
                             )
                         }
@@ -1006,10 +1054,19 @@ class VaultManager(
                     for (qIdx in 0 until qArr.length()) {
                         val qObj = qArr.optJSONObject(qIdx)
                         if (qObj != null) {
+                            val rStr = qObj.optString("reason", "")
+                            val rawType = qObj.optString("quotaType", "")
+                            val qType = when {
+                                rawType.equals("IMAGE", ignoreCase = true) -> "IMAGE"
+                                rawType.equals("TEXT", ignoreCase = true) -> "TEXT"
+                                rStr.contains("imagen", ignoreCase = true) || rStr.contains("image generation", ignoreCase = true) -> "IMAGE"
+                                else -> "TEXT"
+                            }
                             qList.add(
                                 com.omni.plugin.browser.models.QuotaEventRecord(
                                     timestamp = qObj.optLong("timestamp", 0L),
-                                    reason = qObj.optString("reason", "")
+                                    reason = rStr,
+                                    quotaType = qType
                                 )
                             )
                         }
@@ -1017,8 +1074,14 @@ class VaultManager(
                 }
                 val lastQTime = obj.optLong("lastQuotaHitTimestamp", 0L)
                 val lastQReason = obj.optString("lastQuotaReason", "")
+                val hasTypedFields = obj.has("lastTextQuotaHitTimestamp") || obj.has("lastImageQuotaHitTimestamp")
+                val legacyIsImage = lastQReason.contains("imagen", ignoreCase = true) || lastQReason.contains("image generation", ignoreCase = true)
+                val lastTextQTime = if (hasTypedFields) obj.optLong("lastTextQuotaHitTimestamp", 0L) else if (!legacyIsImage) lastQTime else 0L
+                val lastTextQReason = if (hasTypedFields) obj.optString("lastTextQuotaReason", "") else if (!legacyIsImage) lastQReason else ""
+                val lastImageQTime = if (hasTypedFields) obj.optLong("lastImageQuotaHitTimestamp", 0L) else if (legacyIsImage) lastQTime else 0L
+                val lastImageQReason = if (hasTypedFields) obj.optString("lastImageQuotaReason", "") else if (legacyIsImage) lastQReason else ""
                 if (lastQTime > 0L && qList.none { it.timestamp == lastQTime }) {
-                    qList.add(com.omni.plugin.browser.models.QuotaEventRecord(lastQTime, lastQReason))
+                    qList.add(com.omni.plugin.browser.models.QuotaEventRecord(lastQTime, lastQReason, if (legacyIsImage) "IMAGE" else "TEXT"))
                 }
                 val vList = mutableListOf<com.omni.plugin.browser.models.VerificationEventRecord>()
                 obj.optJSONArray("verificationHistory")?.let { vArr ->
@@ -1054,6 +1117,10 @@ class VaultManager(
                     lastPromptTimestamp = obj.optLong("lastPromptTimestamp", 0L),
                     lastQuotaHitTimestamp = lastQTime,
                     lastQuotaReason = lastQReason,
+                    lastTextQuotaHitTimestamp = lastTextQTime,
+                    lastTextQuotaReason = lastTextQReason,
+                    lastImageQuotaHitTimestamp = lastImageQTime,
+                    lastImageQuotaReason = lastImageQReason,
                     lastActiveDay = legacyDay,
                     needsVerification = obj.optBoolean("needsVerification", false),
                     verificationRequiredAt = currentReqAt,
