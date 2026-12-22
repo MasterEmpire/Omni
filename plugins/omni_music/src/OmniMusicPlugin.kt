@@ -389,7 +389,7 @@ class OmniMusicPlugin : PluginEntry() {
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(playing: Boolean) {
                         if (isDirectStreamActive) {
-                            isPlaying = playing
+                            this@OmniMusicPlugin.isPlaying = playing
                             val track = currentPlayingTrack
                             if (track != null) {
                                 activeContext?.let { ctx ->
@@ -408,7 +408,7 @@ class OmniMusicPlugin : PluginEntry() {
                                 if (playing) {
                                     activeBridge?.acquireWakeLock("OmniMusicPlayback")
                                     activeBridge?.startMediaPlayback(track.title, track.artist, true) { shouldPlay ->
-                                        if (shouldPlay) play() else pause()
+                                        if (shouldPlay) this@OmniMusicPlugin.play() else this@OmniMusicPlugin.pause()
                                     }
                                 } else {
                                     if (!recorder.isArmed && !isResolvingStream) {
@@ -440,7 +440,7 @@ class OmniMusicPlugin : PluginEntry() {
                             }
                         } else if (playbackState == Player.STATE_ENDED) {
                             if (isDirectStreamActive) {
-                                isPlaying = false
+                                this@OmniMusicPlugin.isPlaying = false
                                 activeContext?.let { ctx ->
                                     val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
                                     if (allowRecording) {
