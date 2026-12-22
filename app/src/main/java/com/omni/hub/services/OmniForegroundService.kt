@@ -62,20 +62,9 @@ class OmniForegroundService : Service() {
             val isKeepAliveEnabled = keepAlivePrefs.getBoolean("key_keep_alive", false)
             val hasDaemons = com.omni.hub.loader.PluginTaskEngine.getRegisteredDaemons(this).isNotEmpty()
 
-            if (isKeepAliveEnabled || hasDaemons || isProjectionActive) {
-                com.omni.hub.api.OmniLogger.log("FOREGROUND", "ACTION_STOP intercepted: Keep-Alive, daemons, or active MediaProjection preserved.")
-                createNotificationChannel()
-                val notification = buildNotification("Omni Hub", "Background engine active")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val fgsType = if (isProjectionActive) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    } else {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    }
-                    startForeground(NOTIFICATION_ID, notification, fgsType)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
+            if (isKeepAliveEnabled || hasDaemons || isProjectionActive || isMediaActive) {
+                com.omni.hub.api.OmniLogger.log("FOREGROUND", "ACTION_STOP intercepted: Keep-Alive, daemons, media, or projection preserved.")
+                promotePreservingActiveModes()
                 return START_STICKY
             }
 
@@ -100,6 +89,7 @@ class OmniForegroundService : Service() {
         }
 
         if (action == ACTION_STOP_MEDIA) {
+            isMediaActive = false
             com.omni.hub.api.OmniLogger.log("MEDIA_SERVICE", "Interactive Notification STOP pressed. Halting media.")
             com.omni.hub.api.MediaPlaybackDispatcher.onAction(false)
             com.omni.hub.api.MediaPlaybackDispatcher.registerListener(null)
@@ -109,18 +99,7 @@ class OmniForegroundService : Service() {
             val hasDaemons = com.omni.hub.loader.PluginTaskEngine.getRegisteredDaemons(this).isNotEmpty()
 
             if (isKeepAliveEnabled || hasDaemons || isProjectionActive) {
-                createNotificationChannel()
-                val notification = buildNotification("Omni Hub", "Background engine active")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val fgsType = if (isProjectionActive) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    } else {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    }
-                    startForeground(NOTIFICATION_ID, notification, fgsType)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
+                promotePreservingActiveModes()
                 return START_STICKY
             }
 
@@ -130,6 +109,7 @@ class OmniForegroundService : Service() {
         }
 
         if (action == ACTION_START_MEDIA || action == ACTION_UPDATE_MEDIA) {
+            isMediaActive = true
             currentTitle = intent?.getStringExtra(EXTRA_TITLE) ?: currentTitle
             currentArtist = intent?.getStringExtra(EXTRA_MESSAGE) ?: currentArtist
             currentPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, currentPlaying) ?: currentPlaying
@@ -140,12 +120,7 @@ class OmniForegroundService : Service() {
                 createMediaNotificationChannel()
                 val notification = buildMediaNotification(currentTitle, currentArtist, currentPlaying)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val fgsType = if (isProjectionActive) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    } else {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                    }
-                    startForeground(NOTIFICATION_MEDIA_ID, notification, fgsType)
+                    startForeground(NOTIFICATION_MEDIA_ID, notification, resolveForegroundType())
                 } else {
                     startForeground(NOTIFICATION_MEDIA_ID, notification)
                 }
@@ -163,14 +138,8 @@ class OmniForegroundService : Service() {
             val isKeepAliveEnabled = keepAlivePrefs.getBoolean("key_keep_alive", false)
             val hasDaemons = com.omni.hub.loader.PluginTaskEngine.getRegisteredDaemons(this).isNotEmpty()
 
-            if (isKeepAliveEnabled || hasDaemons) {
-                createNotificationChannel()
-                val notification = buildNotification("Omni Hub", "Background engine active")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
+            if (isKeepAliveEnabled || hasDaemons || isMediaActive) {
+                promotePreservingActiveModes()
                 return START_STICKY
             }
 
@@ -196,7 +165,7 @@ class OmniForegroundService : Service() {
                 createNotificationChannel()
                 val notification = buildNotification(title, message)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    startForeground(NOTIFICATION_ID, notification, resolveForegroundType())
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
@@ -215,27 +184,36 @@ class OmniForegroundService : Service() {
             return START_STICKY
         }
 
-        val title = "Omni Hub"
-        val message = "Background engine active"
-
         try {
-            createNotificationChannel()
-            val notification = buildNotification(title, message)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val fgsType = if (isProjectionActive) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                }
-                startForeground(NOTIFICATION_ID, notification, fgsType)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
+            promotePreservingActiveModes()
         } catch (_: Exception) {}
 
         return START_STICKY
     }
 
+    private fun resolveForegroundType(): Int {
+        var fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        if (isMediaActive) fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        if (isProjectionActive) fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        return fgsType
+    }
+
+    private fun promotePreservingActiveModes() {
+        val useMediaNotif = isMediaActive
+        val notifId = if (useMediaNotif) NOTIFICATION_MEDIA_ID else NOTIFICATION_ID
+        val notification = if (useMediaNotif) {
+            createMediaNotificationChannel()
+            buildMediaNotification(currentTitle, currentArtist, currentPlaying)
+        } else {
+            createNotificationChannel()
+            buildNotification("Omni Hub", "Background engine active")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(notifId, notification, resolveForegroundType())
+        } else {
+            startForeground(notifId, notification)
+        }
+    }
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -314,6 +292,7 @@ class OmniForegroundService : Service() {
 
     companion object {
         @Volatile var isProjectionActive: Boolean = false
+        @Volatile var isMediaActive: Boolean = false
         private const val CHANNEL_MEDIA_ID = "omni_media_channel"
         private const val NOTIFICATION_MEDIA_ID = 8846
 
@@ -416,7 +395,7 @@ class OmniForegroundService : Service() {
             val keepAlivePrefs = context.getSharedPreferences("omni_hub_prefs", Context.MODE_PRIVATE)
             val isKeepAliveEnabled = keepAlivePrefs.getBoolean("key_keep_alive", false)
             val hasDaemons = com.omni.hub.loader.PluginTaskEngine.getRegisteredDaemons(context).isNotEmpty()
-            if (isKeepAliveEnabled || hasDaemons || isProjectionActive) {
+            if (isKeepAliveEnabled || hasDaemons || isProjectionActive || isMediaActive) {
                 start(context, "Omni Hub", "Background engine active")
                 return
             }
