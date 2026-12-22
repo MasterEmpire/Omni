@@ -3533,8 +3533,10 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     fun selectVocabTopic(topic: String) {
         vocabTopic = topic
-        val idx = vocabTopics.indexOfFirst { it.equals(topic, ignoreCase = true) }
-        if (idx >= 0) vocabRotateIdx = idx
+        if (!topic.equals("All", ignoreCase = true)) {
+            val idx = vocabTopics.indexOfFirst { it.equals(topic, ignoreCase = true) }
+            if (idx >= 0) vocabRotateIdx = idx
+        }
         persistVocabDeckAndArchive(vocabCards)
     }
 
@@ -3584,10 +3586,16 @@ poolManager.pool.remove(targetId)?.let { wv ->
         isVocabFetching = true
         vocabError = null
 
+        val actualTopic = if (topic.equals("All", ignoreCase = true)) {
+            val pool = vocabTopics.filter { !it.equals("All", ignoreCase = true) }
+                .ifEmpty { com.omni.plugin.browser.storage.DEFAULT_VOCAB_TOPICS }
+            pool.random()
+        } else topic
+
         val exclude = vocabSeenPhrases + vocabCards.map { it.phrase }
         coroutineScope.launch {
             val result = groqVocabService.generateBatch(
-                topic = topic,
+                topic = actualTopic,
                 excludePhrases = exclude,
                 groqApiKey = groqApiKey,
                 geminiApiKey = geminiApiKey
@@ -3600,7 +3608,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 val merged = if (force) uniqueNew + withoutStarters else withoutStarters + uniqueNew
                 vocabSeenPhrases = vocabSeenPhrases + uniqueNew.map { it.phrase }
                 persistVocabDeckAndArchive(merged)
-                bridge.showToast("✨ Loaded ${uniqueNew.size} fresh cards ($topic)")
+                bridge.showToast("✨ Loaded ${uniqueNew.size} fresh cards ($actualTopic)")
             }.onFailure { err ->
                 vocabError = err.message ?: "Failed generating cards"
             }
@@ -4726,6 +4734,12 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 }
             }
         }
+    }
+    fun stopLoadingCurrentPage() {
+        currentWebView?.stopLoading()
+        isLoading = false
+        loadProgress = 0f
+        tabProgressMap[activeTabId] = 0
     }
 
     override fun onVoiceReadRequested(tabId: String, text: String, turnId: String, isAuto: Boolean) {
