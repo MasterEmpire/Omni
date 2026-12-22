@@ -130,6 +130,7 @@ class BrowserStateHolder(
     var containerLayout: FrameLayout? = null
     var currentWebView: WebView? = null
     var isCurrentTabHibernated by mutableStateOf(false)
+    var sleepingTabIds by mutableStateOf<Set<String>>(emptySet())
     val activePlaybookTabIds = mutableStateListOf<String>()
     var isBackgroundOverlayHosting by mutableStateOf(false)
     var customFullscreenView by mutableStateOf<android.view.View?>(null)
@@ -664,6 +665,12 @@ if ("full_source" in remaining) {
         }
         checkAndConsumePendingUrl()
     }
+    fun syncSleepingTabIds() {
+        sleepingTabIds = tabs
+            .filter { it.url != "about:blank" && it.id !in poolManager.pool.keys }
+            .map { it.id }
+            .toSet()
+    }
 
     fun getDomainForUrl(url: String): String {
         if (url.isEmpty() || url == "about:blank") return ""
@@ -783,6 +790,7 @@ if ("full_source" in remaining) {
             reason = "manual_boost"
         )
         syncHeadlessWebViewAnchors()
+        syncSleepingTabIds()
         if (!showUndoBanner) {
             poolManager.purgePending(containerLayout)
         }
@@ -961,6 +969,7 @@ if ("full_source" in remaining) {
         currentWebView = null
         isCurrentTabHibernated = true
         isHomeOverlayOpen = true
+        syncSleepingTabIds()
         isLoading = false
         loadProgress = 0f
         tabProgressMap.clear()
@@ -1210,6 +1219,7 @@ if ("full_source" in remaining) {
         }
         syncAutoPilotStateForCurrentTab(isExplicitUserToggle = false)
     }
+    // After attachTabWebView updates poolManager.pool, keep sleeping badges synced
 
     fun createNewTab(
         targetUrl: String = "about:blank",
@@ -1626,6 +1636,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
         urlInputText = if (target == "about:blank") "" else target
         currentUrl = target
         tabs = tabs.map { if (it.id == activeTabId) it.copy(url = target) else it }
+        syncSleepingTabIds()
 
         if (target == "about:blank") {
             isLoading = false
@@ -2959,6 +2970,72 @@ poolManager.pool.remove(targetId)?.let { wv ->
         isSelectionMode = false
         selectedTabIds = emptySet()
     }
+    fun evictSelectedTabs() {
+        if (selectedTabIds.isEmpty()) return
+        val targets = selectedTabIds
+        val includesActive = activeTabId in targets
+        val activeUrlBefore = tabs.find { it.id == activeTabId }?.url ?: "about:blank"
+
+        val evictedCount = poolManager.evictSelectedTabs(
+            tabIds = targets,
+            tabs = tabs,
+            onTabStateSaved = { id, bundle ->
+                tabs = tabs.map { if (it.id == id) it.copy(stateBundle = bundle) else it }
+            },
+            containerLayout = containerLayout
+        )
+
+        if (includesActive && activeUrlBefore != "about:blank") {
+            currentWebView = null
+            isCurrentTabHibernated = true
+            isHomeOverlayOpen = true
+        }
+
+        tabs = tabs.map {
+            if (it.id in targets && it.id != activeTabId) it else it
+        }
+        syncSleepingTabIds()
+        clearSelectionMode()
+        vaultManager.saveSession(tabs, activeTabId, selectedProfileId)
+        refreshMemoryLoad()
+
+        bridge.vibrate(30L)
+        if (evictedCount > 0) {
+            bridge.showToast("💤 Evicted $evictedCount tab(s) from RAM (tabs kept)")
+        } else {
+            bridge.showToast("Selected tab(s) are already sleeping")
+        }
+    }
+
+    fun openShortcutOrAppUrl(targetUrl: String, targetProfileId: String) {
+        val activeTab = tabs.find { it.id == activeTabId }
+        if (currentUrl == "about:blank" && activeTab != null) {
+            isHomeOverlayOpen = false
+            if (activeTab.profileId != targetProfileId) {
+                poolManager.pool.remove(activeTabId)?.let { oldWv ->
+                    poolManager.cleanupTabResources(activeTabId, "profile_reassigned")
+                    try {
+                        oldWv.stopLoading()
+                        oldWv.onPause()
+                        containerLayout?.removeView(oldWv)
+                        (oldWv.parent as? ViewGroup)?.removeView(oldWv)
+                        oldWv.destroy()
+                    } catch (_: Exception) {}
+                }
+                tabs = tabs.map {
+                    if (it.id == activeTabId) it.copy(profileId = targetProfileId, url = targetUrl, stateBundle = null) else it
+                }
+                selectedProfileId = targetProfileId
+                vaultManager.saveSession(tabs, activeTabId, targetProfileId)
+                attachTabWebView(activeTabId)
+            } else {
+                navigateTo(targetUrl)
+            }
+        } else {
+            isHomeOverlayOpen = false
+            createNewTab(targetUrl = targetUrl, targetProfileId = targetProfileId)
+        }
+    }
 
     fun promptGroupSelection() {
         if (selectedTabIds.isEmpty()) return
@@ -3715,9 +3792,9 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
         showStudioLabDialog = false
         val targetUrl = "http://localhost:$localServerPort/playbooks/$cleanId.html"
-        createNewTab(targetUrl = targetUrl, targetProfileId = selectedProfileId)
+        openShortcutOrAppUrl(targetUrl = targetUrl, targetProfileId = "default")
         bridge.showToast("🚀 Launched Playbook '${playbook.title}'")
-        bridge.log("STUDIO_LAB", "Launched playbook [${playbook.id}] at $targetUrl")
+        bridge.log("STUDIO_LAB", "Launched playbook [${playbook.id}] at $targetUrl on shared default profile")
     }
 
     fun injectTextToActivePage(text: String) {
@@ -3985,6 +4062,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
             result.autoSolveEnabled?.let { autoSolveEnabled = it }
             result.systemPresets?.let { systemPresets = it }
             result.smartNotes?.let { smartNotes = it }
+            result.playbooks?.let { playbooks = it }
             result.selectedProfileId?.let {
                 selectedProfileId = it
                 autoSelectedProfileId = it
@@ -4880,15 +4958,26 @@ poolManager.pool.remove(targetId)?.let { wv ->
         }
     }
 
+    private fun isLiveAiTab(tab: BrowserTab): Boolean {
+        return tab.url.contains("aistudio.google.com") ||
+            tab.url.contains("chatgpt.com") ||
+            tab.url.contains("gemini.google.com")
+    }
+
     fun enterBackgroundExecutionMode() {
         com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "on_stop")
         val headlessList = com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList()
         val playbookWvs = activePlaybookTabIds.mapNotNull { poolManager.pool[it] }
-        if (playbookWvs.isEmpty() && headlessList.isEmpty()) return
+        val aiTabWvs = tabs.filter { isLiveAiTab(it) }.mapNotNull { poolManager.pool[it.id] }
+        val liveTabWvs = (playbookWvs + aiTabWvs).distinct()
+        if (liveTabWvs.isEmpty() && headlessList.isEmpty()) return
 
-        playbookWvs.forEach { wv ->
+        liveTabWvs.forEach { wv ->
             wv.onResume()
             wv.resumeTimers()
+            if ((wv.url ?: "").contains("aistudio.google.com")) {
+                wv.evaluateJavascript(AI_STUDIO_HEADLESS_TURBO_SCRIPT, null)
+            }
         }
         headlessList.forEach { wv ->
             wv.onResume()
@@ -4908,7 +4997,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
 
-            playbookWvs.forEach { wv ->
+            liveTabWvs.forEach { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 hostBox.addView(
                     wv,
@@ -4950,7 +5039,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
             if (mounted) {
                 backgroundHostOverlayView = hostBox
                 isBackgroundOverlayHosting = true
-                bridge.log("BG_WEBVIEW_HOST", "🛡️ Mounted ${playbookWvs.size} playbook + ${headlessList.size} headless WebView(s) into live overlay anchor on ON_STOP")
+                bridge.log("BG_WEBVIEW_HOST", "🛡️ Mounted ${playbookWvs.size} playbook + ${aiTabWvs.size} AI + ${headlessList.size} headless WebView(s) into live overlay anchor on ON_STOP")
             }
         } catch (e: Exception) {
             bridge.log("BG_WEBVIEW_ERR", "Failed mounting background WebView host: ${e.message}")
@@ -4959,6 +5048,12 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     fun exitBackgroundExecutionMode() {
         if (!isBackgroundOverlayHosting) {
+            tabs.filter { isLiveAiTab(it) || it.id in activePlaybookTabIds }.forEach { t ->
+                poolManager.pool[t.id]?.let { wv ->
+                    wv.onResume()
+                    wv.resumeTimers()
+                }
+            }
             syncHeadlessWebViewAnchors()
             return
         }
@@ -4970,16 +5065,19 @@ poolManager.pool.remove(targetId)?.let { wv ->
             if (containerLayout != null) {
                 attachTabWebView(activeTabId)
                 val container = containerLayout!!
-                activePlaybookTabIds.filter { it != activeTabId }.forEach { pbId ->
-                    val pbWv = poolManager.pool[pbId]
-                    if (pbWv != null) {
-                        if (pbWv.parent !== container) {
-                            (pbWv.parent as? ViewGroup)?.removeView(pbWv)
-                            pbWv.visibility = android.view.View.INVISIBLE
-                            container.addView(pbWv, 0)
+                val bgLiveIds = (activePlaybookTabIds + tabs.filter { isLiveAiTab(it) }.map { it.id })
+                    .distinct()
+                    .filter { it != activeTabId }
+                bgLiveIds.forEach { bgId ->
+                    val bgWv = poolManager.pool[bgId]
+                    if (bgWv != null) {
+                        if (bgWv.parent !== container) {
+                            (bgWv.parent as? ViewGroup)?.removeView(bgWv)
+                            bgWv.visibility = android.view.View.INVISIBLE
+                            container.addView(bgWv, 0)
                         }
-                        pbWv.onResume()
-                        pbWv.resumeTimers()
+                        bgWv.onResume()
+                        bgWv.resumeTimers()
                     }
                 }
             }
