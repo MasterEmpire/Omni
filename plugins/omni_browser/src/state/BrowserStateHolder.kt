@@ -1263,15 +1263,20 @@ if ("full_source" in remaining) {
         if (targetId == activeTabId) {
             isTabSwitcherOpen = false
             isHomeOverlayOpen = false
+            if (currentWebView == null || isCurrentTabHibernated || poolManager.pool[targetId] == null) {
+                attachTabWebView(targetId)
+            }
             return
         }
         previousActiveTabId = activeTabId
-        val thumb = currentWebView?.captureThumbnail()
-        val bundle = Bundle()
-        currentWebView?.saveState(bundle)
-
-        tabs = tabs.map {
-            if (it.id == activeTabId) it.copy(thumbnail = thumb ?: it.thumbnail, stateBundle = bundle) else it
+        val activeWv = currentWebView
+        if (activeWv != null && !isCurrentTabHibernated) {
+            val thumb = activeWv.captureThumbnail()
+            val bundle = Bundle()
+            activeWv.saveState(bundle)
+            tabs = tabs.map {
+                if (it.id == activeTabId) it.copy(thumbnail = thumb ?: it.thumbnail, stateBundle = bundle) else it
+            }
         }
         activeTabId = targetId
         val targetTab = tabs.find { it.id == targetId }
@@ -2979,8 +2984,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
         val evictedCount = poolManager.evictSelectedTabs(
             tabIds = targets,
             tabs = tabs,
-            onTabStateSaved = { id, bundle ->
-                tabs = tabs.map { if (it.id == id) it.copy(stateBundle = bundle) else it }
+            onTabEvicted = { id ->
+                tabs = tabs.map { if (it.id == id) it.copy(stateBundle = null) else it }
             },
             containerLayout = containerLayout
         )
@@ -2991,9 +2996,6 @@ poolManager.pool.remove(targetId)?.let { wv ->
             isHomeOverlayOpen = true
         }
 
-        tabs = tabs.map {
-            if (it.id in targets && it.id != activeTabId) it else it
-        }
         syncSleepingTabIds()
         clearSelectionMode()
         vaultManager.saveSession(tabs, activeTabId, selectedProfileId)
@@ -3001,7 +3003,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
         bridge.vibrate(30L)
         if (evictedCount > 0) {
-            bridge.showToast("💤 Evicted $evictedCount tab(s) from RAM (tabs kept)")
+            bridge.showToast("Evicted $evictedCount tab(s) from RAM (tabs kept)")
         } else {
             bridge.showToast("Selected tab(s) are already sleeping")
         }
@@ -4722,15 +4724,17 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     fun reloadCurrentPage() {
         if (currentUrl != "about:blank") {
-            if (currentWebView == null) {
-                isHomeOverlayOpen = false
+            isHomeOverlayOpen = false
+            val wv = currentWebView
+            if (wv == null || isCurrentTabHibernated || poolManager.pool[activeTabId] == null) {
                 attachTabWebView(activeTabId)
             } else {
-                val wvUrl = currentWebView?.url
-                if (wvUrl == null || wvUrl == "about:blank" || wvUrl.isEmpty()) {
-                    currentWebView?.loadUrl(currentUrl)
+                val wvUrl = wv.url
+                val hasHistory = try { wv.copyBackForwardList().size > 0 } catch (_: Exception) { false }
+                if (wvUrl == null || wvUrl == "about:blank" || wvUrl.isEmpty() || !hasHistory) {
+                    wv.loadUrl(currentUrl)
                 } else {
-                    currentWebView?.reload()
+                    wv.reload()
                 }
             }
         }
