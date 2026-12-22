@@ -110,17 +110,32 @@ fun VocabDeckDialog(
     var customTopicText by remember { mutableStateOf("") }
     var isFlipped by remember { mutableStateOf(false) }
 
-    val pendingCards = remember(cards) { cards.filter { it.status != "MASTERED" } }
-    val masteredCards = remember(cards) { cards.filter { it.status == "MASTERED" } }
+    val isAllSelected = selectedTopic.equals("All", ignoreCase = true)
+    val scopedCards = remember(cards, selectedTopic) {
+        if (selectedTopic.equals("All", ignoreCase = true)) {
+            cards
+        } else {
+            cards.filter { it.topic.equals(selectedTopic, ignoreCase = true) }
+        }
+    }
+    val allTopicOrderSeed = remember(cards.map { it.id }, selectedTopic) {
+        if (selectedTopic.equals("All", ignoreCase = true)) cards.shuffled() else scopedCards
+    }
+    val trainingSourceCards = if (isAllSelected) allTopicOrderSeed else scopedCards
+
+    val pendingCards = remember(trainingSourceCards) { trainingSourceCards.filter { it.status != "MASTERED" } }
+    val masteredCards = remember(trainingSourceCards) { trainingSourceCards.filter { it.status == "MASTERED" } }
     val savedCards = remember(cards) { cards.filter { it.isFavorite } }
 
     // Active learning deck: NEW and LEARNING first; if user finished all, recycle MASTERED
-    val activeQueue = remember(pendingCards, cards) {
-        if (pendingCards.isNotEmpty()) pendingCards else cards
+    val activeQueue = remember(pendingCards, trainingSourceCards) {
+        if (pendingCards.isNotEmpty()) pendingCards else trainingSourceCards
     }
     val currentCard = activeQueue.firstOrNull()
     val masteredCount = masteredCards.size
     val pendingCount = pendingCards.size
+    val globalPendingCount = remember(cards) { cards.count { it.status != "MASTERED" } }
+    val globalMasteredCount = remember(cards) { cards.count { it.status == "MASTERED" } }
 
     // Quiz state
     var quizDeckMode by remember { mutableStateOf("PENDING") } // "PENDING", "MASTERED", "MIX"
@@ -128,11 +143,11 @@ fun VocabDeckDialog(
     var quizStreak by remember { mutableIntStateOf(0) }
     var selectedAnswer by remember { mutableStateOf<String?>(null) }
 
-    val quizSourceCards = remember(quizDeckMode, pendingCards, masteredCards, cards) {
+    val quizSourceCards = remember(quizDeckMode, pendingCards, masteredCards, trainingSourceCards) {
         when (quizDeckMode) {
             "MASTERED" -> masteredCards
-            "MIX" -> cards
-            else -> if (pendingCards.isNotEmpty()) pendingCards else cards
+            "MIX" -> trainingSourceCards
+            else -> if (pendingCards.isNotEmpty()) pendingCards else trainingSourceCards
         }
     }
     val quizCard = remember(quizSourceCards, quizIndex) {
@@ -383,6 +398,23 @@ fun VocabDeckDialog(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            val isAllChipSel = selectedTopic.equals("All", ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isAllChipSel) Color(0xFF00E5FF) else Color(0xFF21262D),
+                                border = if (!isAllChipSel) BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.45f)) else null,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectTopic("All") }
+                            ) {
+                                Text(
+                                    text = "🎲 All",
+                                    color = if (isAllChipSel) Color(0xFF0D1117) else Color(0xFF00E5FF),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                             topics.forEach { chip ->
                                 val isSel = selectedTopic.equals(chip, ignoreCase = true)
                                 Surface(
@@ -577,13 +609,23 @@ fun VocabDeckDialog(
                                         } else {
                                             Text("✨", fontSize = 32.sp)
                                             Spacer(Modifier.height(8.dp))
-                                            Text("No cards loaded yet", color = Color(0xFFE8EAED), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                if (isAllSelected) "No cards loaded yet" else "No cards in '$selectedTopic' yet",
+                                                color = Color(0xFFE8EAED),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            )
                                             Spacer(Modifier.height(8.dp))
                                             Button(
                                                 onClick = { onFetchFresh(selectedTopic) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBC8CFF))
                                             ) {
-                                                Text("Generate 18 Cards", color = Color(0xFF0D1117), fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    if (isAllSelected) "Generate Random Pack" else "Generate 18 Cards",
+                                                    color = Color(0xFF0D1117),
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
                                         }
                                     }
@@ -956,8 +998,8 @@ fun VocabDeckDialog(
                                 ) {
                                     listOf(
                                         Triple("ALL", "All (${cards.size})", Color(0xFFE8EAED)),
-                                        Triple("PENDING", "Pending ($pendingCount)", Color(0xFF58A6FF)),
-                                        Triple("MASTERED", "Mastered ($masteredCount)", Color(0xFF3FB950)),
+                                        Triple("PENDING", "Pending ($globalPendingCount)", Color(0xFF58A6FF)),
+                                        Triple("MASTERED", "Mastered ($globalMasteredCount)", Color(0xFF3FB950)),
                                         Triple("STARRED", "Starred (${savedCards.size})", Color(0xFFFFD600))
                                     ).forEach { (fKey, fLabel, fCol) ->
                                         val isSel = libraryFilter == fKey
