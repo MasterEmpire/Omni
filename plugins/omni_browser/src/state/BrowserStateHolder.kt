@@ -4260,20 +4260,27 @@ poolManager.pool.remove(targetId)?.let { wv ->
         bridge.log("AI_ANALYTICS", "Prompt recorded on profile '$profileId': today=${updated?.promptsSentToday ?: 0}, total=${updated?.totalPromptsLifetime ?: 0}")
     }
 
-    override fun onAiQuotaHit(profileId: String, reason: String) {
-        val (recorded, newMap) = VaultManager.recordQuotaHit(context, bridge, profileId, reason)
+    override fun onAiQuotaHit(profileId: String, reason: String, quotaType: String) {
+        val normType = if (quotaType.equals("IMAGE", ignoreCase = true)) "IMAGE" else "TEXT"
+        val (recorded, newMap) = VaultManager.recordQuotaHit(context, bridge, profileId, reason, normType)
         aiAnalytics = newMap
         if (recorded) {
             val profName = profiles.find { it.id == profileId }?.name ?: profileId
-            bridge.showToast("⚠️ AI Studio Quota reached on '$profName'! Rotate profiles.")
-            bridge.log("AI_ANALYTICS_QUOTA", "Quota exceeded flagged on profile '$profileId' ($profName): $reason")
+            val label = if (normType == "IMAGE") "Image" else "Text"
+            bridge.showToast("⚠️ AI Studio $label Quota reached on '$profName'! Rotate profiles.")
+            bridge.log("AI_ANALYTICS_QUOTA", "$label quota exceeded flagged on profile '$profileId' ($profName): $reason")
         }
     }
 
-    fun clearQuotaHit(profileId: String) {
-        aiAnalytics = VaultManager.clearActiveQuotaFlag(context, bridge, profileId)
+    fun clearQuotaHit(profileId: String, quotaType: String? = null) {
+        aiAnalytics = VaultManager.clearActiveQuotaFlag(context, bridge, profileId, quotaType)
         val profName = profiles.find { it.id == profileId }?.name ?: profileId
-        bridge.showToast("✅ Active quota flag cleared for '$profName' (history preserved)")
+        val label = when (quotaType?.uppercase(Locale.US)) {
+            "TEXT" -> "Text quota"
+            "IMAGE" -> "Image quota"
+            else -> "quota"
+        }
+        bridge.showToast("✅ Active $label flag cleared for '$profName' (history preserved)")
     }
     override fun onAiVerificationLock(profileId: String, reason: String) {
         val (newlyLocked, newMap) = VaultManager.recordVerificationLock(context, bridge, profileId, reason)
