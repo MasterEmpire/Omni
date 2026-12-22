@@ -55,11 +55,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import com.omni.hub.api.HostBridge
 import com.omni.hub.api.PluginEntry
 import com.omni.plugin.music.engine.DiscoveryShelf
 import com.omni.plugin.music.engine.MoodTile
 import com.omni.plugin.music.engine.MusicDiscoveryEngine
+import com.omni.plugin.music.engine.NewPipeAudioResolver
 import com.omni.plugin.music.models.*
 import com.omni.plugin.music.recorder.MusicAudioRecorder
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +102,7 @@ class OmniMusicPlugin : PluginEntry() {
     private var playbackProgressSec by mutableFloatStateOf(0f)
     private var trackDurationSec by mutableFloatStateOf(0f)
     private var streamQuality by mutableStateOf("144p (Data Shield)")
-    private var isVideoMode by mutableStateOf(true)
+    private var isVideoMode by mutableStateOf(false)
     private var pendingTrackToPlay by mutableStateOf<TrackItem?>(null)
     private var trackWasSeeked by mutableStateOf(false)
     @Volatile private var userRequestedPause = false
@@ -114,6 +118,13 @@ class OmniMusicPlugin : PluginEntry() {
     @Volatile private var isPlayerInteractive = false
     @Volatile private var currentEmbedUseNoCookie = true
     @Volatile private var hasActiveIframeLoad = false
+    private var isDirectStreamActive by mutableStateOf(false)
+    private var isResolvingStream by mutableStateOf(false)
+    private var isIFrameFallbackActive by mutableStateOf(false)
+    private var directStreamInfoLabel by mutableStateOf("")
+    @Volatile private var directStreamBitrateKbps = 128
+    @Volatile private var hasRetriedDirectStream = false
+    private var directResolveJob: kotlinx.coroutines.Job? = null
     private var autoPlayNextEnabled by mutableStateOf(true)
     private var isShuffleEnabled by mutableStateOf(false)
     private var playQueue by mutableStateOf(MusicDiscoveryEngine.allCuratedTracks)
@@ -279,12 +290,37 @@ class OmniMusicPlugin : PluginEntry() {
                         }
                     }
 
-                    LaunchedEffect(isOfflineDeckActive, isVaultPlaying, activeVaultTrack) {
-                        while (isOfflineDeckActive && isVaultPlaying) {
+                    LaunchedEffect(isOfflineDeckActive, isDirectStreamActive, isVaultPlaying, isPlaying, activeVaultTrack, currentPlayingTrack) {
+                        var subTicks = 0
+                        while ((isOfflineDeckActive && isVaultPlaying) || (isDirectStreamActive && isPlaying)) {
                             val ep = exoPlayer
                             if (ep != null) {
-                                vaultPositionMs = ep.currentPosition.coerceAtLeast(0L)
-                                if (ep.duration > 0L) vaultDurationMs = ep.duration
+                                val posMs = ep.currentPosition.coerceAtLeast(0L)
+                                val durMs = ep.duration.coerceAtLeast(0L)
+                                if (isOfflineDeckActive) {
+                                    vaultPositionMs = posMs
+                                    if (durMs > 0L) vaultDurationMs = durMs
+                                } else {
+                                    val posSec = posMs / 1000f
+                                    playbackProgressSec = posSec
+                                    if (posSec > 0f) lastKnownGoodPosSec = posSec
+                                    if (durMs > 0L) {
+                                        trackDurationSec = durMs / 1000f
+                                        recorder.updateExpectedDuration(durMs)
+                                    }
+                                    subTicks++
+                                    if (subTicks >= 4) {
+                                        subTicks = 0
+                                        val usedSecBytes = ((directStreamBitrateKbps.coerceAtLeast(48) * 1000L) / 8L)
+                                        val normalSecBytes = 409_600L
+                                        val savedSecBytes = (normalSecBytes - usedSecBytes).coerceAtLeast(0L)
+                                        sessionDataUsedBytes += usedSecBytes
+                                        sessionDataSavedBytes += savedSecBytes
+                                        allTimeDataUsedBytes += usedSecBytes
+                                        allTimeDataSavedBytes += savedSecBytes
+                                        totalPlayTimeSec += 1L
+                                    }
+                                }
                             }
                             delay(250)
                         }
@@ -310,6 +346,8 @@ class OmniMusicPlugin : PluginEntry() {
         exoPlayer?.release()
         exoPlayer = null
         cancelRecoveryAndWatchdog()
+        directResolveJob?.cancel()
+        directResolveJob = null
         playerHostContainer?.removeAllViews()
         playerHostContainer = null
         playerWebView?.let { wv ->
@@ -338,44 +376,187 @@ class OmniMusicPlugin : PluginEntry() {
 
     private fun getOrCreateExoPlayer(context: Context): ExoPlayer {
         exoPlayer?.let { return it }
-        return ExoPlayer.Builder(context.applicationContext).build().apply {
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    isVaultPlaying = playing
-                    if (!recorder.isArmed) {
-                        activeVaultTrack?.let { vt ->
-                            if (playing) {
-                                activeBridge?.startMediaPlayback(vt.title, "${vt.artist} • Offline Vault", true) { shouldPlay ->
-                                    if (shouldPlay) play() else pause()
+        val audioAttrs = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
+        return ExoPlayer.Builder(context.applicationContext)
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+            .apply {
+                addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(playing: Boolean) {
+                        if (isDirectStreamActive) {
+                            isPlaying = playing
+                            val track = currentPlayingTrack
+                            if (track != null) {
+                                activeContext?.let { ctx ->
+                                    val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
+                                    if (allowRecording) {
+                                        recorder.onPlaybackState(
+                                            context = ctx,
+                                            track = track,
+                                            state = if (playing) 1 else 2,
+                                            durationSec = (duration.coerceAtLeast(0L)) / 1000f,
+                                            currentPosSec = (currentPosition.coerceAtLeast(0L)) / 1000f,
+                                            trackWasSeeked = trackWasSeeked
+                                        )
+                                    }
                                 }
-                            } else {
-                                activeBridge?.updateMediaPlayback(vt.title, "${vt.artist} • Offline Vault", false)
+                                if (playing) {
+                                    activeBridge?.acquireWakeLock("OmniMusicPlayback")
+                                    activeBridge?.startMediaPlayback(track.title, track.artist, true) { shouldPlay ->
+                                        if (shouldPlay) play() else pause()
+                                    }
+                                } else {
+                                    if (!recorder.isArmed && !isResolvingStream) {
+                                        activeBridge?.releaseWakeLock()
+                                    }
+                                    activeBridge?.updateMediaPlayback(track.title, track.artist, false)
+                                }
+                            }
+                        } else {
+                            isVaultPlaying = playing
+                            activeVaultTrack?.let { vt ->
+                                if (playing) {
+                                    activeBridge?.startMediaPlayback(vt.title, "${vt.artist} • Offline Vault", true) { shouldPlay ->
+                                        if (shouldPlay) play() else pause()
+                                    }
+                                } else {
+                                    activeBridge?.updateMediaPlayback(vt.title, "${vt.artist} • Offline Vault", false)
+                                }
                             }
                         }
                     }
-                }
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_READY) {
-                        vaultDurationMs = duration.coerceAtLeast(0L)
-                    } else if (playbackState == Player.STATE_ENDED) {
-                        isVaultPlaying = false
-                        vaultPositionMs = 0L
-                        if (sleepAtEndOfTrack) {
-                            sleepAtEndOfTrack = false
-                            sleepTimerLabel = "Off"
-                            activeBridge?.showToast("🌙 Sleep Timer stopped playback")
-                        } else if (autoPlayNextEnabled && isOfflineDeckActive) {
-                            playNextVaultTrack(context)
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) {
+                            if (isDirectStreamActive) {
+                                if (duration > 0L) trackDurationSec = duration / 1000f
+                            } else {
+                                vaultDurationMs = duration.coerceAtLeast(0L)
+                            }
+                        } else if (playbackState == Player.STATE_ENDED) {
+                            if (isDirectStreamActive) {
+                                isPlaying = false
+                                activeContext?.let { ctx ->
+                                    val allowRecording = !recordMusicModeOnly || appMode == AppMode.MUSIC
+                                    if (allowRecording) {
+                                        recorder.onPlaybackState(ctx, currentPlayingTrack, 0, trackDurationSec, trackDurationSec, trackWasSeeked)
+                                    }
+                                }
+                                if (!recorder.isArmed) activeBridge?.releaseWakeLock()
+                                currentPlayingTrack?.let { recordCompletedPlay(it, trackDurationSec.roundToInt()) }
+                                if (sleepAtEndOfTrack) {
+                                    sleepAtEndOfTrack = false
+                                    sleepTimerLabel = "Off"
+                                    activeBridge?.showToast("🌙 Sleep Timer stopped playback")
+                                } else if (autoPlayNextEnabled && playQueue.isNotEmpty()) {
+                                    activeBridge?.log("MUSIC_QUEUE", "⏭️ Direct stream ended -> Auto-playing next track.")
+                                    playNextInQueue()
+                                }
+                            } else {
+                                isVaultPlaying = false
+                                vaultPositionMs = 0L
+                                if (sleepAtEndOfTrack) {
+                                    sleepAtEndOfTrack = false
+                                    sleepTimerLabel = "Off"
+                                    activeBridge?.showToast("🌙 Sleep Timer stopped playback")
+                                } else if (autoPlayNextEnabled && isOfflineDeckActive) {
+                                    playNextVaultTrack(context)
+                                }
+                            }
                         }
                     }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (!isDirectStreamActive) return
+                        val track = currentPlayingTrack ?: return
+                        val resumeMs = currentPosition.coerceAtLeast((lastKnownGoodPosSec * 1000f).toLong())
+                        activeBridge?.log("AUDIO_EXO_ERR", "💥 ExoPlayer error (${error.errorCodeName}): ${error.message}")
+                        if (recorder.isRecording) {
+                            recorder.abortAndDiscard("Stream error (${error.errorCodeName})")
+                        }
+                        if (!hasRetriedDirectStream && !userRequestedPause) {
+                            hasRetriedDirectStream = true
+                            trackWasSeeked = true
+                            NewPipeAudioResolver.invalidate(track.id)
+                            activeBridge?.log("AUDIO_EXO_RETRY", "🔄 Re-extracting fresh audio URL for '${track.title}' @ ${resumeMs / 1000}s")
+                            startDirectAudioStream(track, startPosMs = resumeMs)
+                        } else if (!userRequestedPause) {
+                            activeBridge?.log("AUDIO_FALLBACK", "↪️ Switching '${track.title}' to IFrame fallback @ ${resumeMs / 1000}s")
+                            activeBridge?.showToast("Switching to compatibility player...")
+                            switchDirectToIFrameFallback(track, startSec = (resumeMs / 1000L).toInt())
+                        }
+                    }
+                })
+                exoPlayer = this
+            }
+    }
+
+    private fun startDirectAudioStream(track: TrackItem, startPosMs: Long = 0L) {
+        val ctx = activeContext ?: return
+        directResolveJob?.cancel()
+        cancelRecoveryAndWatchdog()
+        playerWebView?.let { wv ->
+            wv.post { wv.evaluateJavascript("javascript:pauseVideo();", null) }
+        }
+        isIFrameFallbackActive = false
+        isDirectStreamActive = true
+        isResolvingStream = true
+        directStreamInfoLabel = "Resolving audio..."
+        streamQuality = "Extracting audio..."
+
+        directResolveJob = ioScope.launch {
+            val resolved = NewPipeAudioResolver.resolveBestAudio(track.id) { tag, msg ->
+                activeBridge?.log(tag, msg)
+            }
+            withContext(Dispatchers.Main) {
+                if (isPluginStopped || currentPlayingTrack?.id != track.id || !isDirectStreamActive) return@withContext
+                isResolvingStream = false
+                if (resolved != null && resolved.url.isNotBlank()) {
+                    directStreamBitrateKbps = resolved.bitrateKbps
+                    directStreamInfoLabel = "${resolved.bitrateKbps} kbps ${resolved.formatName} • ${resolved.source}"
+                    streamQuality = "${resolved.bitrateKbps} kbps ${resolved.formatName} (Audio Only)"
+                    if (resolved.durationSec > 0L) trackDurationSec = resolved.durationSec.toFloat()
+
+                    val ep = getOrCreateExoPlayer(ctx)
+                    ep.setMediaItem(MediaItem.fromUri(resolved.url))
+                    if (startPosMs > 0L) ep.seekTo(startPosMs)
+                    ep.prepare()
+                    ep.playWhenReady = !userRequestedPause
+                    activeBridge?.log("AUDIO_EXO", "▶️ Streaming '${track.title}' natively via ExoPlayer (${resolved.bitrateKbps} kbps ${resolved.formatName}, ${resolved.source})")
+                } else {
+                    activeBridge?.log("AUDIO_FALLBACK", "⚠️ No direct audio URL for '${track.title}'. Falling back to IFrame.")
+                    activeBridge?.showToast("Audio-only unavailable — using web player")
+                    switchDirectToIFrameFallback(track, startSec = (startPosMs / 1000L).toInt())
                 }
-            })
-            exoPlayer = this
+            }
+        }
+    }
+
+    private fun switchDirectToIFrameFallback(track: TrackItem, startSec: Int = 0) {
+        directResolveJob?.cancel()
+        isResolvingStream = false
+        isDirectStreamActive = false
+        isIFrameFallbackActive = true
+        directStreamInfoLabel = "Web Player Fallback"
+        exoPlayer?.stop()
+        if (playerWebView == null) {
+            pendingTrackToPlay = track
+        } else {
+            loadFreshTrackIframe(track, startSec = startSec, useNoCookie = true)
+            armStallWatchdog(-99, timeoutMs = 9_000L, allowDuringRecovery = true)
         }
     }
 
     private fun playVaultTrack(context: Context, track: VaultTrack) {
+        directResolveJob?.cancel()
+        isResolvingStream = false
+        isDirectStreamActive = false
+        isIFrameFallbackActive = false
         if (isPlaying) pause()
         cancelRecoveryAndWatchdog()
         isRecovering = false
@@ -1080,7 +1261,17 @@ class OmniMusicPlugin : PluginEntry() {
     }
 
     private fun dispatchTrackToWebView(track: TrackItem) {
-        activeBridge?.log("MUSIC_ACTION", "▶️ Dispatching stream: '${track.title}' by '${track.artist}' [${track.id}] (Queue ${currentQueueIndex + 1}/${playQueue.size})")
+        activeBridge?.log("MUSIC_ACTION", "▶️ Dispatching stream: '${track.title}' by '${track.artist}' [${track.id}] (Queue ${currentQueueIndex + 1}/${playQueue.size}, videoMode=$isVideoMode)")
+        hasRetriedDirectStream = false
+        if (!isVideoMode) {
+            startDirectAudioStream(track, startPosMs = 0L)
+            return
+        }
+        isDirectStreamActive = false
+        isResolvingStream = false
+        isIFrameFallbackActive = false
+        directStreamInfoLabel = "Video Player"
+        exoPlayer?.stop()
         currentEmbedUseNoCookie = true
         if (playerWebView == null) {
             pendingTrackToPlay = track
@@ -1158,14 +1349,22 @@ class OmniMusicPlugin : PluginEntry() {
 
     private fun play() {
         userRequestedPause = false
-        playerWebView?.post { playerWebView?.evaluateJavascript("javascript:playVideo();", null) }
+        if (isDirectStreamActive) {
+            exoPlayer?.play()
+        } else {
+            playerWebView?.post { playerWebView?.evaluateJavascript("javascript:playVideo();", null) }
+        }
     }
 
     private fun pause() {
         userRequestedPause = true
         isRecovering = false
         cancelRecoveryAndWatchdog()
-        playerWebView?.post { playerWebView?.evaluateJavascript("javascript:pauseVideo();", null) }
+        if (isDirectStreamActive) {
+            exoPlayer?.pause()
+        } else {
+            playerWebView?.post { playerWebView?.evaluateJavascript("javascript:pauseVideo();", null) }
+        }
     }
 
     private fun seek(seconds: Float) {
@@ -1177,7 +1376,11 @@ class OmniMusicPlugin : PluginEntry() {
             trackWasSeeked = true
             recorder.onUserSeeked(seconds)
         }
-        playerWebView?.post { playerWebView?.evaluateJavascript("javascript:seekTo($seconds);", null) }
+        if (isDirectStreamActive) {
+            exoPlayer?.seekTo((seconds * 1000f).toLong().coerceAtLeast(0L))
+        } else {
+            playerWebView?.post { playerWebView?.evaluateJavascript("javascript:seekTo($seconds);", null) }
+        }
     }
 
     private fun recordCompletedPlay(track: TrackItem, durationSec: Int) {
@@ -1382,7 +1585,8 @@ class OmniMusicPlugin : PluginEntry() {
 
     @Composable
     fun OmniMusicScreen(context: Context, bridge: HostBridge) {
-        val isVideoVisibleOnScreen = (!isOfflineDeckActive && currentTab == 1 && isVideoMode && currentPlayingTrack != null)
+        val shouldMountWebView = (!isOfflineDeckActive && !isDirectStreamActive && (isVideoMode || isIFrameFallbackActive) && currentPlayingTrack != null)
+        val isVideoVisibleOnScreen = (shouldMountWebView && currentTab == 1 && isVideoMode)
         val hasAnyActiveDeck = if (isOfflineDeckActive) activeVaultTrack != null else currentPlayingTrack != null
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val drawerScope = rememberCoroutineScope()
@@ -1477,25 +1681,27 @@ class OmniMusicPlugin : PluginEntry() {
                 containerColor = Color(0xFF0D1117)
             ) { padding ->
                 Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                    PersistentPlayerComponent(
-                        context = context,
-                        interactive = isVideoVisibleOnScreen,
-                        modifier = if (isVideoVisibleOnScreen) {
-                            Modifier
-                                .zIndex(2f)
-                                .align(Alignment.TopCenter)
-                                .padding(top = 62.dp, start = 20.dp, end = 20.dp)
-                                .fillMaxWidth()
-                                .height(210.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                        } else {
-                            Modifier
-                                .zIndex(-1f)
-                                .align(Alignment.TopStart)
-                                .size(240.dp, 180.dp)
-                                .graphicsLayer { alpha = 0.004f }
-                        }
-                    )
+                    if (shouldMountWebView) {
+                        PersistentPlayerComponent(
+                            context = context,
+                            interactive = isVideoVisibleOnScreen,
+                            modifier = if (isVideoVisibleOnScreen) {
+                                Modifier
+                                    .zIndex(2f)
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 62.dp, start = 20.dp, end = 20.dp)
+                                    .fillMaxWidth()
+                                    .height(210.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                            } else {
+                                Modifier
+                                    .zIndex(-1f)
+                                    .align(Alignment.TopStart)
+                                    .size(240.dp, 180.dp)
+                                    .graphicsLayer { alpha = 0.004f }
+                            }
+                        )
+                    }
 
                     Box(
                         modifier = Modifier
@@ -2424,7 +2630,16 @@ class OmniMusicPlugin : PluginEntry() {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = if (isVideoMode) Color(0xFF1DB954) else Color.Transparent,
-                            modifier = Modifier.clickable { isVideoMode = true }
+                            modifier = Modifier.clickable {
+                                if (!isVideoMode) {
+                                    isVideoMode = true
+                                    val resumeSec = playbackProgressSec.toInt().coerceAtLeast(0)
+                                    if (isDirectStreamActive) {
+                                        switchDirectToIFrameFallback(track, startSec = resumeSec)
+                                        isIFrameFallbackActive = false
+                                    }
+                                }
+                            }
                         ) {
                             Text(
                                 "🎬 Video",
@@ -2437,10 +2652,20 @@ class OmniMusicPlugin : PluginEntry() {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = if (!isVideoMode) Color(0xFF1DB954) else Color.Transparent,
-                            modifier = Modifier.clickable { isVideoMode = false }
+                            modifier = Modifier.clickable {
+                                if (isVideoMode) {
+                                    isVideoMode = false
+                                    val resumeMs = (playbackProgressSec * 1000f).toLong().coerceAtLeast(0L)
+                                    playerWebView?.let { wv ->
+                                        wv.stopLoading()
+                                        wv.loadUrl("about:blank")
+                                    }
+                                    startDirectAudioStream(track, startPosMs = resumeMs)
+                                }
+                            }
                         ) {
                             Text(
-                                "🎵 Cover",
+                                "🎵 Audio",
                                 color = if (!isVideoMode) Color.Black else Color(0xFF8B949E),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -2508,7 +2733,7 @@ class OmniMusicPlugin : PluginEntry() {
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "${track.artist} • $streamQuality",
+                        text = "${track.artist} • ${if (directStreamInfoLabel.isNotBlank()) directStreamInfoLabel else streamQuality}",
                         color = Color(0xFF8B949E),
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -2576,15 +2801,19 @@ class OmniMusicPlugin : PluginEntry() {
                         .size(62.dp)
                         .clip(CircleShape)
                         .background(Color(0xFF1DB954))
-                        .clickable { if (isPlaying) pause() else play() },
+                        .clickable { if (!isResolvingStream) { if (isPlaying) pause() else play() } },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Close else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.Black,
-                        modifier = Modifier.size(30.dp)
-                    )
+                    if (isResolvingStream) {
+                        CircularProgressIndicator(color = Color.Black, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Close else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.Black,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
                 }
 
                 IconButton(onClick = { seek((playbackProgressSec + 10f).coerceAtMost(trackDurationSec)) }) {
