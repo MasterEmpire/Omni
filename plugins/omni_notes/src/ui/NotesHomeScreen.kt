@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -93,6 +96,7 @@ fun NotesHomeScreen(
     cachedNotes: List<NoteItem>,
     onCacheNotesChanged: (List<NoteItem>) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPythonLab: (activeFolderId: String?) -> Unit,
     registerBackInterceptor: ((() -> Boolean)?) -> Unit,
     onOpenNote: (NoteItem) -> Unit,
     onCreateNote: (type: NoteType, colorId: String, folderId: String?) -> Unit
@@ -113,6 +117,17 @@ fun NotesHomeScreen(
     var selectedColorFilter by remember { mutableStateOf<String?>(null) }
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            delay(60L)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
     var showSortMenu by remember { mutableStateOf(false) }
     var showFabMenu by remember { mutableStateOf(false) }
 
@@ -386,7 +401,24 @@ fun NotesHomeScreen(
                     HorizontalDivider(color = mutedText.copy(alpha = 0.2f))
                     Spacer(Modifier.height(8.dp))
 
-                    val vaultOk = remember { NoteRepository.hasExternalVaultPermission() }
+                                        NavigationDrawerItem(
+                        icon = { Text("🐍", fontSize = 17.sp) },
+                        label = {
+                            Column {
+                                Text("Python Lab", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("Run scripts on your notes", fontSize = 10.sp, color = mutedText)
+                            }
+                        },
+                        selected = false,
+                        colors = NavigationDrawerItemDefaults.colors(unselectedTextColor = primaryText),
+                        onClick = {
+                            val currentFolder = activeFolderId
+                            scope.launch { drawerState.close() }
+                            onOpenPythonLab(currentFolder)
+                        }
+                    )
+                    Spacer(Modifier.height(4.dp))
+val vaultOk = remember { NoteRepository.hasExternalVaultPermission() }
                     NavigationDrawerItem(
                         icon = { Text("⚙️", fontSize = 17.sp) },
                         label = {
@@ -443,7 +475,9 @@ fun NotesHomeScreen(
                                     focusedIndicatorColor = Color.Transparent,
                                     unfocusedIndicatorColor = Color.Transparent
                                 ),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
                             )
                         } else {
                             val activeFolder = activeFolderId?.let { id -> NoteRepository.folders.find { it.id == id } }
