@@ -1276,7 +1276,7 @@ class VaultManager(
                 }
             }
             if (loadedTopics.isEmpty()) loadedTopics.addAll(DEFAULT_VOCAB_TOPICS)
-            if (loadedTopics.none { it.equals(topic, ignoreCase = true) }) {
+            if (!topic.equals("All", ignoreCase = true) && loadedTopics.none { it.equals(topic, ignoreCase = true) }) {
                 loadedTopics.add(topic)
             }
 
