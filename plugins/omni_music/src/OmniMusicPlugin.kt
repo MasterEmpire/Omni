@@ -58,6 +58,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.omni.hub.api.HostBridge
 import com.omni.hub.api.PluginEntry
 import com.omni.plugin.music.engine.DiscoveryShelf
@@ -388,7 +391,16 @@ class OmniMusicPlugin : PluginEntry() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .setUsage(C.USAGE_MEDIA)
             .build()
+        val dataSourceFactory = DefaultDataSource.Factory(
+            context.applicationContext,
+            NewPipeAudioResolver.createChunkedHttpDataSourceFactory()
+        )
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 45_000, 750, 1_500)
+            .build()
         return ExoPlayer.Builder(context.applicationContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -2673,21 +2685,29 @@ class OmniMusicPlugin : PluginEntry() {
                 }
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    val progressFrac = if (vaultDurationMs > 0L) (vaultPositionMs.toFloat() / vaultDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    var isDraggingVault by remember(vt.file.absolutePath) { mutableStateOf(false) }
+                    var dragVaultFrac by remember(vt.file.absolutePath) { mutableFloatStateOf(0f) }
+                    val progressFrac = if (isDraggingVault) dragVaultFrac else if (vaultDurationMs > 0L) (vaultPositionMs.toFloat() / vaultDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    val displayVaultMs = if (isDraggingVault && vaultDurationMs > 0L) (dragVaultFrac * vaultDurationMs).toLong() else vaultPositionMs
                     Slider(
                         value = progressFrac,
                         onValueChange = { frac ->
+                            isDraggingVault = true
+                            dragVaultFrac = frac
+                        },
+                        onValueChangeFinished = {
                             if (vaultDurationMs > 0L) {
-                                val target = (frac * vaultDurationMs).toLong()
+                                val target = (dragVaultFrac * vaultDurationMs).toLong()
                                 vaultPositionMs = target
                                 exoPlayer?.seekTo(target)
                             }
+                            isDraggingVault = false
                         },
                         colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF58A6FF), inactiveTrackColor = Color(0xFF21262D)),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatSeconds((vaultPositionMs / 1000L).toInt()), color = Color(0xFF8B949E), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(formatSeconds((displayVaultMs / 1000L).toInt()), color = Color(0xFF8B949E), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                         Text(formatSeconds((vaultDurationMs / 1000L).toInt()), color = Color(0xFF8B949E), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
@@ -2933,11 +2953,19 @@ class OmniMusicPlugin : PluginEntry() {
             }
 
             Column(modifier = Modifier.fillMaxWidth()) {
-                val progressFraction = if (trackDurationSec > 0f) (playbackProgressSec / trackDurationSec).coerceIn(0f, 1f) else 0f
+                var isDraggingStream by remember(track.id) { mutableStateOf(false) }
+                var dragStreamFrac by remember(track.id) { mutableFloatStateOf(0f) }
+                val progressFraction = if (isDraggingStream) dragStreamFrac else if (trackDurationSec > 0f) (playbackProgressSec / trackDurationSec).coerceIn(0f, 1f) else 0f
+                val displayPosSec = if (isDraggingStream && trackDurationSec > 0f) dragStreamFrac * trackDurationSec else playbackProgressSec
                 Slider(
                     value = progressFraction,
                     onValueChange = { frac ->
-                        if (trackDurationSec > 0f) seek(frac * trackDurationSec)
+                        isDraggingStream = true
+                        dragStreamFrac = frac
+                    },
+                    onValueChangeFinished = {
+                        if (trackDurationSec > 0f) seek(dragStreamFrac * trackDurationSec)
+                        isDraggingStream = false
                     },
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,
@@ -2950,7 +2978,7 @@ class OmniMusicPlugin : PluginEntry() {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(formatSeconds(playbackProgressSec.roundToInt()), color = Color(0xFF8B949E), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text(formatSeconds(displayPosSec.roundToInt()), color = Color(0xFF8B949E), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     Text(formatSeconds(trackDurationSec.roundToInt()), color = Color(0xFF8B949E), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
             }
