@@ -292,81 +292,335 @@ object LiveAutoPilotEngine {
                     return false;
                 }
 
-                function extractCxpBlock(text) {
-                    if (!text) return null;
+                function extractXmlActionBlocks(text) {
+                    const out = { cxpBlocks: [], pullBlocks: [] };
+                    if (!text) return out;
 
-                    // Evaluates the "Meat" between the buns
-                    function isBurgerValidAndBalanced(burgerStr) {
-                        if (!burgerStr || burgerStr.length < 20) return false;
+                    const normalized = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+                    const OP_TAGS = [
+                        'replace_block', 'create_file', 'delete_file', 'rename_file',
+                        'export_files', 'insert_after', 'insert_before',
+                        'replace_between_anchors', 'pull_files', 'omni_action'
+                    ];
+                    const MUTATION_TAGS = new Set([
+                        'replace_block', 'create_file', 'delete_file', 'rename_file',
+                        'export_files', 'insert_after', 'insert_before', 'replace_between_anchors'
+                    ]);
+                    const VALID_ATTR_RX = /(?:file|file_path|to|files|paths|mode|project|repo|name)\s*=/i;
+                    const nextLineOpRx = new RegExp('\\n[ \\t]*<(?:' + OP_TAGS.join('|') + ')\\b[^>]*?(?:file|file_path|project|repo|mode|files|paths|name)\\s*=', 'i');
 
-                        // 1. Must contain at least one real mutation/export operational tag (never <comment> or <pull_files> alone)
-                        const hasAction = /<(?:replace_block|create_file|delete_file|rename_file|export_files)\b/i.test(burgerStr);
-                        if (!hasAction) return false;
-
-                        // Reject pull_files wrappers masquerading as code patches
-                        if (/<pull_files\b/i.test(burgerStr) && !/<(?:replace_block|create_file|delete_file|rename_file)\b/i.test(burgerStr)) {
-                            return false;
+                    function findTagEnd(str, startIdx) {
+                        let quote = null;
+                        for (let i = startIdx + 1; i < str.length; i++) {
+                            const ch = str[i];
+                            if (quote) {
+                                if (ch === quote && str[i - 1] !== '\\') quote = null;
+                            } else {
+                                if (ch === '"' || ch === "'") quote = ch;
+                                else if (ch === '>') return i;
+                            }
                         }
-
-                        // 2. Exactly one open wrapper and one close wrapper in this candidate slice
-                        const openWrapper = (burgerStr.match(/<(?:cxp|omni_cxp|patch)\b/gi) || []).length;
-                        const closeWrapper = (burgerStr.match(/<\/(?:cxp|omni_cxp|patch)>/gi) || []).length;
-                        if (openWrapper !== 1 || closeWrapper !== 1) return false;
-
-                        // 3. Paired Container Tags Balance Sentry
-                        const tagCount = (name) => (burgerStr.match(new RegExp('<' + name + '\\b', 'gi')) || []).length;
-                        const endTagCount = (name) => (burgerStr.match(new RegExp('<\\/' + name + '>', 'gi')) || []).length;
-
-                        if (tagCount('replace_block') !== endTagCount('replace_block')) return false;
-                        if (tagCount('create_file') !== endTagCount('create_file')) return false;
-                        if (tagCount('comment') !== endTagCount('comment')) return false;
-                        if (tagCount('find') !== endTagCount('find')) return false;
-                        if (tagCount('replace_with') !== endTagCount('replace_with')) return false;
-                        if (tagCount('content') !== endTagCount('content')) return false;
-
-                        return true;
+                        return -1;
                     }
 
-                    // Top-Down Sequential Hamburger Scanner with "Tightest Bun Rule"
-                    const openRegex = /<(?:cxp|omni_cxp|patch)\b[^>]*>/gi;
-                    const closeRegex = /<\/(?:cxp|omni_cxp|patch)>/gi;
-                    const validBurgers = [];
+                    function hasOpenTag(inner, tagName) {
+                        return new RegExp('<' + tagName + '(?:\\s+[^>]*)?>', 'i').test(inner);
+                    }
+
+                    function hasCloseTag(inner, tagName) {
+                        return new RegExp('</' + tagName + '\\s*>', 'i').test(inner);
+                    }
+
+                    function extractTagPair(inner, tagName) {
+                        const openRx = new RegExp('<' + tagName + '(?:\\s+[^>]*)?>', 'i');
+                        const closeRx = new RegExp('</' + tagName + '\\s*>', 'i');
+                        const om = openRx.exec(inner);
+                        if (!om) return { found: false, hasOpen: false, hasClose: false, value: null };
+                        const afterOpen = om.index + om[0].length;
+                        const cm = closeRx.exec(inner.slice(afterOpen));
+                        if (!cm) {
+                            return { found: false, hasOpen: true, hasClose: false, openIndex: om.index, afterOpenIndex: afterOpen, value: null };
+                        }
+                        return {
+                            found: true,
+                            hasOpen: true,
+                            hasClose: true,
+                            openIndex: om.index,
+                            afterOpenIndex: afterOpen,
+                            value: inner.slice(afterOpen, afterOpen + cm.index)
+                        };
+                    }
+
+                    function scanSegment(rawText) {
+                        const res = { mutationCount: 0, pullCount: 0, validOpRanges: [] };
+                        if (!rawText) return res;
+                        const opTokenRx = new RegExp('<(' + OP_TAGS.join('|') + ')\\b', 'gi');
+                        let cursor = 0;
+
+                        while (cursor < rawText.length) {
+                            opTokenRx.lastIndex = cursor;
+                            const m = opTokenRx.exec(rawText);
+                            if (!m) break;
+
+                            const tagStart = m.index;
+                            const actionName = m[1].toLowerCase();
+                            const headerEnd = findTagEnd(rawText, tagStart);
+                            if (headerEnd === -1) break;
+
+                            const tagHeader = rawText.slice(tagStart, headerEnd + 1);
+                            const isSelfClosing = /\/\s*>$/.test(tagHeader);
+
+                            let effectiveAction = actionName;
+                            if (actionName === 'omni_action') {
+                                const oaNameMatch = tagHeader.match(/\bname\s*=\s*(['"])([\s\S]*?)\1/i);
+                                if (!oaNameMatch || oaNameMatch[2].trim().toLowerCase() !== 'pull_files') {
+                                    cursor = headerEnd + 1;
+                                    continue;
+                                }
+                                effectiveAction = 'pull_files';
+                            }
+
+                            if (!VALID_ATTR_RX.test(tagHeader)) {
+                                cursor = headerEnd + 1;
+                                continue;
+                            }
+
+                            const fileMatch = tagHeader.match(/(?:file|file_path)\s*=\s*(['"])([\s\S]*?)\1/i);
+                            const filePath = fileMatch ? fileMatch[2].trim() : '';
+                            const hasFilesAttr = /\b(?:files|paths)\s*=\s*(['"])([\s\S]*?)\1/i.test(tagHeader);
+
+                            if (isSelfClosing) {
+                                cursor = headerEnd + 1;
+                                let ok = false;
+                                if (effectiveAction === 'delete_file') ok = !!filePath;
+                                else if (effectiveAction === 'rename_file') ok = !!filePath && /\bto\s*=\s*(['"])([\s\S]*?)\1/i.test(tagHeader);
+                                else if (effectiveAction === 'export_files') ok = hasFilesAttr || !!filePath;
+                                else if (effectiveAction === 'pull_files') ok = hasFilesAttr;
+
+                                if (ok) {
+                                    if (effectiveAction === 'pull_files') res.pullCount++;
+                                    else if (MUTATION_TAGS.has(effectiveAction)) res.mutationCount++;
+                                    res.validOpRanges.push({ start: tagStart, end: headerEnd + 1, action: effectiveAction });
+                                }
+                                continue;
+                            }
+
+                            const afterHeader = rawText.slice(headerEnd + 1);
+                            const closeRx = new RegExp('</' + actionName + '\\s*>', 'i');
+                            const closeMatch = closeRx.exec(afterHeader);
+                            let inner = '';
+                            let blockEnd = rawText.length;
+
+                            if (!closeMatch) {
+                                const nextOpM = nextLineOpRx.exec(afterHeader);
+                                if (nextOpM) {
+                                    inner = afterHeader.slice(0, nextOpM.index);
+                                    blockEnd = headerEnd + 1 + nextOpM.index;
+                                } else {
+                                    inner = afterHeader;
+                                    blockEnd = rawText.length;
+                                }
+                            } else {
+                                const candidateInner = afterHeader.slice(0, closeMatch.index);
+                                const nextOpM = nextLineOpRx.exec(candidateInner);
+                                if (nextOpM) {
+                                    const beforeNext = candidateInner.slice(0, nextOpM.index);
+                                    let childClosedBeforeNext = false;
+                                    if (effectiveAction === 'replace_block') childClosedBeforeNext = hasCloseTag(beforeNext, 'replace_with');
+                                    else if (effectiveAction === 'create_file' || effectiveAction === 'insert_after' || effectiveAction === 'insert_before' || effectiveAction === 'replace_between_anchors') {
+                                        childClosedBeforeNext = hasCloseTag(beforeNext, 'content');
+                                    } else if (effectiveAction === 'pull_files') {
+                                        childClosedBeforeNext = hasCloseTag(beforeNext, 'file');
+                                    }
+                                    if (childClosedBeforeNext) {
+                                        inner = beforeNext;
+                                        blockEnd = headerEnd + 1 + nextOpM.index;
+                                    } else {
+                                        inner = candidateInner;
+                                        blockEnd = headerEnd + 1 + closeMatch.index + closeMatch[0].length;
+                                    }
+                                } else {
+                                    inner = candidateInner;
+                                    blockEnd = headerEnd + 1 + closeMatch.index + closeMatch[0].length;
+                                }
+                            }
+
+                            cursor = blockEnd;
+                            let opValid = false;
+
+                            if (effectiveAction === 'replace_block' && filePath) {
+                                const fPair = extractTagPair(inner, 'find');
+                                const rwPair = extractTagPair(inner, 'replace_with');
+                                if ((fPair.found && rwPair.hasOpen) || (fPair.hasOpen && rwPair.hasOpen && fPair.afterOpenIndex <= rwPair.openIndex)) {
+                                    opValid = true;
+                                }
+                            } else if (effectiveAction === 'create_file' && filePath) {
+                                const cPair = extractTagPair(inner, 'content');
+                                if (cPair.found || cPair.hasOpen || inner.trim().length > 0) opValid = true;
+                            } else if ((effectiveAction === 'insert_after' || effectiveAction === 'insert_before') && filePath) {
+                                const hasAncAttr = /\banchor\s*=\s*(['"])([\s\S]*?)\1/i.test(tagHeader);
+                                const ancPair = extractTagPair(inner, 'anchor');
+                                const cntPair = extractTagPair(inner, 'content');
+                                if ((hasAncAttr || ancPair.hasOpen) && cntPair.hasOpen) opValid = true;
+                            } else if (effectiveAction === 'replace_between_anchors' && filePath) {
+                                const saPair = extractTagPair(inner, 'start_anchor');
+                                const eaPair = extractTagPair(inner, 'end_anchor');
+                                const cntPair = extractTagPair(inner, 'content');
+                                if (saPair.hasOpen && eaPair.hasOpen && cntPair.hasOpen) opValid = true;
+                            } else if (effectiveAction === 'delete_file' && filePath) {
+                                opValid = true;
+                            } else if (effectiveAction === 'rename_file' && filePath) {
+                                opValid = /\bto\s*=\s*(['"])([\s\S]*?)\1/i.test(tagHeader);
+                            } else if (effectiveAction === 'export_files') {
+                                opValid = hasFilesAttr || !!filePath || hasOpenTag(inner, 'file');
+                            } else if (effectiveAction === 'pull_files') {
+                                const hasInnerFileTag = /<file\b/i.test(inner);
+                                opValid = hasFilesAttr || hasInnerFileTag;
+                            }
+
+                            if (opValid) {
+                                if (effectiveAction === 'pull_files') res.pullCount++;
+                                else if (MUTATION_TAGS.has(effectiveAction)) res.mutationCount++;
+                                res.validOpRanges.push({ start: tagStart, end: blockEnd, action: effectiveAction });
+                            }
+                        }
+
+                        return res;
+                    }
+
+                    // 1. Collect all properly closed wrapper segments using tightest-bun matching
+                    const openWrapperRx = /<(cxp|omni_cxp|patch)\b[^>]*>/gi;
+                    const closeWrapperRx = /<\/(cxp|omni_cxp|patch)\s*>/gi;
+                    const coveredRanges = [];
+                    const collected = [];
                     let searchIndex = 0;
 
-                    while (searchIndex < text.length) {
-                        closeRegex.lastIndex = searchIndex;
-                        const closeMatch = closeRegex.exec(text);
+                    while (searchIndex < normalized.length) {
+                        closeWrapperRx.lastIndex = searchIndex;
+                        const closeMatch = closeWrapperRx.exec(normalized);
                         if (!closeMatch) break;
 
                         const closeStart = closeMatch.index;
                         const closeEnd = closeStart + closeMatch[0].length;
+                        const closeTagName = closeMatch[1].toLowerCase();
 
-                        // Find the tightest (latest) opening tag before this closing tag
-                        openRegex.lastIndex = searchIndex;
+                        openWrapperRx.lastIndex = searchIndex;
                         let lastOpenMatch = null;
                         let oMatch;
-                        while ((oMatch = openRegex.exec(text)) !== null) {
+                        while ((oMatch = openWrapperRx.exec(normalized)) !== null) {
                             if (oMatch.index >= closeStart) break;
-                            lastOpenMatch = oMatch;
-                        }
-
-                        if (lastOpenMatch) {
-                            const candidate = text.substring(lastOpenMatch.index, closeEnd).trim();
-                            if (isBurgerValidAndBalanced(candidate)) {
-                                validBurgers.push(candidate);
-                                searchIndex = closeEnd;
-                                continue;
+                            if (oMatch[1].toLowerCase() === closeTagName) {
+                                lastOpenMatch = oMatch;
                             }
                         }
 
+                        if (lastOpenMatch) {
+                            const openEnd = lastOpenMatch.index + lastOpenMatch[0].length;
+                            const inner = normalized.slice(openEnd, closeStart);
+                            const scan = scanSegment(inner);
+                            if (scan.mutationCount > 0 || scan.pullCount > 0) {
+                                const fullSlice = normalized.slice(lastOpenMatch.index, closeEnd).trim();
+                                collected.push({
+                                    start: lastOpenMatch.index,
+                                    kind: scan.mutationCount > 0 ? 'cxp' : 'pull',
+                                    text: fullSlice
+                                });
+                                coveredRanges.push([lastOpenMatch.index, closeEnd]);
+                            }
+                        }
                         searchIndex = closeEnd;
                     }
 
-                    if (validBurgers.length > 0) {
-                        return validBurgers.join('\n\n');
+                    // 2. Scan all uncovered gaps for unclosed wrappers OR bare op tags (handles 2+ blocks even when one forgets closing wrapper)
+                    coveredRanges.sort((a, b) => a[0] - b[0]);
+                    const gaps = [];
+                    let gapCursor = 0;
+                    for (const [cs, ce] of coveredRanges) {
+                        if (cs > gapCursor) gaps.push([gapCursor, cs]);
+                        gapCursor = Math.max(gapCursor, ce);
+                    }
+                    if (gapCursor < normalized.length) gaps.push([gapCursor, normalized.length]);
+
+                    for (const [gs, ge] of gaps) {
+                        const gapText = normalized.slice(gs, ge);
+                        if (!gapText.trim()) continue;
+
+                        // Split gap by any unclosed wrapper openers so multiple unclosed <cxp> blocks stay separate
+                        const gapOpenRx = /<(cxp|omni_cxp|patch)\b[^>]*>/gi;
+                        const openers = [];
+                        let gm;
+                        while ((gm = gapOpenRx.exec(gapText)) !== null) {
+                            openers.push({ index: gm.index, tagName: gm[1].toLowerCase(), headerLen: gm[0].length });
+                        }
+
+                        if (openers.length > 0) {
+                            // Scan any bare ops BEFORE the first unclosed wrapper opener
+                            if (openers[0].index > 0) {
+                                const preText = gapText.slice(0, openers[0].index);
+                                const preScan = scanSegment(preText);
+                                for (const opR of preScan.validOpRanges) {
+                                    const opSlice = preText.slice(opR.start, opR.end).trim();
+                                    if (opSlice) {
+                                        collected.push({
+                                            start: gs + opR.start,
+                                            kind: opR.action === 'pull_files' ? 'pull' : 'cxp',
+                                            text: opSlice
+                                        });
+                                    }
+                                }
+                            }
+
+                            // Handle each unclosed wrapper segment individually & auto-close it
+                            for (let i = 0; i < openers.length; i++) {
+                                const op = openers[i];
+                                const segEnd = (i + 1 < openers.length) ? openers[i + 1].index : gapText.length;
+                                const innerStart = op.index + op.headerLen;
+                                const inner = gapText.slice(innerStart, segEnd);
+                                const segScan = scanSegment(inner);
+                                if (segScan.mutationCount > 0 || segScan.pullCount > 0) {
+                                    const wrapped = gapText.slice(op.index, segEnd).trim() + '\n</' + op.tagName + '>';
+                                    collected.push({
+                                        start: gs + op.index,
+                                        kind: segScan.mutationCount > 0 ? 'cxp' : 'pull',
+                                        text: wrapped
+                                    });
+                                }
+                            }
+                        } else {
+                            // Pure bare ops with no wrapper at all
+                            const bareScan = scanSegment(gapText);
+                            for (const opR of bareScan.validOpRanges) {
+                                const opSlice = gapText.slice(opR.start, opR.end).trim();
+                                if (opSlice) {
+                                    collected.push({
+                                        start: gs + opR.start,
+                                        kind: opR.action === 'pull_files' ? 'pull' : 'cxp',
+                                        text: opSlice
+                                    });
+                                }
+                            }
+                        }
                     }
 
-                    return null;
+                    collected.sort((a, b) => a.start - b.start);
+                    for (const item of collected) {
+                        if (item.kind === 'cxp') out.cxpBlocks.push(item.text);
+                        else out.pullBlocks.push(item.text);
+                    }
+                    return out;
+                }
+
+                function extractCxpBlocks(text) {
+                    return extractXmlActionBlocks(text).cxpBlocks;
+                }
+
+                function extractCxpBlock(text) {
+                    const blocks = extractCxpBlocks(text);
+                    return blocks.length > 0 ? blocks.join('\n\n') : null;
+                }
+
+                function extractPullFilesBlocks(text) {
+                    return extractXmlActionBlocks(text).pullBlocks;
                 }
 
                 function extractPythonBlock(text) {
