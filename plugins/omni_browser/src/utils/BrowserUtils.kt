@@ -660,12 +660,48 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
         } catch(_) {}
     }
 
+    function detectQuotaType(url, bodyStr, reasonText) {
+        try {
+            if (window.__omniSessionIsImageMode === true) return 'IMAGE';
+            var u = String(url || '').toLowerCase();
+            var e = String(reasonText || '').toLowerCase();
+            if (u.indexOf('imagen') !== -1 || u.indexOf('-image') !== -1 || u.indexOf('nano-banana') !== -1) return 'IMAGE';
+            if (e.indexOf('imagen') !== -1 || e.indexOf('image generation') !== -1 || e.indexOf('generate images') !== -1 || e.indexOf('image model') !== -1) return 'IMAGE';
+            if (bodyStr && typeof bodyStr === 'string') {
+                var b = bodyStr.toLowerCase();
+                if (b.indexOf('imagen-') !== -1 || b.indexOf('-image') !== -1 || b.indexOf('nano-banana') !== -1 ||
+                    b.indexOf('imageconfig') !== -1 || b.indexOf('aspectratio') !== -1 ||
+                    /\["IMAGE"|,"IMAGE"/.test(bodyStr)) {
+                    return 'IMAGE';
+                }
+            }
+            var loc = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+            if (loc.indexOf('imagen') !== -1 || loc.indexOf('-image') !== -1 || loc.indexOf('nano-banana') !== -1) return 'IMAGE';
+            var modelEl = document.querySelector('ms-model-setting mat-select, mat-select[aria-label*="Model"], ms-model-switcher button');
+            var modelTxt = modelEl ? (modelEl.textContent || '').toLowerCase() : '';
+            if (modelTxt.indexOf('imagen') !== -1 || modelTxt.indexOf('image') !== -1 || modelTxt.indexOf('banana') !== -1) return 'IMAGE';
+            var arEl = document.querySelector('mat-select[aria-label="Aspect ratio"]');
+            if (arEl && arEl.offsetParent !== null) return 'IMAGE';
+            var imgToggle = Array.from(document.querySelectorAll('ms-button-toggle button[role="radio"][aria-checked="true"]'))
+                .some(function(btn) { return (btn.textContent || '').toLowerCase().indexOf('images') !== -1; });
+            if (imgToggle) return 'IMAGE';
+        } catch(_) {}
+        return 'TEXT';
+    }
+
     function reportWireQuota(rec, reasonText) {
         try {
             if (!rec || rec.__omniQuotaReported) return;
             rec.__omniQuotaReported = true;
-            if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportQuotaHit) {
-                window.OmniAnalyticsBridge.reportQuotaHit(window.__omniProfileId || 'default', String(reasonText || 'Quota Exhausted (429)').slice(0, 140));
+            var msg = String(reasonText || 'Quota Exhausted (429)').slice(0, 140);
+            var qType = (rec.images && rec.images.length > 0)
+                ? 'IMAGE'
+                : (rec.quotaType === 'IMAGE' ? 'IMAGE' : detectQuotaType(rec.url, rec.reqBodySample, msg));
+            rec.quotaType = qType;
+            if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportTypedQuotaHit) {
+                window.OmniAnalyticsBridge.reportTypedQuotaHit(window.__omniProfileId || 'default', qType, msg);
+            } else if (window.OmniAnalyticsBridge && window.OmniAnalyticsBridge.reportQuotaHit) {
+                window.OmniAnalyticsBridge.reportQuotaHit(window.__omniProfileId || 'default', msg);
             }
         } catch(_) {}
     }
@@ -762,7 +798,7 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
         return arr[idx];
     }
 
-    function createStreamRecord(url, transport) {
+    function createStreamRecord(url, transport, reqBodySample) {
         var prev = latestStreamId > 0 ? (streamsById[latestStreamId] || null) : null;
         var now = Date.now();
         var isContinuation = false;
@@ -789,6 +825,8 @@ val AI_STUDIO_WIRE_INTERCEPTOR_SCRIPT = """
             turnToken: turnTok,
             url: url,
             transport: transport,
+            quotaType: detectQuotaType(url, reqBodySample, ''),
+            reqBodySample: (typeof reqBodySample === 'string') ? reqBodySample.slice(0, 2000) : '',
             active: true,
             done: false,
             isContinuation: isContinuation,
@@ -1212,7 +1250,11 @@ if (!isGenerationStreamUrl(url)) {
                 return origFetch.apply(this, arguments);
             }
 
-            var rec = createStreamRecord(url, 'fetch');
+            var fetchBody = '';
+            try {
+                if (init && typeof init.body === 'string') fetchBody = init.body.slice(0, 6000);
+            } catch(_) {}
+            var rec = createStreamRecord(url, 'fetch', fetchBody);
             wireLog('WIRE_STREAM_START', 'Stream #' + rec.id + ' [FETCH] turn=' + rec.turnToken + ' url=' + url);
             var parser = createStreamParser(rec, function() {
                 rec.syntaxComplete = true;
@@ -1312,7 +1354,11 @@ if (!isGenerationStreamUrl(url)) {
             }
             if (isGenerationStreamUrl(url)) {
                 var xhr = this;
-                var rec = createStreamRecord(url, 'xhr');
+                var xhrBody = '';
+                try {
+                    if (arguments.length > 0 && typeof arguments[0] === 'string') xhrBody = arguments[0].slice(0, 6000);
+                } catch(_) {}
+                var rec = createStreamRecord(url, 'xhr', xhrBody);
                 wireLog('WIRE_STREAM_START', 'Stream #' + rec.id + ' [XHR] turn=' + rec.turnToken + ' url=' + url);
                 var parser = createStreamParser(rec, function() {
                     rec.syntaxComplete = true;
@@ -4969,4 +5015,21 @@ fun getNextPacificMidnightMs(nowMs: Long = System.currentTimeMillis()): Long {
 fun isQuotaCurrentlyActive(lastQuotaHitTimestamp: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
     if (lastQuotaHitTimestamp <= 0L) return false
     return lastQuotaHitTimestamp >= getLastPacificMidnightMs(nowMs)
+}
+fun isImageModelOrConfig(
+    model: String = "",
+    outputFormat: String = "",
+    aspectRatio: String = "",
+    resolution: String = ""
+): Boolean {
+    if (outputFormat.isNotBlank() || aspectRatio.isNotBlank() || resolution.isNotBlank()) return true
+    val lower = model.trim().lowercase(Locale.US)
+    if (lower.isEmpty()) return false
+    return lower.contains("imagen") ||
+        lower.contains("-image") ||
+        lower.contains("image-") ||
+        lower.endsWith("image") ||
+        lower.contains("nano-banana") ||
+        lower.contains("nanobanana") ||
+        lower.contains("banana")
 }
