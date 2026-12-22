@@ -49,6 +49,7 @@ import com.omni.plugin.notes.storage.NoteRepository
 import com.omni.plugin.notes.ui.NoteEditorScreen
 import com.omni.plugin.notes.ui.NotesHomeScreen
 import com.omni.plugin.notes.ui.NotesSettingsScreen
+import com.omni.plugin.notes.ui.NotesPythonScreen
 import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -205,6 +206,8 @@ class OmniNotesPlugin : PluginEntry() {
         var creatingColorId by remember { mutableStateOf("yellow") }
         var creatingFolderId by remember { mutableStateOf<String?>(null) }
         var isSettingsOpen by remember { mutableStateOf(false) }
+        var isPythonLabOpen by remember { mutableStateOf(false) }
+        var pythonLabFolderId by remember { mutableStateOf<String?>(null) }
 
         val homeGridState = rememberLazyGridState()
         val homeListState = rememberLazyListState()
@@ -232,7 +235,7 @@ class OmniNotesPlugin : PluginEntry() {
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
 
-        DisposableEffect(isInEditor, isSettingsOpen, homeBackInterceptor) {
+        DisposableEffect(isInEditor, isSettingsOpen, isPythonLabOpen, homeBackInterceptor) {
             bridge.setOnBackPressedHandler {
                 val handledByChild = homeBackInterceptor?.invoke() ?: false
                 if (handledByChild) {
@@ -260,7 +263,15 @@ class OmniNotesPlugin : PluginEntry() {
                     creatingNewType = null
                 }
             )
-        } else if (isSettingsOpen) {
+                } else if (isPythonLabOpen) {
+            NotesPythonScreen(
+                context = context,
+                bridge = bridge,
+                initialFolderId = pythonLabFolderId,
+                registerBackInterceptor = { interceptor -> homeBackInterceptor = interceptor },
+                onBack = { isPythonLabOpen = false }
+            )
+} else if (isSettingsOpen) {
             NotesSettingsScreen(
                 context = context,
                 bridge = bridge,
@@ -276,6 +287,10 @@ class OmniNotesPlugin : PluginEntry() {
                 cachedNotes = cachedHomeNotes,
                 onCacheNotesChanged = { cachedHomeNotes = it },
                 onOpenSettings = { isSettingsOpen = true },
+                onOpenPythonLab = { folderId ->
+                    pythonLabFolderId = folderId
+                    isPythonLabOpen = true
+                },
                 registerBackInterceptor = { interceptor -> homeBackInterceptor = interceptor },
                 onOpenNote = { note ->
                     if (note.isLocked) {
