@@ -36,6 +36,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -109,6 +111,9 @@ class OmniMusicPlugin : PluginEntry() {
     private var recoveryRunnable: Runnable? = null
     private var stallWatchdogRunnable: Runnable? = null
     private var playerHostContainer: FrameLayout? = null
+    @Volatile private var isPlayerInteractive = false
+    @Volatile private var currentEmbedUseNoCookie = true
+    @Volatile private var hasActiveIframeLoad = false
     private var autoPlayNextEnabled by mutableStateOf(true)
     private var isShuffleEnabled by mutableStateOf(false)
     private var playQueue by mutableStateOf(MusicDiscoveryEngine.allCuratedTracks)
@@ -523,19 +528,53 @@ class OmniMusicPlugin : PluginEntry() {
 
             addJavascriptInterface(MusicBridge(), "OmniBridge")
 
-            val appOrigin = "https://" + context.packageName
-            val initialVideoId = currentPlayingTrack?.id ?: "4NRXx6U8ABQ"
-            val htmlPayload = buildPlayerHtml(appOrigin, initialVideoId, startSec = 0)
-
-            activeBridge?.log("MUSIC_WEBVIEW", "Loading data with app origin: $appOrigin")
-            loadDataWithBaseURL(appOrigin, htmlPayload, "text/html", "UTF-8", null)
+            val bootTrack = pendingTrackToPlay ?: currentPlayingTrack
+            if (bootTrack != null) {
+                pendingTrackToPlay = null
+                currentEmbedUseNoCookie = true
+                hasActiveIframeLoad = true
+                val appOrigin = "https://" + context.packageName
+                val htmlPayload = buildPlayerHtml(appOrigin, bootTrack.id, startSec = 0, useNoCookie = true)
+                activeBridge?.log("MUSIC_WEBVIEW", "Loading initial track '${bootTrack.title}' via youtube-nocookie")
+                loadDataWithBaseURL(appOrigin, htmlPayload, "text/html", "UTF-8", null)
+            } else {
+                activeBridge?.log("MUSIC_WEBVIEW", "Player ready (idle — no dummy track preloaded)")
+            }
         }
         playerWebView = wv
         return wv
     }
 
-    private fun buildPlayerHtml(appOrigin: String, initialVideoId: String, startSec: Int = 0): String {
-        val autoplayParam = if (startSec > 0) "&autoplay=1&start=$startSec" else ""
+    private fun loadFreshTrackIframe(track: TrackItem, startSec: Int = 0, useNoCookie: Boolean = true) {
+        val ctx = activeContext ?: return
+        val wv = playerWebView ?: run {
+            pendingTrackToPlay = track
+            return
+        }
+        val appOrigin = "https://" + ctx.packageName
+        currentEmbedUseNoCookie = useNoCookie
+        hasActiveIframeLoad = true
+        isPlayerReady = false
+        pendingTrackToPlay = null
+        val hostLabel = if (useNoCookie) "youtube-nocookie.com" else "www.youtube.com"
+        activeBridge?.log("MUSIC_ACTION", "🌐 Direct iframe load: ${track.id} @ ${startSec}s ($hostLabel)")
+        wv.loadDataWithBaseURL(
+            appOrigin,
+            buildPlayerHtml(appOrigin, track.id, startSec = startSec, useNoCookie = useNoCookie),
+            "text/html",
+            "UTF-8",
+            null
+        )
+    }
+
+    private fun buildPlayerHtml(
+        appOrigin: String,
+        initialVideoId: String,
+        startSec: Int = 0,
+        useNoCookie: Boolean = true
+    ): String {
+        val embedHost = if (useNoCookie) "https://www.youtube-nocookie.com" else "https://www.youtube.com"
+        val startParam = if (startSec > 0) "&start=$startSec" else ""
         return """
             <!DOCTYPE html>
             <html>
@@ -569,7 +608,6 @@ class OmniMusicPlugin : PluginEntry() {
                     var tickInterval = null;
                     var apiReady = false;
                     var iframeLoaded = false;
-                    var _initialStartSec = $startSec;
 
                     function tryBindPlayer() {
                         if (apiReady && iframeLoaded && !player) {
@@ -602,7 +640,7 @@ class OmniMusicPlugin : PluginEntry() {
                     }
                 </script>
                 <iframe id="player"
-                        src="https://www.youtube.com/embed/$initialVideoId?enablejsapi=1&origin=$appOrigin&fs=1&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3$autoplayParam"
+                        src="$embedHost/embed/$initialVideoId?enablejsapi=1&origin=$appOrigin&autoplay=1&fs=1&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3$startParam"
                         allow="autoplay; encrypted-media; picture-in-picture; fullscreen; accelerometer; gyroscope"
                         referrerpolicy="strict-origin-when-cross-origin"
                         onload="onIframeLoad()">
@@ -615,11 +653,8 @@ class OmniMusicPlugin : PluginEntry() {
                     firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
 
                     function onPlayerReady(event) {
-                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YT.Player onReady fired! Setting suggested quality to small (144p)...");
-                        if (player.setPlaybackQuality) {
-                            player.setPlaybackQuality('small');
-                        }
-                        if (_initialStartSec > 0 && player.playVideo) {
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YT.Player onReady fired!");
+                        if (player.playVideo) {
                             try { player.playVideo(); } catch(e) {}
                         }
                         window.OmniBridge.onNativeReady();
@@ -754,25 +789,15 @@ class OmniMusicPlugin : PluginEntry() {
             "🩹 [$reason] Auto-resuming '${track.title}' at ${String.format(Locale.US, "%.1f", resumeAt)}s (Attempt $attempt/3 in ${delayMs}ms)"
         )
 
+        val nextNoCookie = if (attempt == 1) currentEmbedUseNoCookie else !currentEmbedUseNoCookie
         val task = Runnable {
             if (isPluginStopped || isOfflineDeckActive || userRequestedPause) {
                 isRecovering = false
                 return@Runnable
             }
-            val wv = playerWebView ?: return@Runnable
-            val useHardRebuild = (attempt >= 2) || !isPlayerReady
-            if (!useHardRebuild) {
-                wv.evaluateJavascript("javascript:loadTrack('${track.id}', $resumeAt);", null)
-                armStallWatchdog(-99, timeoutMs = 5_000L, allowDuringRecovery = true)
-            } else {
-                val ctx = activeContext ?: return@Runnable
-                val appOrigin = "https://" + ctx.packageName
-                isPlayerReady = false
-                pendingTrackToPlay = null
-                val startInt = resumeAt.toInt().coerceAtLeast(0)
-                wv.loadDataWithBaseURL(appOrigin, buildPlayerHtml(appOrigin, track.id, startInt), "text/html", "UTF-8", null)
-                armStallWatchdog(-99, timeoutMs = 9_500L, allowDuringRecovery = true)
-            }
+            val startInt = resumeAt.toInt().coerceAtLeast(0)
+            loadFreshTrackIframe(track, startSec = startInt, useNoCookie = nextNoCookie)
+            armStallWatchdog(-99, timeoutMs = 9_000L, allowDuringRecovery = true)
         }
         recoveryRunnable = task
         mainHandler.postDelayed(task, delayMs)
@@ -780,11 +805,20 @@ class OmniMusicPlugin : PluginEntry() {
 
     @SuppressLint("SetJavaScriptEnabled")
     @Composable
-    private fun PersistentPlayerComponent(context: Context, modifier: Modifier = Modifier) {
+    private fun PersistentPlayerComponent(context: Context, interactive: Boolean, modifier: Modifier = Modifier) {
+        SideEffect { isPlayerInteractive = interactive }
         AndroidView(
             factory = { ctx ->
                 val wv = getOrCreateWebView(ctx)
-                val host = playerHostContainer ?: FrameLayout(ctx).also { playerHostContainer = it }
+                val host = playerHostContainer ?: object : FrameLayout(ctx) {
+                    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
+                        return if (isPlayerInteractive) super.dispatchTouchEvent(ev) else false
+                    }
+
+                    override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean {
+                        return if (isPlayerInteractive) super.onInterceptTouchEvent(ev) else true
+                    }
+                }.also { playerHostContainer = it }
                 (host.parent as? android.view.ViewGroup)?.removeView(host)
                 if (wv.parent !== host) {
                     (wv.parent as? android.view.ViewGroup)?.removeView(wv)
@@ -828,11 +862,13 @@ class OmniMusicPlugin : PluginEntry() {
             mainHandler.post {
                 isPlayerReady = true
                 activeBridge?.log("MUSIC_IFRAME", "✅ YouTube IFrame Player engine initialized & ready.")
-                pendingTrackToPlay?.let { pending ->
-                    activeBridge?.log("MUSIC_ACTION", "🚀 Auto-executing queued track: '${pending.title}' [${pending.id}]")
-                    val jsCall = "javascript:loadTrack('${pending.id}');"
-                    playerWebView?.post { playerWebView?.evaluateJavascript(jsCall, null) }
-                    pendingTrackToPlay = null
+                if (userRequestedPause) {
+                    playerWebView?.evaluateJavascript("javascript:pauseVideo();", null)
+                } else {
+                    pendingTrackToPlay?.let { pending ->
+                        pendingTrackToPlay = null
+                        loadFreshTrackIframe(pending, startSec = 0, useNoCookie = true)
+                    }
                 }
             }
         }
@@ -974,6 +1010,10 @@ class OmniMusicPlugin : PluginEntry() {
                     scheduleStreamRecovery("Error 5")
                     return@post
                 }
+                if ((code == 101 || code == 150) && currentEmbedUseNoCookie && recoveryAttempts == 0 && !userRequestedPause && !isOfflineDeckActive && currentPlayingTrack != null) {
+                    scheduleStreamRecovery("Embed check $code -> fallback")
+                    return@post
+                }
                 activeBridge?.showToast("Notice ($code): $description")
                 if (autoPlayNextEnabled && playQueue.size > 1 && (code == 101 || code == 150 || code == 100)) {
                     activeBridge?.log("MUSIC_QUEUE", "⏭️ Embed restricted ($code) -> Auto-skipping to next track.")
@@ -1041,11 +1081,12 @@ class OmniMusicPlugin : PluginEntry() {
 
     private fun dispatchTrackToWebView(track: TrackItem) {
         activeBridge?.log("MUSIC_ACTION", "▶️ Dispatching stream: '${track.title}' by '${track.artist}' [${track.id}] (Queue ${currentQueueIndex + 1}/${playQueue.size})")
-        if (!isPlayerReady) {
+        currentEmbedUseNoCookie = true
+        if (playerWebView == null) {
             pendingTrackToPlay = track
         } else {
-            val jsCall = "javascript:loadTrack('${track.id}');"
-            playerWebView?.post { playerWebView?.evaluateJavascript(jsCall, null) }
+            loadFreshTrackIframe(track, startSec = 0, useNoCookie = true)
+            armStallWatchdog(-99, timeoutMs = 9_000L, allowDuringRecovery = true)
         }
     }
 
@@ -1436,17 +1477,12 @@ class OmniMusicPlugin : PluginEntry() {
                 containerColor = Color(0xFF0D1117)
             ) { padding ->
                 Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                    when (currentTab) {
-                        0 -> ExploreTab(context, bridge)
-                        1 -> NowPlayingTab(context, bridge)
-                        2 -> OfflineVaultTab(context, bridge)
-                        3 -> DataStatsTab(context, bridge)
-                    }
-
                     PersistentPlayerComponent(
                         context = context,
+                        interactive = isVideoVisibleOnScreen,
                         modifier = if (isVideoVisibleOnScreen) {
                             Modifier
+                                .zIndex(2f)
                                 .align(Alignment.TopCenter)
                                 .padding(top = 62.dp, start = 20.dp, end = 20.dp)
                                 .fillMaxWidth()
@@ -1454,10 +1490,26 @@ class OmniMusicPlugin : PluginEntry() {
                                 .clip(RoundedCornerShape(20.dp))
                         } else {
                             Modifier
-                                .size(320.dp, 180.dp)
-                                .offset(x = (-9999).dp)
+                                .zIndex(-1f)
+                                .align(Alignment.TopStart)
+                                .size(240.dp, 180.dp)
+                                .graphicsLayer { alpha = 0.004f }
                         }
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(1f)
+                            .background(Color(0xFF0D1117))
+                    ) {
+                        when (currentTab) {
+                            0 -> ExploreTab(context, bridge)
+                            1 -> NowPlayingTab(context, bridge)
+                            2 -> OfflineVaultTab(context, bridge)
+                            3 -> DataStatsTab(context, bridge)
+                        }
+                    }
                 }
             }
         }
