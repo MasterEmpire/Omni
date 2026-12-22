@@ -99,6 +99,15 @@ class OmniMusicPlugin : PluginEntry() {
     private var isVideoMode by mutableStateOf(true)
     private var pendingTrackToPlay by mutableStateOf<TrackItem?>(null)
     private var trackWasSeeked by mutableStateOf(false)
+    @Volatile private var userRequestedPause = false
+    @Volatile private var lastKnownGoodPosSec = 0f
+    @Volatile private var recoveryAttempts = 0
+    @Volatile private var lastRecoveryAtMs = 0L
+    @Volatile private var isRecovering = false
+    @Volatile private var isBgAnchored = false
+    private var recoveryRunnable: Runnable? = null
+    private var stallWatchdogRunnable: Runnable? = null
+    private var playerHostContainer: FrameLayout? = null
     private var autoPlayNextEnabled by mutableStateOf(true)
     private var isShuffleEnabled by mutableStateOf(false)
     private var playQueue by mutableStateOf(MusicDiscoveryEngine.allCuratedTracks)
@@ -208,8 +217,15 @@ class OmniMusicPlugin : PluginEntry() {
                     val lifecycleOwner = context as? androidx.lifecycle.LifecycleOwner
                     DisposableEffect(lifecycleOwner) {
                         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                                recorder.checkPendingReArmOnResume(context, bridge)
+                            when (event) {
+                                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                                    restoreWebViewFromBgAnchor()
+                                    recorder.checkPendingReArmOnResume(context, bridge)
+                                }
+                                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                                    parkWebViewInBgAnchor(context, bridge)
+                                }
+                                else -> {}
                             }
                         }
                         lifecycleOwner?.lifecycle?.addObserver(observer)
@@ -280,7 +296,13 @@ class OmniMusicPlugin : PluginEntry() {
         mainHandler.removeCallbacksAndMessages(null)
         exoPlayer?.release()
         exoPlayer = null
+        cancelRecoveryAndWatchdog()
+        isBgAnchored = false
+        activeBridge?.dismissOverlay(BG_ANCHOR_TAG)
+        playerHostContainer?.removeAllViews()
+        playerHostContainer = null
         playerWebView?.let { wv ->
+            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
             wv.stopLoading()
             wv.destroy()
         }
@@ -344,6 +366,10 @@ class OmniMusicPlugin : PluginEntry() {
 
     private fun playVaultTrack(context: Context, track: VaultTrack) {
         if (isPlaying) pause()
+        cancelRecoveryAndWatchdog()
+        isRecovering = false
+        userRequestedPause = true
+        restoreWebViewFromBgAnchor()
         isOfflineDeckActive = true
         activeVaultTrack = track
         vaultPositionMs = 0L
@@ -452,167 +478,7 @@ class OmniMusicPlugin : PluginEntry() {
 
             val appOrigin = "https://" + context.packageName
             val initialVideoId = currentPlayingTrack?.id ?: "4NRXx6U8ABQ"
-            val htmlPayload = """
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-                    <meta name="referrer" content="strict-origin-when-cross-origin">
-                    <style>
-                        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                        #player { width: 100%; height: 100%; border: 0; }
-                    </style>
-                </head>
-                <body>
-                    <script>
-                        window.onerror = function(msg, url, line) {
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("DOM_ERR", msg + " (" + url + ":" + line + ")");
-                        };
-
-                        try {
-                            Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
-                            Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
-                            Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
-                            Object.defineProperty(document, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
-                            var blockVisibility = function(e) { e.stopImmediatePropagation(); };
-                            document.addEventListener('visibilitychange', blockVisibility, true);
-                            document.addEventListener('webkitvisibilitychange', blockVisibility, true);
-                            window.addEventListener('pagehide', blockVisibility, true);
-                            window.addEventListener('blur', blockVisibility, true);
-                        } catch(e) {}
-
-                        var player = null;
-                        var tickInterval = null;
-                        var apiReady = false;
-                        var iframeLoaded = false;
-
-                        function tryBindPlayer() {
-                            if (apiReady && iframeLoaded && !player) {
-                                if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "Both API & iframe ready. Binding YT.Player...");
-                                try {
-                                    player = new YT.Player('player', {
-                                        events: {
-                                            'onReady': onPlayerReady,
-                                            'onStateChange': onPlayerStateChange,
-                                            'onPlaybackQualityChange': onPlayerQualityChange,
-                                            'onError': onPlayerError
-                                        }
-                                    });
-                                } catch(e) {
-                                    if (window.OmniBridge) window.OmniBridge.onNativeLog("INIT_EXC", e.message);
-                                }
-                            }
-                        }
-
-                        function onIframeLoad() {
-                            iframeLoaded = true;
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Iframe finished navigating to YouTube.");
-                            tryBindPlayer();
-                        }
-
-                        function onYouTubeIframeAPIReady() {
-                            apiReady = true;
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YouTube IFrame API script loaded.");
-                            tryBindPlayer();
-                        }
-                    </script>
-                    <iframe id="player"
-                            src="https://www.youtube.com/embed/$initialVideoId?enablejsapi=1&origin=$appOrigin&fs=1&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3"
-                            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                            allowfullscreen="true"
-                            referrerpolicy="strict-origin-when-cross-origin"
-                            onload="onIframeLoad()">
-                    </iframe>
-                    <script>
-                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Injecting YouTube IFrame API script...");
-                        var tag = document.createElement('script');
-                        tag.src = "https://www.youtube.com/iframe_api";
-                        var firstScriptTag = document.getElementsByTagName('script')[0];
-                        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-
-                        function onPlayerReady(event) {
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YT.Player onReady fired! Setting suggested quality to small (144p)...");
-                            if (player.setPlaybackQuality) {
-                                player.setPlaybackQuality('small');
-                            }
-                            window.OmniBridge.onNativeReady();
-                        }
-
-                        function onPlayerStateChange(event) {
-                            var state = event.data;
-                            var dur = (player && player.getDuration) ? player.getDuration() : 0;
-                            var cur = (player && player.getCurrentTime) ? player.getCurrentTime() : 0;
-                            var stateName = "UNKNOWN(" + state + ")";
-                            if (state === -1) stateName = "UNSTARTED";
-                            else if (state === 0) stateName = "ENDED";
-                            else if (state === 1) stateName = "PLAYING";
-                            else if (state === 2) stateName = "PAUSED";
-                            else if (state === 3) stateName = "BUFFERING";
-                            else if (state === 5) stateName = "CUED";
-
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_STATE", "State: " + stateName + " | Cur: " + cur.toFixed(1) + "s | Dur: " + dur + "s");
-                            window.OmniBridge.onNativeStateChange(state, dur, cur);
-
-                            if (state === 1) {
-                                if (player.setPlaybackQuality) player.setPlaybackQuality('small');
-                                startTicker();
-                            } else {
-                                stopTicker();
-                            }
-                        }
-
-                        function onPlayerQualityChange(event) {
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "Playback quality: " + event.data);
-                            window.OmniBridge.onNativeQuality(event.data);
-                        }
-
-                        function onPlayerError(event) {
-                            var errCode = event.data;
-                            var desc = "Unknown error: " + errCode;
-                            if (errCode === 2) desc = "Invalid video parameter or bad ID (2)";
-                            else if (errCode === 5) desc = "HTML5 player internal error (5)";
-                            else if (errCode === 100) desc = "Video not found or removed (100)";
-                            else if (errCode === 101 || errCode === 150) desc = "Embedded playback disallowed by content owner (101/150)";
-                            else if (errCode === 152) desc = "Origin / Embed identity verification failed (152)";
-                            if (window.OmniBridge) window.OmniBridge.onNativeError(errCode, desc);
-                        }
-
-                        function startTicker() {
-                            stopTicker();
-                            tickInterval = setInterval(function() {
-                                if (player && player.getCurrentTime) {
-                                    var cur = player.getCurrentTime();
-                                    var dur = player.getDuration ? player.getDuration() : 0;
-                                    window.OmniBridge.onNativeTick(cur, dur);
-                                }
-                            }, 1000);
-                        }
-
-                        function stopTicker() {
-                            if (tickInterval) {
-                                clearInterval(tickInterval);
-                                tickInterval = null;
-                            }
-                        }
-
-                        function loadTrack(videoId) {
-                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "loadTrack: " + videoId);
-                            if (player && player.loadVideoById) {
-                                player.loadVideoById({
-                                    videoId: videoId,
-                                    suggestedQuality: 'small'
-                                });
-                                if (player.setPlaybackQuality) player.setPlaybackQuality('small');
-                            }
-                        }
-
-                        function playVideo() { if (player && player.playVideo) player.playVideo(); }
-                        function pauseVideo() { if (player && player.pauseVideo) player.pauseVideo(); }
-                        function seekTo(sec) { if (player && player.seekTo) player.seekTo(sec, true); }
-                    </script>
-                </body>
-                </html>
-            """.trimIndent()
+            val htmlPayload = buildPlayerHtml(appOrigin, initialVideoId, startSec = 0)
 
             activeBridge?.log("MUSIC_WEBVIEW", "Loading data with app origin: $appOrigin")
             loadDataWithBaseURL(appOrigin, htmlPayload, "text/html", "UTF-8", null)
@@ -621,11 +487,349 @@ class OmniMusicPlugin : PluginEntry() {
         return wv
     }
 
+    private fun buildPlayerHtml(appOrigin: String, initialVideoId: String, startSec: Int = 0): String {
+        val autoplayParam = if (startSec > 0) "&autoplay=1&start=$startSec" else ""
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+                <meta name="referrer" content="strict-origin-when-cross-origin">
+                <style>
+                    body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+                    #player { width: 100%; height: 100%; border: 0; }
+                </style>
+            </head>
+            <body>
+                <script>
+                    window.onerror = function(msg, url, line) {
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("DOM_ERR", msg + " (" + url + ":" + line + ")");
+                    };
+
+                    try {
+                        Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
+                        Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
+                        Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
+                        Object.defineProperty(document, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
+                        var blockVisibility = function(e) { e.stopImmediatePropagation(); };
+                        document.addEventListener('visibilitychange', blockVisibility, true);
+                        document.addEventListener('webkitvisibilitychange', blockVisibility, true);
+                        window.addEventListener('pagehide', blockVisibility, true);
+                        window.addEventListener('blur', blockVisibility, true);
+                    } catch(e) {}
+
+                    var player = null;
+                    var tickInterval = null;
+                    var apiReady = false;
+                    var iframeLoaded = false;
+                    var _initialStartSec = $startSec;
+
+                    function tryBindPlayer() {
+                        if (apiReady && iframeLoaded && !player) {
+                            if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "Both API & iframe ready. Binding YT.Player...");
+                            try {
+                                player = new YT.Player('player', {
+                                    events: {
+                                        'onReady': onPlayerReady,
+                                        'onStateChange': onPlayerStateChange,
+                                        'onPlaybackQualityChange': onPlayerQualityChange,
+                                        'onError': onPlayerError
+                                    }
+                                });
+                            } catch(e) {
+                                if (window.OmniBridge) window.OmniBridge.onNativeLog("INIT_EXC", e.message);
+                            }
+                        }
+                    }
+
+                    function onIframeLoad() {
+                        iframeLoaded = true;
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Iframe finished navigating to YouTube.");
+                        tryBindPlayer();
+                    }
+
+                    function onYouTubeIframeAPIReady() {
+                        apiReady = true;
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YouTube IFrame API script loaded.");
+                        tryBindPlayer();
+                    }
+                </script>
+                <iframe id="player"
+                        src="https://www.youtube.com/embed/$initialVideoId?enablejsapi=1&origin=$appOrigin&fs=1&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3$autoplayParam"
+                        allow="autoplay; encrypted-media; picture-in-picture; fullscreen; accelerometer; gyroscope"
+                        referrerpolicy="strict-origin-when-cross-origin"
+                        onload="onIframeLoad()">
+                </iframe>
+                <script>
+                    if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_DOM", "Injecting YouTube IFrame API script...");
+                    var tag = document.createElement('script');
+                    tag.src = "https://www.youtube.com/iframe_api";
+                    var firstScriptTag = document.getElementsByTagName('script')[0];
+                    firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+                    function onPlayerReady(event) {
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "YT.Player onReady fired! Setting suggested quality to small (144p)...");
+                        if (player.setPlaybackQuality) {
+                            player.setPlaybackQuality('small');
+                        }
+                        if (_initialStartSec > 0 && player.playVideo) {
+                            try { player.playVideo(); } catch(e) {}
+                        }
+                        window.OmniBridge.onNativeReady();
+                    }
+
+                    function onPlayerStateChange(event) {
+                        var state = event.data;
+                        var dur = (player && player.getDuration) ? player.getDuration() : 0;
+                        var cur = (player && player.getCurrentTime) ? player.getCurrentTime() : 0;
+                        var stateName = "UNKNOWN(" + state + ")";
+                        if (state === -1) stateName = "UNSTARTED";
+                        else if (state === 0) stateName = "ENDED";
+                        else if (state === 1) stateName = "PLAYING";
+                        else if (state === 2) stateName = "PAUSED";
+                        else if (state === 3) stateName = "BUFFERING";
+                        else if (state === 5) stateName = "CUED";
+
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_STATE", "State: " + stateName + " | Cur: " + cur.toFixed(1) + "s | Dur: " + dur + "s");
+                        window.OmniBridge.onNativeStateChange(state, dur, cur);
+
+                        if (state === 1) {
+                            if (player.setPlaybackQuality) player.setPlaybackQuality('small');
+                            startTicker();
+                        } else {
+                            stopTicker();
+                        }
+                    }
+
+                    function onPlayerQualityChange(event) {
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_IFRAME", "Playback quality: " + event.data);
+                        window.OmniBridge.onNativeQuality(event.data);
+                    }
+
+                    function onPlayerError(event) {
+                        var errCode = event.data;
+                        var desc = "Unknown error: " + errCode;
+                        if (errCode === 2) desc = "Invalid video parameter or bad ID (2)";
+                        else if (errCode === 5) desc = "HTML5 player internal error (5)";
+                        else if (errCode === 100) desc = "Video not found or removed (100)";
+                        else if (errCode === 101 || errCode === 150) desc = "Embedded playback disallowed by content owner (101/150)";
+                        else if (errCode === 152) desc = "Origin / Embed identity verification failed (152)";
+                        if (window.OmniBridge) window.OmniBridge.onNativeError(errCode, desc);
+                    }
+
+                    function startTicker() {
+                        stopTicker();
+                        tickInterval = setInterval(function() {
+                            if (player && player.getCurrentTime) {
+                                var cur = player.getCurrentTime();
+                                var dur = player.getDuration ? player.getDuration() : 0;
+                                window.OmniBridge.onNativeTick(cur, dur);
+                            }
+                        }, 1000);
+                    }
+
+                    function stopTicker() {
+                        if (tickInterval) {
+                            clearInterval(tickInterval);
+                            tickInterval = null;
+                        }
+                    }
+
+                    function loadTrack(videoId, startSec) {
+                        var start = (typeof startSec === 'number' && startSec > 0) ? startSec : 0;
+                        if (window.OmniBridge) window.OmniBridge.onNativeLog("MUSIC_ACTION", "loadTrack: " + videoId + " @ " + start.toFixed(1) + "s");
+                        if (player && player.loadVideoById) {
+                            player.loadVideoById({
+                                videoId: videoId,
+                                startSeconds: start,
+                                suggestedQuality: 'small'
+                            });
+                            if (player.setPlaybackQuality) player.setPlaybackQuality('small');
+                        }
+                    }
+
+                    function playVideo() { if (player && player.playVideo) player.playVideo(); }
+                    function pauseVideo() { if (player && player.pauseVideo) player.pauseVideo(); }
+                    function seekTo(sec) { if (player && player.seekTo) player.seekTo(sec, true); }
+                </script>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun cancelRecoveryAndWatchdog() {
+        recoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+        recoveryRunnable = null
+        stallWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        stallWatchdogRunnable = null
+    }
+
+    private fun armStallWatchdog(reasonState: Int) {
+        stallWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (userRequestedPause || isOfflineDeckActive || currentPlayingTrack == null) return
+        val watchdog = Runnable {
+            if (!isPluginStopped && !isOfflineDeckActive && !userRequestedPause && !isPlaying && !isRecovering && currentPlayingTrack != null) {
+                scheduleStreamRecovery("Stalled in state $reasonState")
+            }
+        }
+        stallWatchdogRunnable = watchdog
+        mainHandler.postDelayed(watchdog, 10_000L)
+    }
+
+    private fun scheduleStreamRecovery(reason: String) {
+        if (isPluginStopped || isOfflineDeckActive || userRequestedPause) return
+        val track = currentPlayingTrack ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastRecoveryAtMs > 45_000L) {
+            recoveryAttempts = 0
+        }
+        if (recoveryAttempts >= 3) {
+            isRecovering = false
+            activeBridge?.log("MUSIC_RECOVER_ERR", "🛑 Recovery exhausted (3 attempts) for '${track.title}' ($reason)")
+            activeBridge?.showToast("Stream interrupted ($reason). Tap Play to retry.")
+            return
+        }
+        recoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+        recoveryAttempts += 1
+        lastRecoveryAtMs = now
+        isRecovering = true
+        trackWasSeeked = true
+        val resumeAt = lastKnownGoodPosSec.coerceAtLeast(playbackProgressSec).coerceAtLeast(0f)
+        val delayMs = if (recoveryAttempts == 1) 700L else 1400L
+        val attempt = recoveryAttempts
+
+        activeBridge?.log(
+            "MUSIC_RECOVER",
+            "🩹 [$reason] Auto-resuming '${track.title}' at ${String.format(Locale.US, "%.1f", resumeAt)}s (Attempt $attempt/3 in ${delayMs}ms)"
+        )
+
+        val task = Runnable {
+            if (isPluginStopped || isOfflineDeckActive || userRequestedPause) {
+                isRecovering = false
+                return@Runnable
+            }
+            val wv = playerWebView ?: return@Runnable
+            if (attempt <= 2 && isPlayerReady) {
+                wv.evaluateJavascript("javascript:loadTrack('${track.id}', $resumeAt);", null)
+            } else {
+                val ctx = activeContext ?: return@Runnable
+                val appOrigin = "https://" + ctx.packageName
+                isPlayerReady = false
+                pendingTrackToPlay = null
+                val startInt = resumeAt.toInt().coerceAtLeast(0)
+                wv.loadDataWithBaseURL(appOrigin, buildPlayerHtml(appOrigin, track.id, startInt), "text/html", "UTF-8", null)
+            }
+            armStallWatchdog(-99)
+        }
+        recoveryRunnable = task
+        mainHandler.postDelayed(task, delayMs)
+    }
+
+    private fun parkWebViewInBgAnchor(context: Context, bridge: HostBridge) {
+        if (isBgAnchored || isPluginStopped || isOfflineDeckActive || !bridge.canDrawOverlays()) return
+        val wv = playerWebView ?: return
+        if ((!isPlaying && !isRecovering) || userRequestedPause) return
+
+        try {
+            val appCtx = context.applicationContext
+            val anchor = FrameLayout(appCtx).apply {
+                alpha = 0.01f
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            }
+            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+            anchor.addView(
+                wv,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            val shown = bridge.showOverlay(
+                tag = BG_ANCHOR_TAG,
+                view = anchor,
+                width = 3,
+                height = 3,
+                gravity = android.view.Gravity.TOP or android.view.Gravity.START,
+                x = 0,
+                y = 0,
+                focusable = false,
+                touchable = false
+            )
+            if (shown) {
+                isBgAnchored = true
+                wv.onResume()
+                wv.resumeTimers()
+                bridge.log("MUSIC_BG_ANCHOR", "🛡️ Parked player WebView into live 3x3 bg anchor")
+            } else {
+                restoreWebViewFromBgAnchor()
+            }
+        } catch (e: Exception) {
+            bridge.log("MUSIC_BG_ANCHOR_ERR", "Park failed: ${e.message}")
+            restoreWebViewFromBgAnchor()
+        }
+    }
+
+    private fun restoreWebViewFromBgAnchor() {
+        if (!isBgAnchored) return
+        val wv = playerWebView ?: run {
+            isBgAnchored = false
+            return
+        }
+        isBgAnchored = false
+        activeBridge?.dismissOverlay(BG_ANCHOR_TAG)
+        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+        playerHostContainer?.let { host ->
+            host.removeAllViews()
+            host.addView(
+                wv,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        wv.onResume()
+        wv.resumeTimers()
+        activeBridge?.log("MUSIC_BG_ANCHOR", "✅ Restored player WebView from background anchor")
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Composable
     private fun PersistentPlayerComponent(context: Context, modifier: Modifier = Modifier) {
         AndroidView(
-            factory = { getOrCreateWebView(context) },
+            factory = { ctx ->
+                val wv = getOrCreateWebView(ctx)
+                val host = playerHostContainer ?: FrameLayout(ctx).also { playerHostContainer = it }
+                (host.parent as? android.view.ViewGroup)?.removeView(host)
+                if (!isBgAnchored && wv.parent !== host) {
+                    (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                    host.removeAllViews()
+                    host.addView(
+                        wv,
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                }
+                host
+            },
+            update = { host ->
+                if (!isBgAnchored) {
+                    val wv = playerWebView
+                    if (wv != null && wv.parent !== host) {
+                        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                        host.removeAllViews()
+                        host.addView(
+                            wv,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                }
+            },
             modifier = modifier
         )
     }
@@ -669,9 +873,17 @@ class OmniMusicPlugin : PluginEntry() {
                     }
                 }
 
+                if (currentTime > 0f) {
+                    lastKnownGoodPosSec = currentTime
+                    playbackProgressSec = currentTime
+                }
+
                 when (state) {
                     1 -> { // Playing
                         isPlaying = true
+                        isRecovering = false
+                        stallWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+                        stallWatchdogRunnable = null
                         if (duration > 0f) trackDurationSec = duration
                         activeBridge?.acquireWakeLock("OmniMusicPlayback")
                         if (!recorder.isArmed) {
@@ -684,15 +896,27 @@ class OmniMusicPlugin : PluginEntry() {
                     }
                     2 -> { // Paused
                         isPlaying = false
-                        if (!recorder.isArmed) {
+                        stallWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+                        stallWatchdogRunnable = null
+                        if (!recorder.isArmed && !isRecovering) {
                             activeBridge?.releaseWakeLock()
                             currentPlayingTrack?.let { track ->
                                 activeBridge?.updateMediaPlayback(track.title, track.artist, false)
                             }
                         }
                     }
+                    3, -1 -> { // Buffering or Unstarted
+                        isPlaying = false
+                        if (!userRequestedPause && !isRecovering) {
+                            armStallWatchdog(state)
+                        }
+                    }
                     0 -> { // Ended
                         isPlaying = false
+                        isRecovering = false
+                        cancelRecoveryAndWatchdog()
+                        recoveryAttempts = 0
+                        lastKnownGoodPosSec = 0f
                         if (!recorder.isArmed) {
                             activeBridge?.releaseWakeLock()
                         }
@@ -716,6 +940,12 @@ class OmniMusicPlugin : PluginEntry() {
             mainHandler.post {
                 if (isOfflineDeckActive) return@post
                 playbackProgressSec = currentTime
+                if (currentTime > 0f) {
+                    lastKnownGoodPosSec = currentTime
+                }
+                if (recoveryAttempts > 0 && System.currentTimeMillis() - lastRecoveryAtMs > 20_000L) {
+                    recoveryAttempts = 0
+                }
                 if (duration > 0f) {
                     trackDurationSec = duration
                     recorder.updateExpectedDuration((duration * 1000L).toLong())
@@ -744,10 +974,14 @@ class OmniMusicPlugin : PluginEntry() {
         fun onNativeError(code: Int, description: String) {
             mainHandler.post {
                 activeBridge?.log("MUSIC_ERROR", "💥 Player Error [$code]: $description")
-                activeBridge?.showToast("Notice ($code): $description")
                 if (recorder.isRecording) {
                     recorder.abortAndDiscard("Stream error ($code)")
                 }
+                if (code == 5 && !userRequestedPause && !isOfflineDeckActive && currentPlayingTrack != null) {
+                    scheduleStreamRecovery("Error 5")
+                    return@post
+                }
+                activeBridge?.showToast("Notice ($code): $description")
                 if (autoPlayNextEnabled && playQueue.size > 1 && (code == 101 || code == 150 || code == 100)) {
                     activeBridge?.log("MUSIC_QUEUE", "⏭️ Embed restricted ($code) -> Auto-skipping to next track.")
                     playNextInQueue()
@@ -779,6 +1013,11 @@ class OmniMusicPlugin : PluginEntry() {
             }
         }
 
+        cancelRecoveryAndWatchdog()
+        userRequestedPause = false
+        isRecovering = false
+        recoveryAttempts = 0
+        lastKnownGoodPosSec = 0f
         recorder.onTrackSwitched(track)
         trackWasSeeked = false
         currentPlayingTrack = track
@@ -826,6 +1065,8 @@ class OmniMusicPlugin : PluginEntry() {
     }
 
     private fun triggerSleepPause() {
+        userRequestedPause = true
+        cancelRecoveryAndWatchdog()
         if (isOfflineDeckActive) {
             exoPlayer?.pause()
         } else {
@@ -881,15 +1122,20 @@ class OmniMusicPlugin : PluginEntry() {
     }
 
     private fun play() {
+        userRequestedPause = false
         playerWebView?.post { playerWebView?.evaluateJavascript("javascript:playVideo();", null) }
     }
 
     private fun pause() {
+        userRequestedPause = true
+        isRecovering = false
+        cancelRecoveryAndWatchdog()
         playerWebView?.post { playerWebView?.evaluateJavascript("javascript:pauseVideo();", null) }
     }
 
     private fun seek(seconds: Float) {
         playbackProgressSec = seconds
+        lastKnownGoodPosSec = seconds
         if (seconds <= 1.5f) {
             trackWasSeeked = false
         } else {
@@ -2918,5 +3164,9 @@ class OmniMusicPlugin : PluginEntry() {
         } else {
             "$kb KB"
         }
+    }
+
+    companion object {
+        private const val BG_ANCHOR_TAG = "omni_music_bg_anchor"
     }
 }
