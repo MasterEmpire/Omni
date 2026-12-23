@@ -671,3 +671,606 @@ fun StudyReelsFeedScreen(
                                         setAspectRatio((vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat())
                                     }
                                 }
+                                pageTexView = tv
+                                player.setVideoTextureView(tv)
+                                layout
+                            },
+                            update = { layout ->
+                                layout.resizeMode = if (isZoomFill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                val vs = player.videoSize
+                                if (vs.width > 0 && vs.height > 0) {
+                                    layout.setAspectRatio((vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat())
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF07090E)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = moment.targetPhrase,
+                                color = Color(0xFF00E676).copy(alpha = 0.5f),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Bottom Gradient Scrim
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.65f),
+                                        Color.Black.copy(alpha = 0.92f)
+                                    )
+                                )
+                            )
+                    )
+
+                    // Center Pause Indicator
+                    if (isCurrentPage && !isPlayingState && !isMeaningOpen) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.6f),
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(62.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CinePlayPauseIcon(isPlaying = false, tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    }
+
+                    // Right-Side TikTok Action Rail
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(end = 12.dp, bottom = 36.dp)
+                    ) {
+                        // Replay
+                        ReelRailButton(
+                            iconText = "↺",
+                            label = "Replay",
+                            isActive = false,
+                            onClick = {
+                                bridge.vibrate(25L)
+                                isPausedByUser = false
+                                player.seekTo(moment.clipStartMs)
+                                player.play()
+                            }
+                        )
+
+                        // Loop vs Auto-Next
+                        ReelRailButton(
+                            iconText = if (isLoopCurrent) "🔁" else "⏭",
+                            label = if (isLoopCurrent) "Loop" else "Auto",
+                            isActive = isLoopCurrent,
+                            onClick = {
+                                isLoopCurrent = !isLoopCurrent
+                                bridge.showToast(if (isLoopCurrent) "Looping clip" else "Auto-scroll next clip")
+                            }
+                        )
+
+                        // 0.75x Slow-Mo
+                        ReelRailButton(
+                            iconText = if (isSlowMo) ".75x" else "1.0x",
+                            label = "Speed",
+                            isActive = isSlowMo,
+                            onClick = { isSlowMo = !isSlowMo }
+                        )
+
+                        // Star
+                        ReelRailButton(
+                            iconText = if (moment.starred) "★" else "☆",
+                            label = "Star",
+                            isActive = moment.starred,
+                            activeColor = Color(0xFFFFD600),
+                            onClick = {
+                                bridge.vibrate(25L)
+                                updateMoment(moment.id) { it.copy(starred = !it.starred) }
+                            }
+                        )
+
+                        // Got it / Mastered
+                        ReelRailButton(
+                            iconText = "✓",
+                            label = if (moment.mastered) "Done" else "Learn",
+                            isActive = moment.mastered,
+                            onClick = {
+                                bridge.vibrate(30L)
+                                val nextVal = !moment.mastered
+                                updateMoment(moment.id) { it.copy(mastered = nextVal) }
+                            }
+                        )
+
+                        // Fit / Zoom Fill
+                        ReelRailButton(
+                            iconText = if (isZoomFill) "⊡" else "⛶",
+                            label = if (isZoomFill) "Fill" else "Fit",
+                            isActive = isZoomFill,
+                            onClick = { isZoomFill = !isZoomFill }
+                        )
+
+                        // Jump to full movie at this timestamp
+                        if (!currentDeck.isExportedBundle) {
+                            ReelRailButton(
+                                iconText = "🎬",
+                                label = "Movie",
+                                isActive = false,
+                                onClick = {
+                                    player.pause()
+                                    onJumpToMovie(
+                                        currentDeck.sourceVideoId,
+                                        currentDeck.sourceVideoPath,
+                                        currentDeck.sourceVideoUri,
+                                        moment.startMs
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    // Bottom-Left Subtitle + Offline Tap-to-Define Card
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .navigationBarsPadding()
+                            .padding(start = 16.dp, end = 84.dp, bottom = 28.dp)
+                    ) {
+                        // Category + Timestamp Pill
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF00E676).copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, Color(0xFF00E676).copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = moment.category.uppercase(),
+                                    color = Color(0xFF00E676),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = StudyPromptBuilder.formatCompactTime(moment.startMs),
+                                color = Color(0xFF8B949E),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+
+                        // Offline Meaning Card (Revealed on Subtitle Tap)
+                        AnimatedVisibility(
+                            visible = isMeaningOpen,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xEB11151D),
+                                border = BorderStroke(1.dp, Color(0xFF00E676).copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        revealedMeaningId = null
+                                        isPausedByUser = false
+                                        player.play()
+                                    }
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "“${moment.targetPhrase}”",
+                                            color = Color(0xFF00E676),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "OFFLINE ✓",
+                                            color = Color(0xFF8B949E),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = moment.meaning,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        lineHeight = 19.sp
+                                    )
+                                    if (moment.sceneNuance.isNotBlank()) {
+                                        Text(
+                                            text = "Scene: ${moment.sceneNuance}",
+                                            color = Color(0xFF58A6FF),
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Tappable Subtitle Box with Highlighted Target Phrase
+                        val highlightedLine = remember(moment.subtitleText, moment.targetPhrase) {
+                            buildHighlightedSubtitle(moment.subtitleText, moment.targetPhrase)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.Black.copy(alpha = 0.78f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isMeaningOpen) Color(0xFF00E676) else Color.White.copy(alpha = 0.2f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    bridge.vibrate(25L)
+                                    if (isMeaningOpen) {
+                                        revealedMeaningId = null
+                                        isPausedByUser = false
+                                        player.play()
+                                    } else {
+                                        revealedMeaningId = moment.id
+                                        isPausedByUser = true
+                                        player.pause()
+                                    }
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                Text(
+                                    text = highlightedLine,
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 23.sp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (isMeaningOpen) "Tap to hide & resume" else "Tap subtitle for offline meaning • ${moment.targetPhrase}",
+                                    color = Color(0xFF00E676).copy(alpha = 0.9f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Bottom Clip Progress Bar
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color.White.copy(alpha = 0.18f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(if (isCurrentPage) clipProgress else 0f)
+                                .background(Color(0xFF00E676))
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top Floating Header (Back, Title, Filter Pills, Export)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
+                    )
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Column {
+                        Text(
+                            text = currentDeck.title,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val counterText = if (activeMoments.isEmpty()) "0 / 0" else "${pagerState.currentPage + 1} / ${activeMoments.size}"
+                        Text(
+                            text = if (currentDeck.isExportedBundle) "$counterText • EXPORTED" else counterText,
+                            color = Color(0xFF00E676),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Export Study Pack Button
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF00E676).copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, Color(0xFF00E676)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showExportDialog = true }
+                ) {
+                    Text(
+                        text = "⬇ Export",
+                        color = Color(0xFF00E676),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Filter Pills
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 6.dp)) {
+                listOf(
+                    "ALL" to "All (${currentDeck.moments.size})",
+                    "TO_LEARN" to "To Learn (${currentDeck.moments.count { !it.mastered }})",
+                    "STARRED" to "★ Starred (${currentDeck.moments.count { it.starred }})"
+                ).forEach { (key, label) ->
+                    val sel = filterMode == key
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (sel) Color.White else Color.Black.copy(alpha = 0.55f),
+                        border = BorderStroke(0.8.dp, if (sel) Color.White else Color.White.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { filterMode = key }
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (sel) Color.Black else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Export Dialog
+        if (showExportDialog) {
+            AlertDialog(
+                onDismissRequest = { if (!isExporting) showExportDialog = false },
+                containerColor = Color(0xFF161B22),
+                shape = RoundedCornerShape(16.dp),
+                title = {
+                    Column {
+                        Text("Export Study Clips", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("Save clips before deleting the movie", color = Color(0xFF00E676), fontSize = 11.sp)
+                    }
+                },
+                text = {
+                    if (isExporting) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LinearProgressIndicator(
+                                progress = { exportProgressFraction.coerceIn(0f, 1f) },
+                                color = Color(0xFF00E676),
+                                trackColor = Color.White.copy(alpha = 0.15f),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(exportProgressText, color = Color.White, fontSize = 12.sp)
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val exportPool = if (activeMoments.isNotEmpty()) activeMoments else currentDeck.moments
+                            Text(
+                                text = "Ready to export ${exportPool.size} clips from \"${currentDeck.title}\".",
+                                color = Color(0xFFC9D1D9),
+                                fontSize = 13.sp
+                            )
+
+                            // Mode 1: Stitched Study Pack
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF0D1117),
+                                border = BorderStroke(1.dp, Color(0xFF00E676)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        player.pause()
+                                        isExporting = true
+                                        exportProgressFraction = 0f
+                                        exportProgressText = "Starting stitched export..."
+                                        exportJob = scope.launch {
+                                            val res = StudyClipExporter.exportStitchedStudyPack(
+                                                context = context,
+                                                deck = currentDeck,
+                                                momentsToExport = exportPool,
+                                                onProgress = { cur, tot, phrase ->
+                                                    exportProgressFraction = cur.toFloat() / tot.coerceAtLeast(1)
+                                                    exportProgressText = "Stitching $cur/$tot: $phrase"
+                                                }
+                                            )
+                                            isExporting = false
+                                            showExportDialog = false
+                                            bridge.showToast(res.message)
+                                            if (res.success && res.updatedDeck != null) {
+                                                currentDeck = res.updatedDeck
+                                                onDeckUpdated(res.updatedDeck)
+                                            }
+                                        }
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("1. Stitched Study Pack (Recommended)", color = Color(0xFF00E676), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        "Merges all clips into 1 MP4 in Movies/OmniReels and re-links this TikTok deck so you can safely Nuke the 4GB movie.",
+                                        color = Color(0xFF8B949E),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+
+                            // Mode 2: Individual Named Clips
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF0D1117),
+                                border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        player.pause()
+                                        isExporting = true
+                                        exportProgressFraction = 0f
+                                        exportProgressText = "Starting clip export..."
+                                        exportJob = scope.launch {
+                                            val res = StudyClipExporter.exportIndividualNamedClips(
+                                                context = context,
+                                                deck = currentDeck,
+                                                momentsToExport = exportPool,
+                                                onProgress = { cur, tot, phrase ->
+                                                    exportProgressFraction = cur.toFloat() / tot.coerceAtLeast(1)
+                                                    exportProgressText = "Saving $cur/$tot: $phrase"
+                                                }
+                                            )
+                                            isExporting = false
+                                            showExportDialog = false
+                                            bridge.showToast(res.message)
+                                        }
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("2. Separate Named MP4 Clips", color = Color(0xFF58A6FF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        "Saves each moment as its own named MP4 (e.g. 01_bite_the_bullet.mp4) inside Movies/OmniReels for easy sharing.",
+                                        color = Color(0xFF8B949E),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = {
+                        if (isExporting) {
+                            exportJob?.cancel()
+                            isExporting = false
+                        }
+                        showExportDialog = false
+                    }) {
+                        Text(if (isExporting) "Cancel Export" else "Close", color = Color(0xFF8B949E))
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReelRailButton(
+    iconText: String,
+    label: String,
+    isActive: Boolean,
+    activeColor: Color = Color(0xFF00E676),
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (isActive) activeColor.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, if (isActive) activeColor else Color.White.copy(alpha = 0.25f)),
+            modifier = Modifier.size(42.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = iconText,
+                    color = if (isActive) activeColor else Color.White,
+                    fontSize = if (iconText.length > 2) 11.sp else 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = if (isActive) activeColor else Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+private fun buildHighlightedSubtitle(fullLine: String, targetPhrase: String): AnnotatedString {
+    if (targetPhrase.isBlank()) return AnnotatedString(fullLine)
+    val startIdx = fullLine.indexOf(targetPhrase, ignoreCase = true)
+    if (startIdx < 0) return AnnotatedString(fullLine)
+    val endIdx = (startIdx + targetPhrase.length).coerceAtMost(fullLine.length)
+    return buildAnnotatedString {
+        append(fullLine.substring(0, startIdx))
+        withStyle(
+            SpanStyle(
+                color = Color(0xFF00E676),
+                fontWeight = FontWeight.Bold,
+                background = Color(0x3300E676)
+            )
+        ) {
+            append(fullLine.substring(startIdx, endIdx))
+        }
+        append(fullLine.substring(endIdx))
+    }
+}
