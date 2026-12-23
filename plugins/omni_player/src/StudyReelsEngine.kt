@@ -24,7 +24,14 @@ import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
+data class StudyTermEntry(
+    val phrase: String,
+    val category: String = "Idiom",
+    val meaning: String,
+    val nuance: String = ""
+)
 
 data class StudyMoment(
     val id: String = UUID.randomUUID().toString(),
@@ -38,8 +45,31 @@ data class StudyMoment(
     val sceneNuance: String = "",
     val category: String = "Idiom",
     val mastered: Boolean = false,
-    val starred: Boolean = false
-)
+    val starred: Boolean = false,
+    val terms: List<StudyTermEntry> = emptyList()
+) {
+    val effectiveTerms: List<StudyTermEntry>
+        get() = if (terms.isNotEmpty()) {
+            terms
+        } else {
+            listOf(
+                StudyTermEntry(
+                    phrase = targetPhrase,
+                    category = category,
+                    meaning = meaning,
+                    nuance = sceneNuance
+                )
+            )
+        }
+
+    fun resolveClipStart(deck: StudyReelDeck): Long {
+        return if (deck.isExportedBundle) clipStartMs else (startMs - deck.padBeforeMs).coerceAtLeast(0L)
+    }
+
+    fun resolveClipEnd(deck: StudyReelDeck): Long {
+        return if (deck.isExportedBundle) clipEndMs else (endMs + deck.padAfterMs).coerceAtLeast(startMs + 600L)
+    }
+}
 
 data class StudyReelDeck(
     val id: String = "reel_${System.currentTimeMillis()}",
@@ -50,11 +80,15 @@ data class StudyReelDeck(
     val isExportedBundle: Boolean = false,
     val exportedFileName: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    val lastMomentId: String? = null,
+    val padBeforeMs: Long = 350L,
+    val padAfterMs: Long = 450L,
     val moments: List<StudyMoment> = emptyList()
 )
 
 object StudyReelStore {
     private const val DIR_NAME = "study_reels"
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private fun dir(context: Context): File {
         val d = File(context.filesDir, DIR_NAME)
@@ -62,10 +96,26 @@ object StudyReelStore {
         return d
     }
 
+    fun saveDeckAsync(context: Context, deck: StudyReelDeck) {
+        val appCtx = context.applicationContext ?: context
+        ioExecutor.execute {
+            saveDeck(appCtx, deck)
+        }
+    }
+
     fun saveDeck(context: Context, deck: StudyReelDeck) {
         try {
             val arr = JSONArray()
             deck.moments.forEach { m ->
+                val termsArr = JSONArray()
+                m.terms.forEach { t ->
+                    termsArr.put(JSONObject().apply {
+                        put("phrase", t.phrase)
+                        put("category", t.category)
+                        put("meaning", t.meaning)
+                        put("nuance", t.nuance)
+                    })
+                }
                 arr.put(JSONObject().apply {
                     put("id", m.id)
                     put("startMs", m.startMs)
@@ -79,6 +129,7 @@ object StudyReelStore {
                     put("category", m.category)
                     put("mastered", m.mastered)
                     put("starred", m.starred)
+                    if (m.terms.isNotEmpty()) put("items", termsArr)
                 })
             }
             val root = JSONObject().apply {
@@ -90,10 +141,22 @@ object StudyReelStore {
                 put("isExportedBundle", deck.isExportedBundle)
                 put("exportedFileName", deck.exportedFileName ?: "")
                 put("createdAt", deck.createdAt)
+                put("lastMomentId", deck.lastMomentId ?: "")
+                put("padBeforeMs", deck.padBeforeMs)
+                put("padAfterMs", deck.padAfterMs)
                 put("moments", arr)
             }
             File(dir(context), "${deck.id}.json").writeText(root.toString(2), Charsets.UTF_8)
         } catch (_: Exception) {}
+    }
+
+    fun getDeckById(context: Context, deckId: String): StudyReelDeck? {
+        return try {
+            val f = File(dir(context), "${deckId}.json")
+            if (f.exists()) parseDeckFile(f) else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun getAllDecks(context: Context): List<StudyReelDeck> {
@@ -124,7 +187,26 @@ object StudyReelStore {
             val arr = json.optJSONArray("moments") ?: JSONArray()
             val moments = mutableListOf<StudyMoment>()
             for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
+                val o = arr.optJSONObject(i) ?: continue
+                val termsArr = o.optJSONArray("items")
+                val parsedTerms = mutableListOf<StudyTermEntry>()
+                if (termsArr != null) {
+                    for (j in 0 until termsArr.length()) {
+                        val tObj = termsArr.optJSONObject(j) ?: continue
+                        val p = tObj.optString("phrase", "").trim()
+                        val m = tObj.optString("meaning", "").trim()
+                        if (p.isNotEmpty() || m.isNotEmpty()) {
+                            parsedTerms.add(
+                                StudyTermEntry(
+                                    phrase = p.ifEmpty { "Full Line" },
+                                    category = tObj.optString("category", "Idiom"),
+                                    meaning = m,
+                                    nuance = tObj.optString("nuance", "")
+                                )
+                            )
+                        }
+                    }
+                }
                 moments.add(
                     StudyMoment(
                         id = o.optString("id", UUID.randomUUID().toString()),
@@ -138,7 +220,8 @@ object StudyReelStore {
                         sceneNuance = o.optString("sceneNuance", ""),
                         category = o.optString("category", "Idiom"),
                         mastered = o.optBoolean("mastered", false),
-                        starred = o.optBoolean("starred", false)
+                        starred = o.optBoolean("starred", false),
+                        terms = parsedTerms
                     )
                 )
             }
@@ -151,6 +234,9 @@ object StudyReelStore {
                 isExportedBundle = json.optBoolean("isExportedBundle", false),
                 exportedFileName = json.optString("exportedFileName", "").takeIf { it.isNotEmpty() },
                 createdAt = json.optLong("createdAt", file.lastModified()),
+                lastMomentId = json.optString("lastMomentId", "").takeIf { it.isNotEmpty() },
+                padBeforeMs = json.optLong("padBeforeMs", 350L),
+                padAfterMs = json.optLong("padAfterMs", 450L),
                 moments = moments
             )
         } catch (_: Exception) {
@@ -158,29 +244,29 @@ object StudyReelStore {
         }
     }
 }
-
 object StudyPromptBuilder {
-
     const val STUDY_SYSTEM_INSTRUCTION = """You are an elite C1/C2 English coach curating movie clips for an intermediate-advanced (B2/B+) learner.
 Your job: scan the timestamped movie transcript and extract ONLY the genuinely valuable lines worth turning into short study clips.
 
 STRICT FILTERING RULES:
 1. SKIP all basic everyday conversation, greetings, simple commands, filler, or words a B2 speaker already knows easily.
-2. EXTRACT ONLY: sharp idioms, phrasal verbs, authentic street/modern slang, cultural sayings, clever wordplay/double-meanings, and uncommon or vivid vocabulary.
-3. For profanity, harsh slang, or adult dialogue: explain the exact real-world meaning bluntly and plainly without euphemisms or lecturing.
-4. Keep "meaning" crisp (1-2 short sentences) and "nuance" to 1 short sentence explaining how/why the character uses it here.
+2. EXTRACT ONLY: sharp idioms, phrasal verbs, authentic street/modern slang, cultural sayings, clever wordplay/sarcasm, and uncommon or vivid vocabulary.
+3. MULTI-WORD & FULL-SENTENCE RULE:
+   - If a line contains MULTIPLE good words/idioms (e.g. two rare words in one sentence), include ALL of them inside the "items" array!
+   - If the ENTIRE sentence is an idiom, sarcasm, or tricky phrasing that needs explaining as a whole, set "phrase" to "FULL SENTENCE" (or the whole expression) and explain the full sentence meaning.
+4. For profanity, harsh slang, or adult dialogue: explain the exact real-world meaning bluntly and plainly without euphemisms or lecturing.
+5. CRITICAL JSON RULE: Inside string values ("line", "meaning", "nuance"), ALWAYS use single quotes ('...') instead of double quotes ("...") or escape them as \", so the JSON stays strictly valid.
 
 OUTPUT FORMAT:
 Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each object MUST have:
 - "start": exact start timestamp from the line (e.g. "00:14:22.1" or "14:22.1")
 - "end": exact end timestamp from the line
 - "line": the exact subtitle text
-- "phrase": the specific idiom, slang, or target word inside that line
-- "category": one of "Idiom", "Slang", "Phrasal Verb", "Vocab", "Saying"
-- "meaning": blunt, plain English meaning
-- "nuance": short note on tone/usage in this scene
-5. CRITICAL JSON RULE: Inside string values ("line", "meaning", "nuance"), ALWAYS use single quotes ('...') instead of double quotes ("...") or escape them as \", so the JSON stays strictly valid."""
-
+- "items": array of 1 or more objects for this line, each with:
+  - "phrase": specific idiom/word inside "line", OR "FULL SENTENCE" if explaining the whole line
+  - "category": one of "Idiom", "Slang", "Phrasal Verb", "Vocab", "Saying", "Full Line"
+  - "meaning": blunt, plain English meaning (1-2 short sentences)
+  - "nuance": short note on tone/usage in this scene"""
     fun buildFocusedInstruction(focusMode: String): String {
         val extra = when (focusMode) {
             "SLANG_IDIOMS" -> "\nEXTRA FILTER: Focus heavily on idioms, phrasal verbs, and spoken street slang; skip formal textbook vocabulary."
@@ -265,13 +351,12 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
     fun parseAiMomentsJson(
         rawInput: String,
         sourceCues: List<SubtitleCue> = emptyList(),
-        padBeforeMs: Long = 1200L,
-        padAfterMs: Long = 1300L
+        padBeforeMs: Long = 350L,
+        padAfterMs: Long = 450L
     ): Pair<List<StudyMoment>, String?> {
         var text = rawInput.trim()
         if (text.isEmpty()) return Pair(emptyList(), "Paste or generate JSON first.")
 
-        // Strip markdown fences and normalize smart quotes that break strict parsers
         text = text.replace(Regex("```json\\s*", RegexOption.IGNORE_CASE), "")
             .replace("```", "")
             .replace('“', '"')
@@ -289,20 +374,7 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
             val strictMoments = mutableListOf<StudyMoment>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                buildStudyMoment(
-                    startRaw = obj.optString("start", obj.optString("startTime", "")),
-                    startMsDirect = obj.optLong("startMs", -1L).takeIf { it >= 0L },
-                    endRaw = obj.optString("end", obj.optString("endTime", "")),
-                    endMsDirect = obj.optLong("endMs", -1L).takeIf { it >= 0L },
-                    line = obj.optString("line", obj.optString("subtitle", obj.optString("text", ""))),
-                    phrase = obj.optString("phrase", obj.optString("target", obj.optString("word", ""))),
-                    meaning = obj.optString("meaning", obj.optString("definition", "")),
-                    nuance = obj.optString("nuance", obj.optString("context", "")),
-                    category = obj.optString("category", obj.optString("type", "Idiom")),
-                    sourceCues = sourceCues,
-                    padBeforeMs = padBeforeMs,
-                    padAfterMs = padAfterMs
-                )?.let { strictMoments.add(it) }
+                buildFromJsonObject(obj, sourceCues, padBeforeMs, padAfterMs)?.let { strictMoments.add(it) }
             }
             if (strictMoments.isNotEmpty()) {
                 return Pair(strictMoments.sortedBy { it.startMs }, null)
@@ -311,8 +383,53 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
             // Fall through to self-healing parser below
         }
 
-        // Pass 2: Self-healing object-by-object parser (rescues unescaped inner quotes)
+        // Pass 2: Self-healing object-by-object parser
         return parseResilientMoments(flattened, sourceCues, padBeforeMs, padAfterMs)
+    }
+
+    private fun buildFromJsonObject(
+        obj: JSONObject,
+        sourceCues: List<SubtitleCue>,
+        padBeforeMs: Long,
+        padAfterMs: Long
+    ): StudyMoment? {
+        val itemsArr = obj.optJSONArray("items") ?: obj.optJSONArray("terms") ?: obj.optJSONArray("highlights")
+        val parsedTerms = mutableListOf<StudyTermEntry>()
+        if (itemsArr != null) {
+            for (j in 0 until itemsArr.length()) {
+                val tObj = itemsArr.optJSONObject(j) ?: continue
+                val tPhrase = tObj.optString("phrase", tObj.optString("target", tObj.optString("word", ""))).trim()
+                val tMeaning = tObj.optString("meaning", tObj.optString("definition", "")).trim()
+                val tNuance = tObj.optString("nuance", tObj.optString("context", "")).trim()
+                val tCat = tObj.optString("category", tObj.optString("type", "Idiom")).trim().ifEmpty { "Idiom" }
+                if (tPhrase.isNotEmpty() || tMeaning.isNotEmpty()) {
+                    parsedTerms.add(
+                        StudyTermEntry(
+                            phrase = tPhrase.ifEmpty { "Full Line" },
+                            category = tCat,
+                            meaning = tMeaning.ifEmpty { "No definition provided." },
+                            nuance = tNuance
+                        )
+                    )
+                }
+            }
+        }
+
+        return buildStudyMoment(
+            startRaw = obj.optString("start", obj.optString("startTime", "")),
+            startMsDirect = obj.optLong("startMs", -1L).takeIf { it >= 0L },
+            endRaw = obj.optString("end", obj.optString("endTime", "")),
+            endMsDirect = obj.optLong("endMs", -1L).takeIf { it >= 0L },
+            line = obj.optString("line", obj.optString("subtitle", obj.optString("text", ""))),
+            phrase = obj.optString("phrase", obj.optString("target", obj.optString("word", ""))),
+            meaning = obj.optString("meaning", obj.optString("definition", "")),
+            nuance = obj.optString("nuance", obj.optString("context", "")),
+            category = obj.optString("category", obj.optString("type", "Idiom")),
+            terms = parsedTerms,
+            sourceCues = sourceCues,
+            padBeforeMs = padBeforeMs,
+            padAfterMs = padAfterMs
+        )
     }
 
     private fun parseResilientMoments(
@@ -329,51 +446,29 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
             return Pair(emptyList(), "JSON array is empty.")
         }
 
-        val rawBlocks = inner.split(Regex("\\}\\s*,\\s*\\{"))
-        val knownKeys = "start|startTime|startMs|end|endTime|endMs|line|subtitle|text|phrase|target|word|category|type|meaning|definition|nuance|context"
+        // Split top-level moment objects without splitting inside nested "items": [ {..}, {..} ]
+        val rawBlocks = splitTopLevelObjects(inner)
+        val knownKeys = "start|startTime|startMs|end|endTime|endMs|line|subtitle|text|phrase|target|word|category|type|meaning|definition|nuance|context|items|terms|highlights"
         val moments = mutableListOf<StudyMoment>()
 
-        for (rawBlock in rawBlocks) {
-            val block = buildString {
-                val trimmed = rawBlock.trim()
-                if (!trimmed.startsWith("{")) append("{ ")
-                append(trimmed)
-                if (!trimmed.endsWith("}")) append(" }")
-            }
-
-            // Try strict JSONObject for this single item first
+        for (block in rawBlocks) {
             val strictParsed = try {
-                val obj = JSONObject(block)
-                buildStudyMoment(
-                    startRaw = obj.optString("start", obj.optString("startTime", "")),
-                    startMsDirect = obj.optLong("startMs", -1L).takeIf { it >= 0L },
-                    endRaw = obj.optString("end", obj.optString("endTime", "")),
-                    endMsDirect = obj.optLong("endMs", -1L).takeIf { it >= 0L },
-                    line = obj.optString("line", obj.optString("subtitle", obj.optString("text", ""))),
-                    phrase = obj.optString("phrase", obj.optString("target", obj.optString("word", ""))),
-                    meaning = obj.optString("meaning", obj.optString("definition", "")),
-                    nuance = obj.optString("nuance", obj.optString("context", "")),
-                    category = obj.optString("category", obj.optString("type", "Idiom")),
-                    sourceCues = sourceCues,
-                    padBeforeMs = padBeforeMs,
-                    padAfterMs = padAfterMs
-                )
+                buildFromJsonObject(JSONObject(block), sourceCues, padBeforeMs, padAfterMs)
             } catch (_: Exception) {
                 null
             }
-
             if (strictParsed != null) {
                 moments.add(strictParsed)
                 continue
             }
 
-            fun extractStr(vararg keys: String): String {
+            fun extractStr(target: String, vararg keys: String): String {
                 for (key in keys) {
                     val rx = Regex(
-                        "\"$key\"\\s*:\\s*\"([\\s\\S]*?)\"(?=\\s*,\\s*\"(?:$knownKeys)\"\\s*:|\\s*\\})",
+                        "\"$key\"\\s*:\\s*\"([\\s\\S]*?)\"(?=\\s*,\\s*\"(?:$knownKeys)\"\\s*:|\\s*\\}|\\s*\\])",
                         RegexOption.IGNORE_CASE
                     )
-                    val m = rx.find(block)
+                    val m = rx.find(target)
                     if (m != null) {
                         return m.groupValues[1]
                             .replace("\\\"", "\"")
@@ -384,25 +479,49 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
                 return ""
             }
 
-            fun extractLong(vararg keys: String): Long? {
+            fun extractLong(target: String, vararg keys: String): Long? {
                 for (key in keys) {
                     val rx = Regex("\"$key\"\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
-                    val m = rx.find(block)
+                    val m = rx.find(target)
                     if (m != null) return m.groupValues[1].toLongOrNull()
                 }
                 return null
             }
 
+            // Extract nested items array if present
+            val parsedTerms = mutableListOf<StudyTermEntry>()
+            val itemsMatch = Regex("\"(?:items|terms|highlights)\"\\s*:\\s*\\[([\\s\\S]*?)\\]", RegexOption.IGNORE_CASE).find(block)
+            if (itemsMatch != null) {
+                val subBlocks = splitTopLevelObjects(itemsMatch.groupValues[1])
+                for (sb in subBlocks) {
+                    val tp = extractStr(sb, "phrase", "target", "word")
+                    val tm = extractStr(sb, "meaning", "definition")
+                    val tn = extractStr(sb, "nuance", "context")
+                    val tc = extractStr(sb, "category", "type").ifEmpty { "Idiom" }
+                    if (tp.isNotEmpty() || tm.isNotEmpty()) {
+                        parsedTerms.add(
+                            StudyTermEntry(
+                                phrase = tp.ifEmpty { "Full Line" },
+                                category = tc,
+                                meaning = tm.ifEmpty { "No definition provided." },
+                                nuance = tn
+                            )
+                        )
+                    }
+                }
+            }
+
             buildStudyMoment(
-                startRaw = extractStr("start", "startTime"),
-                startMsDirect = extractLong("startMs"),
-                endRaw = extractStr("end", "endTime"),
-                endMsDirect = extractLong("endMs"),
-                line = extractStr("line", "subtitle", "text"),
-                phrase = extractStr("phrase", "target", "word"),
-                meaning = extractStr("meaning", "definition"),
-                nuance = extractStr("nuance", "context"),
-                category = extractStr("category", "type").ifEmpty { "Idiom" },
+                startRaw = extractStr(block, "start", "startTime"),
+                startMsDirect = extractLong(block, "startMs"),
+                endRaw = extractStr(block, "end", "endTime"),
+                endMsDirect = extractLong(block, "endMs"),
+                line = extractStr(block, "line", "subtitle", "text"),
+                phrase = extractStr(block, "phrase", "target", "word"),
+                meaning = extractStr(block, "meaning", "definition"),
+                nuance = extractStr(block, "nuance", "context"),
+                category = extractStr(block, "category", "type").ifEmpty { "Idiom" },
+                terms = parsedTerms,
                 sourceCues = sourceCues,
                 padBeforeMs = padBeforeMs,
                 padAfterMs = padAfterMs
@@ -416,6 +535,59 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
         }
     }
 
+    private fun splitTopLevelObjects(rawInner: String): List<String> {
+        val result = mutableListOf<String>()
+        var depth = 0
+        var inQuotes = false
+        var escaped = false
+        var startIdx = -1
+
+        for (i in rawInner.indices) {
+            val c = rawInner[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (c == '\\') {
+                escaped = true
+                continue
+            }
+            if (c == '"') {
+                inQuotes = !inQuotes
+                continue
+            }
+            if (!inQuotes) {
+                if (c == '{') {
+                    if (depth == 0) startIdx = i
+                    depth++
+                } else if (c == '}') {
+                    depth--
+                    if (depth == 0 && startIdx >= 0) {
+                        result.add(rawInner.substring(startIdx, i + 1))
+                        startIdx = -1
+                    }
+                }
+            }
+        }
+        // Fallback if unescaped quotes threw off depth tracking
+        if (result.isEmpty()) {
+            val fallback = rawInner.split(Regex("\\}\\s*,\\s*\\{"))
+            for (rawBlock in fallback) {
+                val t = rawBlock.trim()
+                if (t.isNotEmpty()) {
+                    result.add(
+                        buildString {
+                            if (!t.startsWith("{")) append("{ ")
+                            append(t)
+                            if (!t.endsWith("}")) append(" }")
+                        }
+                    )
+                }
+            }
+        }
+        return result
+    }
+
     private fun buildStudyMoment(
         startRaw: String,
         startMsDirect: Long?,
@@ -426,13 +598,14 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
         meaning: String,
         nuance: String,
         category: String,
+        terms: List<StudyTermEntry> = emptyList(),
         sourceCues: List<SubtitleCue>,
         padBeforeMs: Long,
         padAfterMs: Long
     ): StudyMoment? {
         val cleanLine = line.trim()
         val cleanPhrase = phrase.trim()
-        if (cleanLine.isEmpty() && cleanPhrase.isEmpty()) return null
+        if (cleanLine.isEmpty() && cleanPhrase.isEmpty() && terms.isEmpty()) return null
 
         var startMs = parseTimestampMs(startRaw) ?: startMsDirect
         var endMs = parseTimestampMs(endRaw) ?: endMsDirect
@@ -454,19 +627,40 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
         val clipStart = (startMs - padBeforeMs).coerceAtLeast(0L)
         val clipEnd = safeEnd + padAfterMs
 
+        val resolvedPhrase = if (terms.isNotEmpty()) {
+            terms.joinToString(" • ") { it.phrase }
+        } else {
+            cleanPhrase.ifEmpty { cleanLine.take(36) }
+        }
+        val resolvedMeaning = if (terms.isNotEmpty()) {
+            terms.joinToString("\n") { "${it.phrase}: ${it.meaning}" }
+        } else {
+            meaning.trim().ifEmpty { "No definition provided." }
+        }
+        val resolvedNuance = if (terms.isNotEmpty()) {
+            terms.firstOrNull { it.nuance.isNotBlank() }?.nuance ?: nuance.trim()
+        } else {
+            nuance.trim()
+        }
+        val resolvedCat = if (terms.isNotEmpty()) {
+            terms.first().category
+        } else {
+            category.trim().ifEmpty { "Idiom" }
+        }
+
         return StudyMoment(
             startMs = startMs,
             endMs = safeEnd,
             clipStartMs = clipStart,
             clipEndMs = clipEnd,
-            subtitleText = cleanLine.ifEmpty { cleanPhrase },
-            targetPhrase = cleanPhrase.ifEmpty { cleanLine.take(36) },
-            meaning = meaning.trim().ifEmpty { "No definition provided." },
-            sceneNuance = nuance.trim(),
-            category = category.trim().ifEmpty { "Idiom" }
+            subtitleText = cleanLine.ifEmpty { resolvedPhrase },
+            targetPhrase = resolvedPhrase,
+            meaning = resolvedMeaning,
+            sceneNuance = resolvedNuance,
+            category = resolvedCat,
+            terms = terms
         )
     }
-
     private fun extractJsonArray(raw: String): String? {
         if (raw.startsWith("{")) {
             try {
