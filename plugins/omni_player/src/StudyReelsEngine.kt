@@ -178,7 +178,8 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
 - "phrase": the specific idiom, slang, or target word inside that line
 - "category": one of "Idiom", "Slang", "Phrasal Verb", "Vocab", "Saying"
 - "meaning": blunt, plain English meaning
-- "nuance": short note on tone/usage in this scene"""
+- "nuance": short note on tone/usage in this scene
+5. CRITICAL JSON RULE: Inside string values ("line", "meaning", "nuance"), ALWAYS use single quotes ('...') instead of double quotes ("...") or escape them as \", so the JSON stays strictly valid."""
 
     fun buildFocusedInstruction(focusMode: String): String {
         val extra = when (focusMode) {
@@ -261,7 +262,6 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
             null
         }
     }
-
     fun parseAiMomentsJson(
         rawInput: String,
         sourceCues: List<SubtitleCue> = emptyList(),
@@ -271,78 +271,203 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
         var text = rawInput.trim()
         if (text.isEmpty()) return Pair(emptyList(), "Paste or generate JSON first.")
 
-        // Strip markdown fences if present
+        // Strip markdown fences and normalize smart quotes that break strict parsers
         text = text.replace(Regex("```json\\s*", RegexOption.IGNORE_CASE), "")
             .replace("```", "")
+            .replace('“', '"')
+            .replace('”', '"')
             .trim()
 
         val arrayCandidate = extractJsonArray(text)
-        if (arrayCandidate == null) {
-            return Pair(emptyList(), "Could not find a JSON array [...] in the response.")
-        }
+            ?: return Pair(emptyList(), "Could not find a JSON array [...] in the response.")
 
-        val moments = mutableListOf<StudyMoment>()
-        return try {
-            val arr = JSONArray(arrayCandidate)
+        val flattened = arrayCandidate.replace(Regex("\\s*\\r?\\n\\s*"), " ")
+
+        // Pass 1: Standard strict JSONArray parse
+        try {
+            val arr = JSONArray(flattened)
+            val strictMoments = mutableListOf<StudyMoment>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val line = obj.optString("line", obj.optString("subtitle", obj.optString("text", ""))).trim()
-                val phrase = obj.optString("phrase", obj.optString("target", obj.optString("word", ""))).trim()
-                val meaning = obj.optString("meaning", obj.optString("definition", "")).trim()
-                val nuance = obj.optString("nuance", obj.optString("context", "")).trim()
-                val category = obj.optString("category", obj.optString("type", "Idiom")).trim().ifEmpty { "Idiom" }
+                buildStudyMoment(
+                    startRaw = obj.optString("start", obj.optString("startTime", "")),
+                    startMsDirect = obj.optLong("startMs", -1L).takeIf { it >= 0L },
+                    endRaw = obj.optString("end", obj.optString("endTime", "")),
+                    endMsDirect = obj.optLong("endMs", -1L).takeIf { it >= 0L },
+                    line = obj.optString("line", obj.optString("subtitle", obj.optString("text", ""))),
+                    phrase = obj.optString("phrase", obj.optString("target", obj.optString("word", ""))),
+                    meaning = obj.optString("meaning", obj.optString("definition", "")),
+                    nuance = obj.optString("nuance", obj.optString("context", "")),
+                    category = obj.optString("category", obj.optString("type", "Idiom")),
+                    sourceCues = sourceCues,
+                    padBeforeMs = padBeforeMs,
+                    padAfterMs = padAfterMs
+                )?.let { strictMoments.add(it) }
+            }
+            if (strictMoments.isNotEmpty()) {
+                return Pair(strictMoments.sortedBy { it.startMs }, null)
+            }
+        } catch (_: Exception) {
+            // Fall through to self-healing parser below
+        }
 
-                var startMs = parseTimestampMs(obj.optString("start", obj.optString("startTime", "")))
-                    ?: obj.optLong("startMs", -1L).takeIf { it >= 0L }
-                var endMs = parseTimestampMs(obj.optString("end", obj.optString("endTime", "")))
-                    ?: obj.optLong("endMs", -1L).takeIf { it >= 0L }
+        // Pass 2: Self-healing object-by-object parser (rescues unescaped inner quotes)
+        return parseResilientMoments(flattened, sourceCues, padBeforeMs, padAfterMs)
+    }
 
-                // Fallback: cross-match exact line against original SRT cues if timestamp missing
-                if ((startMs == null || endMs == null) && line.isNotEmpty() && sourceCues.isNotEmpty()) {
-                    val normTarget = line.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
-                    val matchedCue = sourceCues.firstOrNull { cue ->
-                        val normCue = cue.text.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
-                        normCue == normTarget || (normTarget.length > 8 && (normCue.contains(normTarget) || normTarget.contains(normCue)))
-                    }
-                    if (matchedCue != null) {
-                        if (startMs == null) startMs = matchedCue.startMs
-                        if (endMs == null) endMs = matchedCue.endMs
+    private fun parseResilientMoments(
+        flattenedArray: String,
+        sourceCues: List<SubtitleCue>,
+        padBeforeMs: Long,
+        padAfterMs: Long
+    ): Pair<List<StudyMoment>, String?> {
+        val inner = flattenedArray.trim()
+            .removePrefix("[")
+            .removeSuffix("]")
+            .trim()
+        if (inner.isEmpty()) {
+            return Pair(emptyList(), "JSON array is empty.")
+        }
+
+        val rawBlocks = inner.split(Regex("\\}\\s*,\\s*\\{"))
+        val knownKeys = "start|startTime|startMs|end|endTime|endMs|line|subtitle|text|phrase|target|word|category|type|meaning|definition|nuance|context"
+        val moments = mutableListOf<StudyMoment>()
+
+        for (rawBlock in rawBlocks) {
+            val block = buildString {
+                val trimmed = rawBlock.trim()
+                if (!trimmed.startsWith("{")) append("{ ")
+                append(trimmed)
+                if (!trimmed.endsWith("}")) append(" }")
+            }
+
+            // Try strict JSONObject for this single item first
+            val strictParsed = try {
+                val obj = JSONObject(block)
+                buildStudyMoment(
+                    startRaw = obj.optString("start", obj.optString("startTime", "")),
+                    startMsDirect = obj.optLong("startMs", -1L).takeIf { it >= 0L },
+                    endRaw = obj.optString("end", obj.optString("endTime", "")),
+                    endMsDirect = obj.optLong("endMs", -1L).takeIf { it >= 0L },
+                    line = obj.optString("line", obj.optString("subtitle", obj.optString("text", ""))),
+                    phrase = obj.optString("phrase", obj.optString("target", obj.optString("word", ""))),
+                    meaning = obj.optString("meaning", obj.optString("definition", "")),
+                    nuance = obj.optString("nuance", obj.optString("context", "")),
+                    category = obj.optString("category", obj.optString("type", "Idiom")),
+                    sourceCues = sourceCues,
+                    padBeforeMs = padBeforeMs,
+                    padAfterMs = padAfterMs
+                )
+            } catch (_: Exception) {
+                null
+            }
+
+            if (strictParsed != null) {
+                moments.add(strictParsed)
+                continue
+            }
+
+            fun extractStr(vararg keys: String): String {
+                for (key in keys) {
+                    val rx = Regex(
+                        "\"$key\"\\s*:\\s*\"([\\s\\S]*?)\"(?=\\s*,\\s*\"(?:$knownKeys)\"\\s*:|\\s*\\})",
+                        RegexOption.IGNORE_CASE
+                    )
+                    val m = rx.find(block)
+                    if (m != null) {
+                        return m.groupValues[1]
+                            .replace("\\\"", "\"")
+                            .replace("\\n", " ")
+                            .trim()
                     }
                 }
-
-                if (startMs == null) continue
-                val safeEnd = (endMs ?: (startMs + 3500L)).coerceAtLeast(startMs + 1000L)
-                val clipStart = (startMs - padBeforeMs).coerceAtLeast(0L)
-                val clipEnd = safeEnd + padAfterMs
-
-                if (line.isEmpty() && phrase.isEmpty()) continue
-
-                moments.add(
-                    StudyMoment(
-                        startMs = startMs,
-                        endMs = safeEnd,
-                        clipStartMs = clipStart,
-                        clipEndMs = clipEnd,
-                        subtitleText = line.ifEmpty { phrase },
-                        targetPhrase = phrase.ifEmpty { line.take(36) },
-                        meaning = meaning.ifEmpty { "No definition provided." },
-                        sceneNuance = nuance,
-                        category = category
-                    )
-                )
+                return ""
             }
-            if (moments.isEmpty()) {
-                Pair(emptyList(), "JSON parsed, but no valid moments with timestamps were found.")
-            } else {
-                Pair(moments.sortedBy { it.startMs }, null)
+
+            fun extractLong(vararg keys: String): Long? {
+                for (key in keys) {
+                    val rx = Regex("\"$key\"\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+                    val m = rx.find(block)
+                    if (m != null) return m.groupValues[1].toLongOrNull()
+                }
+                return null
             }
-        } catch (e: Exception) {
-            Pair(emptyList(), "Invalid JSON syntax: ${e.message}")
+
+            buildStudyMoment(
+                startRaw = extractStr("start", "startTime"),
+                startMsDirect = extractLong("startMs"),
+                endRaw = extractStr("end", "endTime"),
+                endMsDirect = extractLong("endMs"),
+                line = extractStr("line", "subtitle", "text"),
+                phrase = extractStr("phrase", "target", "word"),
+                meaning = extractStr("meaning", "definition"),
+                nuance = extractStr("nuance", "context"),
+                category = extractStr("category", "type").ifEmpty { "Idiom" },
+                sourceCues = sourceCues,
+                padBeforeMs = padBeforeMs,
+                padAfterMs = padAfterMs
+            )?.let { moments.add(it) }
+        }
+
+        return if (moments.isEmpty()) {
+            Pair(emptyList(), "Could not parse any valid clips from the pasted JSON.")
+        } else {
+            Pair(moments.sortedBy { it.startMs }, null)
         }
     }
 
+    private fun buildStudyMoment(
+        startRaw: String,
+        startMsDirect: Long?,
+        endRaw: String,
+        endMsDirect: Long?,
+        line: String,
+        phrase: String,
+        meaning: String,
+        nuance: String,
+        category: String,
+        sourceCues: List<SubtitleCue>,
+        padBeforeMs: Long,
+        padAfterMs: Long
+    ): StudyMoment? {
+        val cleanLine = line.trim()
+        val cleanPhrase = phrase.trim()
+        if (cleanLine.isEmpty() && cleanPhrase.isEmpty()) return null
+
+        var startMs = parseTimestampMs(startRaw) ?: startMsDirect
+        var endMs = parseTimestampMs(endRaw) ?: endMsDirect
+
+        if ((startMs == null || endMs == null) && cleanLine.isNotEmpty() && sourceCues.isNotEmpty()) {
+            val normTarget = cleanLine.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+            val matchedCue = sourceCues.firstOrNull { cue ->
+                val normCue = cue.text.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+                normCue == normTarget || (normTarget.length > 8 && (normCue.contains(normTarget) || normTarget.contains(normCue)))
+            }
+            if (matchedCue != null) {
+                if (startMs == null) startMs = matchedCue.startMs
+                if (endMs == null) endMs = matchedCue.endMs
+            }
+        }
+
+        if (startMs == null) return null
+        val safeEnd = (endMs ?: (startMs + 3500L)).coerceAtLeast(startMs + 1000L)
+        val clipStart = (startMs - padBeforeMs).coerceAtLeast(0L)
+        val clipEnd = safeEnd + padAfterMs
+
+        return StudyMoment(
+            startMs = startMs,
+            endMs = safeEnd,
+            clipStartMs = clipStart,
+            clipEndMs = clipEnd,
+            subtitleText = cleanLine.ifEmpty { cleanPhrase },
+            targetPhrase = cleanPhrase.ifEmpty { cleanLine.take(36) },
+            meaning = meaning.trim().ifEmpty { "No definition provided." },
+            sceneNuance = nuance.trim(),
+            category = category.trim().ifEmpty { "Idiom" }
+        )
+    }
+
     private fun extractJsonArray(raw: String): String? {
-        // Check if wrapped in {"moments": [...]} or similar object
         if (raw.startsWith("{")) {
             try {
                 val obj = JSONObject(raw)
@@ -362,7 +487,6 @@ Return ONLY a valid JSON array (no markdown commentary outside the JSON). Each o
         return null
     }
 }
-
 object StudyAiExtractor {
     suspend fun extractViaBridge(
         context: Context,
