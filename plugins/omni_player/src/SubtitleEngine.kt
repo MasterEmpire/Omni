@@ -242,6 +242,59 @@ object GroqAiService {
         """.trimIndent()
         queryGroq(context, prompt)
     }
+    private val studyHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun extractStudyJson(
+        context: Context,
+        systemPrompt: String,
+        userPrompt: String
+    ): String = withContext(Dispatchers.IO) {
+        val apiKey = getApiKey(context) ?: throw IllegalStateException("Groq API key not set.")
+        val root = JSONObject().apply {
+            put("model", MODEL_NAME)
+            put("temperature", 0.2)
+            put("max_tokens", 4096)
+
+            val messages = org.json.JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                })
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", userPrompt)
+                })
+            }
+            put("messages", messages)
+        }
+
+        val body = root.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder()
+            .url(GROQ_ENDPOINT)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Content-Type", "application/json")
+            .post(body)
+            .build()
+
+        val resp = studyHttpClient.newCall(req).execute()
+        val respBody = resp.body?.string() ?: ""
+        if (!resp.isSuccessful) {
+            val errorMsg = try {
+                JSONObject(respBody).optJSONObject("error")?.optString("message")
+            } catch (_: Exception) { null }
+            throw IllegalStateException(errorMsg ?: "Groq Error (HTTP ${resp.code})")
+        }
+        val json = JSONObject(respBody)
+        val choices = json.optJSONArray("choices")
+        if (choices != null && choices.length() > 0) {
+            choices.getJSONObject(0).getJSONObject("message").getString("content").trim()
+        } else {
+            "[]"
+        }
+    }
 
     private fun queryGroq(context: Context, userPrompt: String): String {
         val apiKey = getApiKey(context) ?: throw IllegalStateException("Groq API key not set. Please enter your key.")
