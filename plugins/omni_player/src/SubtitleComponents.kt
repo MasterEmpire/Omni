@@ -100,6 +100,7 @@ fun SubtitleHubSheet(
     onOpenStyle: () -> Unit,
     onOpenDelay: () -> Unit,
     onTriggerAutoSync: () -> Unit = {},
+    onOpenStudyReels: () -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
     onStateChanged: () -> Unit = {},
     onClose: () -> Unit
@@ -272,6 +273,35 @@ fun SubtitleHubSheet(
                     }
                 }
                 Text("›", color = Color(0xFF00E676), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            // English Study Reels Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onOpenStudyReels() }
+                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🎬", fontSize = 16.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "English Study Reels (TikTok)",
+                            color = Color(0xFF58A6FF),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Extract idioms & vocab into swipeable study clips",
+                            color = Color(0xFF8B949E),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                Text("›", color = Color(0xFF58A6FF), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 6.dp))
 
