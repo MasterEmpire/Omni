@@ -443,196 +443,18 @@ class OmniPlayerPlugin : PluginEntry() {
         var activeStudyReelDeck by remember { mutableStateOf<StudyReelDeck?>(null) }
         var isStudyReelOpen by remember { mutableStateOf(false) }
         val mainScope = rememberCoroutineScope()
-
-        fun saveCurrentVideoState(vid: VideoItem?) {
-            if (vid == null || activeLoadedVideoId != vid.id) return
-            PlaybackHistoryManager.saveVideoState(
-                context = context,
-                videoId = vid.id.toString(),
-                positionMs = player.currentPosition,
-                subtitleName = subtitleState.currentSubtitleName,
-                rawSrtText = subtitleState.rawSrtContent,
-                delaySec = subtitleState.delaySec,
-                yFraction = subtitleState.yFraction,
-                isEnabled = subtitleState.isEnabled
-            )
-        }
-
-        fun stopAndClearPlayback() {
-            saveCurrentVideoState(currentPlayingVideo)
-            player.pause()
-            player.stop()
-            player.clearMediaItems()
-            isPlaying = false
-            isBackgroundAudioEnabled = false
-            isPlayerFullScreen = false
-            bridge.stopMediaPlayback()
-            currentPlayingVideo = null
-        }
-
-        fun toggleBackgroundAudio() {
-            val vid = currentPlayingVideo ?: return
-            if (!isBackgroundAudioEnabled) {
-                isBackgroundAudioEnabled = true
-                bridge.startMediaPlayback(vid.name, "Omni Background Player", player.isPlaying) { playState ->
-                    if (playState) player.play() else player.pause()
-                }
-                bridge.showToast("Background audio enabled")
-            } else {
-                isBackgroundAudioEnabled = false
-                bridge.stopMediaPlayback()
-                bridge.showToast("Background audio disabled")
+        var isStudyReelsFolderOpen by remember { mutableStateOf(false) }
+        var returnToReelDeckId by remember { mutableStateOf<String?>(null) }
+        fun returnBackToSavedReel() {
+            val reelId = returnToReelDeckId ?: return
+            returnToReelDeckId = null
+            stopAndClearPlayback()
+            val reloaded = StudyReelStore.getDeckById(context, reelId)
+            if (reloaded != null) {
+                activeStudyReelDeck = reloaded
+                isStudyReelOpen = true
             }
-        }
-
-        // Load media only when the active video changes
-        LaunchedEffect(currentPlayingVideo?.id) {
-            val vid = currentPlayingVideo ?: return@LaunchedEffect
-            activeLoadedVideoId = null
-            subtitleState.clearSubtitle()
-            val savedState = PlaybackHistoryManager.getSavedState(context, vid.id.toString())
-            if (savedState != null) {
-                subtitleState.delaySec = savedState.optDouble("delaySec", 0.0).toFloat()
-                subtitleState.yFraction = savedState.optDouble("yFraction", 0.08).toFloat()
-                subtitleState.isEnabled = savedState.optBoolean("isEnabled", true)
-            }
-            val cachedSub = PlaybackHistoryManager.getSavedSubtitle(context, vid.id.toString())
-            if (cachedSub != null) {
-                subtitleState.loadSrtText(cachedSub.second, cachedSub.first)
-            } else if (vid.path.isNotEmpty()) {
-                val sidecar = withContext(Dispatchers.IO) {
-                    try {
-                        val videoFile = File(vid.path)
-                        val parentDir = videoFile.parentFile
-                        val baseName = videoFile.nameWithoutExtension
-                        val match = parentDir?.listFiles()?.firstOrNull { f ->
-                            f.isFile &&
-                                (f.extension.equals("srt", true) || f.extension.equals("vtt", true)) &&
-                                f.nameWithoutExtension.equals(baseName, ignoreCase = true)
-                        }
-                        if (match != null && match.length() > 0) {
-                            Pair(match.name, match.readText(Charsets.UTF_8))
-                        } else null
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                if (sidecar != null) {
-                    subtitleState.loadSrtText(sidecar.second, sidecar.first)
-                    PlaybackHistoryManager.saveVideoState(
-                        context = context,
-                        videoId = vid.id.toString(),
-                        positionMs = savedState?.optLong("positionMs", 0L) ?: 0L,
-                        subtitleName = sidecar.first,
-                        rawSrtText = sidecar.second,
-                        delaySec = subtitleState.delaySec,
-                        yFraction = subtitleState.yFraction,
-                        isEnabled = subtitleState.isEnabled
-                    )
-                    bridge.showToast("Auto-loaded: ${sidecar.first}")
-                }
-            }
-
-            totalDuration = vid.durationMs.coerceAtLeast(1L)
-            val resumeMs = savedState?.optLong("positionMs", 0L) ?: 0L
-            currentPos = resumeMs
-            player.setMediaItem(MediaItem.fromUri(vid.uri), resumeMs)
-            player.prepare()
-            player.play()
-            isPlaying = true
-            activeLoadedVideoId = vid.id
-
-            if (isBackgroundAudioEnabled) {
-                bridge.updateMediaPlayback(vid.name, "Omni Background Player", true)
-            }
-        }
-
-                val lifecycleOwner = LocalLifecycleOwner.current
-        DisposableEffect(lifecycleOwner, isBackgroundAudioEnabled) {
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
-                    if (!isBackgroundAudioEnabled && player.isPlaying) {
-                        player.pause()
-                        saveCurrentVideoState(currentPlayingVideo)
-                    }
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-            }
-        }
-// Track Timeline Progress across fullscreen & background mini-player
-        LaunchedEffect(player, currentPlayingVideo?.id, isPlaying) {
-            while (isActive && currentPlayingVideo != null) {
-                if (player.isPlaying) {
-                    currentPos = player.currentPosition
-                    if (player.duration > 0) totalDuration = player.duration
-                }
-                delay(200)
-            }
-        }
-
-        DisposableEffect(player) {
-            val listener = object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    isPlaying = playing
-                    if (isBackgroundAudioEnabled) {
-                        bridge.updateMediaPlayback(
-                            currentPlayingVideo?.name ?: "Omni Player",
-                            "Omni Background Player",
-                            playing
-                        )
-                    }
-                    if (!playing) {
-                        saveCurrentVideoState(currentPlayingVideo)
-                    }
-                }
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_READY && player.duration > 0) {
-                        totalDuration = player.duration
-                    } else if (playbackState == Player.STATE_ENDED) {
-                        val finishedVid = currentPlayingVideo
-                        if (finishedVid != null) {
-                            if (activeLoadedVideoId == finishedVid.id) {
-                                PlaybackHistoryManager.saveVideoState(
-                                    context = context,
-                                    videoId = finishedVid.id.toString(),
-                                    positionMs = 0L,
-                                    subtitleName = subtitleState.currentSubtitleName,
-                                    rawSrtText = subtitleState.rawSrtContent,
-                                    delaySec = subtitleState.delaySec,
-                                    yFraction = subtitleState.yFraction,
-                                    isEnabled = subtitleState.isEnabled
-                                )
-                            }
-                            libraryRefreshTick++
-                            val wasManualSeekToEnd = System.currentTimeMillis() < suppressAutoNextUntilMs
-                            if (wasManualSeekToEnd) {
-                                player.pause()
-                            } else if (isAutoPlayNextEnabled) {
-                                val curIdx = videoQueue.indexOfFirst { it.id == finishedVid.id }
-                                if (curIdx >= 0 && curIdx < videoQueue.lastIndex) {
-                                    val nextVid = videoQueue[curIdx + 1]
-                                    activeLoadedVideoId = null
-                                    subtitleState.clearSubtitle()
-                                    currentPlayingVideo = nextVid
-                                    bridge.showToast("Up Next: ${nextVid.name}")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            player.addListener(listener)
-            onDispose {
-                saveCurrentVideoState(currentPlayingVideo)
-                bridge.stopMediaPlayback()
-                bridge.setImmersiveMode(false)
-                bridge.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
-                player.removeListener(listener)
-                player.release()
-            }
+            libraryRefreshTick++
         }
 
         if (isStudyReelOpen && activeStudyReelDeck != null) {
@@ -645,6 +467,7 @@ class OmniPlayerPlugin : PluginEntry() {
                     libraryRefreshTick++
                 },
                 onJumpToMovie = { targetVideoId, targetPath, targetUriStr, seekMs ->
+                    returnToReelDeckId = activeStudyReelDeck?.id
                     isStudyReelOpen = false
                     mainScope.launch {
                         val matched = VideoRepository.getAllVideos(context).firstOrNull {
@@ -671,6 +494,7 @@ class OmniPlayerPlugin : PluginEntry() {
                             delay(350L)
                             player.seekTo(seekMs.coerceAtLeast(0L))
                         } else {
+                            returnToReelDeckId = null
                             bridge.showToast("Original movie no longer exists on device")
                         }
                     }
@@ -678,6 +502,19 @@ class OmniPlayerPlugin : PluginEntry() {
                 onClose = {
                     isStudyReelOpen = false
                     libraryRefreshTick++
+                }
+            )
+        } else if (isStudyReelsFolderOpen) {
+            StudyReelsLibraryScreen(
+                context = context,
+                refreshKey = libraryRefreshTick,
+                onBack = {
+                    isStudyReelsFolderOpen = false
+                    libraryRefreshTick++
+                },
+                onOpenDeck = { deck ->
+                    activeStudyReelDeck = deck
+                    isStudyReelOpen = true
                 }
             )
         } else if (isPlayerFullScreen && currentPlayingVideo != null) {
@@ -715,13 +552,22 @@ class OmniPlayerPlugin : PluginEntry() {
                 onClosePlayer = {
                     bridge.setImmersiveMode(false)
                     bridge.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
-                    if (isBackgroundAudioEnabled) {
+                    if (returnToReelDeckId != null) {
+                        returnBackToSavedReel()
+                    } else if (isBackgroundAudioEnabled) {
                         saveCurrentVideoState(currentPlayingVideo)
                         isPlayerFullScreen = false
+                        libraryRefreshTick++
                     } else {
                         stopAndClearPlayback()
+                        libraryRefreshTick++
                     }
-                    libraryRefreshTick++
+                },
+                canReturnToStudyReel = returnToReelDeckId != null,
+                onReturnToStudyReel = {
+                    bridge.setImmersiveMode(false)
+                    bridge.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+                    returnBackToSavedReel()
                 },
                 onSelectVideo = { nextVideo ->
                     saveCurrentVideoState(currentPlayingVideo)
@@ -781,13 +627,8 @@ class OmniPlayerPlugin : PluginEntry() {
                                 isPlayerFullScreen = true
                             }
 ,
-                            onOpenStudyReel = { deck ->
-                                if (currentPlayingVideo != null) {
-                                    saveCurrentVideoState(currentPlayingVideo)
-                                    player.pause()
-                                }
-                                activeStudyReelDeck = deck
-                                isStudyReelOpen = true
+                            onOpenStudyReelsFolder = {
+                                isStudyReelsFolderOpen = true
                             }
                         )
                     }
@@ -952,7 +793,7 @@ class OmniPlayerPlugin : PluginEntry() {
         refreshKey: Int = 0,
         onOpenFolder: (VideoFolder) -> Unit,
         onPlayRecent: (VideoItem, List<VideoItem>) -> Unit = { _, _ -> },
-        onOpenStudyReel: (StudyReelDeck) -> Unit = {}
+        onOpenStudyReelsFolder: () -> Unit = {}
     ) {
         var folders by remember { mutableStateOf<List<VideoFolder>>(emptyList()) }
         var allVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
@@ -1067,80 +908,63 @@ class OmniPlayerPlugin : PluginEntry() {
                 ) {
                     if (studyReels.isNotEmpty()) {
                         item {
-                            Column(modifier = Modifier.padding(bottom = 8.dp)) {
-                                Text(
-                                    text = "ENGLISH STUDY REELS (TIKTOK)",
-                                    color = Color(0xFF58A6FF),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp,
-                                    modifier = Modifier.padding(bottom = 8.dp)
-                                )
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                            val totalClips = studyReels.sumOf { it.moments.size }
+                            val totalMastered = studyReels.sumOf { d -> d.moments.count { it.mastered } }
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF111A24)),
+                                border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenStudyReelsFolder() }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    items(studyReels, key = { it.id }) { deck ->
-                                        Card(
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color(0xFF11151D)),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (deck.isExportedBundle) Color(0xFF00E676).copy(alpha = 0.45f)
-                                                else Color(0xFF58A6FF).copy(alpha = 0.35f)
-                                            ),
-                                            modifier = Modifier
-                                                .width(185.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable { onOpenStudyReel(deck) }
-                                        ) {
-                                            Column(modifier = Modifier.padding(10.dp)) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(4.dp),
-                                                        color = if (deck.isExportedBundle) Color(0xFF00E676).copy(alpha = 0.16f) else Color(0xFF58A6FF).copy(alpha = 0.16f)
-                                                    ) {
-                                                        Text(
-                                                            text = if (deck.isExportedBundle) "EXPORTED" else "${deck.moments.size} CLIPS",
-                                                            color = if (deck.isExportedBundle) Color(0xFF00E676) else Color(0xFF58A6FF),
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                    Icon(
-                                                        Icons.Default.Close,
-                                                        contentDescription = "Delete Reel",
-                                                        tint = Color(0xFF8B949E),
-                                                        modifier = Modifier
-                                                            .size(16.dp)
-                                                            .clickable {
-                                                                StudyReelStore.deleteDeck(context, deck.id)
-                                                                studyReels = studyReels.filterNot { it.id == deck.id }
-                                                            }
-                                                    )
-                                                }
-                                                Spacer(Modifier.height(6.dp))
-                                                Text(
-                                                    text = deck.title,
-                                                    color = Color.White,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Spacer(Modifier.height(2.dp))
-                                                Text(
-                                                    text = "${deck.moments.size} moments • ${deck.moments.count { it.mastered }} done",
-                                                    color = Color(0xFF8B949E),
-                                                    fontSize = 10.sp
-                                                )
-                                            }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFF58A6FF).copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.35f)),
+                                        modifier = Modifier.size(46.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("🎬", fontSize = 22.sp)
                                         }
+                                    }
+
+                                    Spacer(Modifier.width(14.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Study Reels (TikTok)",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = "${studyReels.size} movies  •  $totalClips clips  •  $totalMastered done",
+                                            color = Color(0xFF58A6FF),
+                                            fontSize = 12.sp
+                                        )
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF58A6FF).copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = "${studyReels.size}",
+                                            color = Color(0xFF58A6FF),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1617,7 +1441,9 @@ class OmniPlayerPlugin : PluginEntry() {
         onSeekTo: (Long) -> Unit,
         onClosePlayer: () -> Unit,
         onSelectVideo: (VideoItem) -> Unit,
-        onOpenStudyReel: (StudyReelDeck) -> Unit = {}
+        onOpenStudyReel: (StudyReelDeck) -> Unit = {},
+        canReturnToStudyReel: Boolean = false,
+        onReturnToStudyReel: () -> Unit = {}
     ) {
         var showControls by remember { mutableStateOf(true) }
         var isLocked by remember { mutableStateOf(false) }
@@ -2720,6 +2546,24 @@ DisposableEffect(hostActivity) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(start = 12.dp, top = 4.dp)
                             ) {
+                                if (canReturnToStudyReel) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF00E676).copy(alpha = 0.22f),
+                                        border = BorderStroke(1.dp, Color(0xFF00E676)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onReturnToStudyReel() }
+                                    ) {
+                                        Text(
+                                            text = "← Reel",
+                                            color = Color(0xFF00E676),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
                                 val isRotationLocked = rotationStep == 1 || rotationStep == 2
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
