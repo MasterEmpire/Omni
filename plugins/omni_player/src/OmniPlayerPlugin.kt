@@ -519,25 +519,7 @@ class OmniPlayerPlugin : PluginEntry() {
             bridge.showToast(label)
         }
 
-        fun skipToNextInQueue() {
-            if (videoQueue.isEmpty()) return
-            val curIdx = videoQueue.indexOfFirst { it.id == currentPlayingVideo?.id }
-            val nextVid = if (playbackOrderMode == "SHUFFLE" && videoQueue.size > 1) {
-                val candidates = videoQueue.indices.filter { it != curIdx }
-                videoQueue[candidates.random()]
-            } else {
-                val nextIdx = if (curIdx >= 0 && curIdx < videoQueue.lastIndex) curIdx + 1 else 0
-                videoQueue[nextIdx]
-            }
-            saveCurrentVideoState(currentPlayingVideo)
-            activeLoadedVideoId = null
-            subtitleState.clearSubtitle()
-            currentPlayingVideo = nextVid
-            if (isBackgroundAudioEnabled) {
-                bridge.updateMediaPlayback(nextVid.name, "Omni Background Player", true)
-            }
-        }
-        fun saveCurrentVideoState(vid: VideoItem?) {
+                fun saveCurrentVideoState(vid: VideoItem?) {
             if (vid == null || activeLoadedVideoId != vid.id) return
             PlaybackHistoryManager.saveVideoState(
                 context = context,
@@ -575,6 +557,24 @@ class OmniPlayerPlugin : PluginEntry() {
                 isBackgroundAudioEnabled = false
                 bridge.stopMediaPlayback()
                 bridge.showToast("Background audio disabled")
+            }
+        }
+        fun skipToNextInQueue() {
+            if (videoQueue.isEmpty()) return
+            val curIdx = videoQueue.indexOfFirst { it.id == currentPlayingVideo?.id }
+            val nextVid = if (playbackOrderMode == "SHUFFLE" && videoQueue.size > 1) {
+                val candidates = videoQueue.indices.filter { it != curIdx }
+                videoQueue[candidates.random()]
+            } else {
+                val nextIdx = if (curIdx >= 0 && curIdx < videoQueue.lastIndex) curIdx + 1 else 0
+                videoQueue[nextIdx]
+            }
+            saveCurrentVideoState(currentPlayingVideo)
+            activeLoadedVideoId = null
+            subtitleState.clearSubtitle()
+            currentPlayingVideo = nextVid
+            if (isBackgroundAudioEnabled) {
+                bridge.updateMediaPlayback(nextVid.name, "Omni Background Player", true)
             }
         }
 
