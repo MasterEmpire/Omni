@@ -47,6 +47,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -445,6 +447,7 @@ class OmniPlayerPlugin : PluginEntry() {
         val mainScope = rememberCoroutineScope()
         var isStudyReelsFolderOpen by remember { mutableStateOf(false) }
         var returnToReelDeckId by remember { mutableStateOf<String?>(null) }
+        var pendingJumpSeekMs by remember { mutableStateOf<Long?>(null) }
         fun saveCurrentVideoState(vid: VideoItem?) {
             if (vid == null || activeLoadedVideoId != vid.id) return
             PlaybackHistoryManager.saveVideoState(
@@ -535,7 +538,8 @@ class OmniPlayerPlugin : PluginEntry() {
             }
 
             totalDuration = vid.durationMs.coerceAtLeast(1L)
-            val resumeMs = savedState?.optLong("positionMs", 0L) ?: 0L
+            val resumeMs = pendingJumpSeekMs?.also { pendingJumpSeekMs = null }
+                ?: (savedState?.optLong("positionMs", 0L) ?: 0L)
             currentPos = resumeMs
             player.setMediaItem(MediaItem.fromUri(vid.uri), resumeMs)
             player.prepare()
@@ -679,11 +683,17 @@ class OmniPlayerPlugin : PluginEntry() {
                             } else null
                         }
                         if (matched != null) {
+                            val targetSeek = seekMs.coerceAtLeast(0L)
                             videoQueue = listOf(matched)
-                            currentPlayingVideo = matched
-                            isPlayerFullScreen = true
-                            delay(350L)
-                            player.seekTo(seekMs.coerceAtLeast(0L))
+                            if (currentPlayingVideo?.id == matched.id) {
+                                isPlayerFullScreen = true
+                                player.seekTo(targetSeek)
+                                player.play()
+                            } else {
+                                pendingJumpSeekMs = targetSeek
+                                currentPlayingVideo = matched
+                                isPlayerFullScreen = true
+                            }
                         } else {
                             returnToReelDeckId = null
                             bridge.showToast("Original movie no longer exists on device")
@@ -2733,9 +2743,12 @@ DisposableEffect(hostActivity) {
 
                             // Sub-Header Frosted Quick Pills
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(start = 12.dp, top = 4.dp)
                             ) {
                                 if (canReturnToStudyReel) {
                                     Surface(
