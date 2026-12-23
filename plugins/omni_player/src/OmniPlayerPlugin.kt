@@ -440,6 +440,9 @@ class OmniPlayerPlugin : PluginEntry() {
         var libraryRefreshTick by remember { mutableIntStateOf(0) }
         var activeLoadedVideoId by remember { mutableStateOf<Long?>(null) }
         var suppressAutoNextUntilMs by remember { mutableLongStateOf(0L) }
+        var activeStudyReelDeck by remember { mutableStateOf<StudyReelDeck?>(null) }
+        var isStudyReelOpen by remember { mutableStateOf(false) }
+        val mainScope = rememberCoroutineScope()
 
         fun saveCurrentVideoState(vid: VideoItem?) {
             if (vid == null || activeLoadedVideoId != vid.id) return
@@ -632,7 +635,52 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
 
-        if (isPlayerFullScreen && currentPlayingVideo != null) {
+        if (isStudyReelOpen && activeStudyReelDeck != null) {
+            StudyReelsFeedScreen(
+                context = context,
+                bridge = bridge,
+                deck = activeStudyReelDeck!!,
+                onDeckUpdated = { updated ->
+                    activeStudyReelDeck = updated
+                    libraryRefreshTick++
+                },
+                onJumpToMovie = { targetVideoId, targetPath, targetUriStr, seekMs ->
+                    isStudyReelOpen = false
+                    mainScope.launch {
+                        val matched = VideoRepository.getAllVideos(context).firstOrNull {
+                            it.id == targetVideoId || (targetPath.isNotEmpty() && it.path == targetPath)
+                        } ?: run {
+                            val parsedUri = runCatching { Uri.parse(targetUriStr) }.getOrNull()
+                            if (parsedUri != null) {
+                                VideoItem(
+                                    id = targetVideoId,
+                                    name = activeStudyReelDeck?.title ?: "Movie",
+                                    path = targetPath,
+                                    uri = parsedUri,
+                                    durationMs = 0L,
+                                    sizeBytes = 0L,
+                                    dateModified = 0L,
+                                    folderName = "OmniReels"
+                                )
+                            } else null
+                        }
+                        if (matched != null) {
+                            videoQueue = listOf(matched)
+                            currentPlayingVideo = matched
+                            isPlayerFullScreen = true
+                            delay(350L)
+                            player.seekTo(seekMs.coerceAtLeast(0L))
+                        } else {
+                            bridge.showToast("Original movie no longer exists on device")
+                        }
+                    }
+                },
+                onClose = {
+                    isStudyReelOpen = false
+                    libraryRefreshTick++
+                }
+            )
+        } else if (isPlayerFullScreen && currentPlayingVideo != null) {
             XPlayerCinemaScreen(
                 context = context,
                 bridge = bridge,
@@ -680,6 +728,16 @@ class OmniPlayerPlugin : PluginEntry() {
                     currentPlayingVideo = nextVideo
                     libraryRefreshTick++
                 }
+,
+                onOpenStudyReel = { deck ->
+                    saveCurrentVideoState(currentPlayingVideo)
+                    player.pause()
+                    bridge.setImmersiveMode(false)
+                    bridge.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+                    activeStudyReelDeck = deck
+                    isStudyReelOpen = true
+                    libraryRefreshTick++
+                }
             )
         } else {
             Column(
@@ -721,6 +779,15 @@ class OmniPlayerPlugin : PluginEntry() {
                                     currentPlayingVideo = video
                                 }
                                 isPlayerFullScreen = true
+                            }
+,
+                            onOpenStudyReel = { deck ->
+                                if (currentPlayingVideo != null) {
+                                    saveCurrentVideoState(currentPlayingVideo)
+                                    player.pause()
+                                }
+                                activeStudyReelDeck = deck
+                                isStudyReelOpen = true
                             }
                         )
                     }
@@ -884,11 +951,13 @@ class OmniPlayerPlugin : PluginEntry() {
         bridge: HostBridge,
         refreshKey: Int = 0,
         onOpenFolder: (VideoFolder) -> Unit,
-        onPlayRecent: (VideoItem, List<VideoItem>) -> Unit = { _, _ -> }
+        onPlayRecent: (VideoItem, List<VideoItem>) -> Unit = { _, _ -> },
+        onOpenStudyReel: (StudyReelDeck) -> Unit = {}
     ) {
         var folders by remember { mutableStateOf<List<VideoFolder>>(emptyList()) }
         var allVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
         var historyMap by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+        var studyReels by remember { mutableStateOf<List<StudyReelDeck>>(emptyList()) }
         var isLoading by remember { mutableStateOf(true) }
         val scope = rememberCoroutineScope()
 
@@ -909,9 +978,13 @@ class OmniPlayerPlugin : PluginEntry() {
                         )
                     }.sortedByDescending { it.videoCount }
                 }
+                val loadedReels = withContext(Dispatchers.IO) {
+                    StudyReelStore.getAllDecks(context)
+                }
                 allVideos = loadedVideos
                 folders = loadedFolders
                 historyMap = PlaybackHistoryManager.getAllHistory(context)
+                studyReels = loadedReels
                 isLoading = false
             }
         }
@@ -978,7 +1051,7 @@ class OmniPlayerPlugin : PluginEntry() {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Color(0xFF00E676), strokeWidth = 2.dp)
                 }
-            } else if (folders.isEmpty()) {
+            } else if (folders.isEmpty() && studyReels.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CineFolderIcon(tint = Color(0xFF484F58), modifier = Modifier.size(48.dp))
@@ -992,6 +1065,87 @@ class OmniPlayerPlugin : PluginEntry() {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (studyReels.isNotEmpty()) {
+                        item {
+                            Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                                Text(
+                                    text = "ENGLISH STUDY REELS (TIKTOK)",
+                                    color = Color(0xFF58A6FF),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(studyReels, key = { it.id }) { deck ->
+                                        Card(
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFF11151D)),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (deck.isExportedBundle) Color(0xFF00E676).copy(alpha = 0.45f)
+                                                else Color(0xFF58A6FF).copy(alpha = 0.35f)
+                                            ),
+                                            modifier = Modifier
+                                                .width(185.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onOpenStudyReel(deck) }
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = if (deck.isExportedBundle) Color(0xFF00E676).copy(alpha = 0.16f) else Color(0xFF58A6FF).copy(alpha = 0.16f)
+                                                    ) {
+                                                        Text(
+                                                            text = if (deck.isExportedBundle) "EXPORTED" else "${deck.moments.size} CLIPS",
+                                                            color = if (deck.isExportedBundle) Color(0xFF00E676) else Color(0xFF58A6FF),
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                    Icon(
+                                                        Icons.Default.Close,
+                                                        contentDescription = "Delete Reel",
+                                                        tint = Color(0xFF8B949E),
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clickable {
+                                                                StudyReelStore.deleteDeck(context, deck.id)
+                                                                studyReels = studyReels.filterNot { it.id == deck.id }
+                                                            }
+                                                    )
+                                                }
+                                                Spacer(Modifier.height(6.dp))
+                                                Text(
+                                                    text = deck.title,
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = "${deck.moments.size} moments • ${deck.moments.count { it.mastered }} done",
+                                                    color = Color(0xFF8B949E),
+                                                    fontSize = 10.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (recentVideos.isNotEmpty()) {
                         item {
                             Column(modifier = Modifier.padding(bottom = 8.dp)) {
@@ -1462,7 +1616,8 @@ class OmniPlayerPlugin : PluginEntry() {
         onToggleBackgroundAudio: () -> Unit,
         onSeekTo: (Long) -> Unit,
         onClosePlayer: () -> Unit,
-        onSelectVideo: (VideoItem) -> Unit
+        onSelectVideo: (VideoItem) -> Unit,
+        onOpenStudyReel: (StudyReelDeck) -> Unit = {}
     ) {
         var showControls by remember { mutableStateOf(true) }
         var isLocked by remember { mutableStateOf(false) }
@@ -2696,6 +2851,25 @@ DisposableEffect(hostActivity) {
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (subtitleState.cues.isNotEmpty()) Color(0xFF58A6FF).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.6f),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (subtitleState.cues.isNotEmpty()) Color(0xFF58A6FF) else Color.White.copy(alpha = 0.2f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { activeSubtitleModal = "STUDY_EXTRACT" }
+                                ) {
+                                    Text(
+                                        text = "Reels",
+                                        color = if (subtitleState.cues.isNotEmpty()) Color(0xFF58A6FF) else Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -3124,6 +3298,9 @@ DisposableEffect(hostActivity) {
                             activeSubtitleModal = null
                             triggerAiAutoSync()
                         },
+                        onOpenStudyReels = {
+                            activeSubtitleModal = "STUDY_EXTRACT"
+                        },
                         onOpenAiSettings = {
                             activeSubtitleModal = "GROQ_KEY"
                         },
@@ -3154,6 +3331,23 @@ DisposableEffect(hostActivity) {
                     AudioAndTracksDialog(
                         player = player,
                         onDismiss = { activeSubtitleModal = null }
+                    )
+                }
+                "STUDY_EXTRACT" -> {
+                    StudyExtractorSheet(
+                        context = context,
+                        bridge = bridge,
+                        video = video,
+                        cues = subtitleState.cues,
+                        onDeckCreated = { deck ->
+                            activeSubtitleModal = null
+                            onOpenStudyReel(deck)
+                        },
+                        onOpenExistingDeck = { deck ->
+                            activeSubtitleModal = null
+                            onOpenStudyReel(deck)
+                        },
+                        onClose = { activeSubtitleModal = null }
                     )
                 }
                 "SETTINGS" -> {
