@@ -445,6 +445,197 @@ class OmniPlayerPlugin : PluginEntry() {
         val mainScope = rememberCoroutineScope()
         var isStudyReelsFolderOpen by remember { mutableStateOf(false) }
         var returnToReelDeckId by remember { mutableStateOf<String?>(null) }
+        fun saveCurrentVideoState(vid: VideoItem?) {
+            if (vid == null || activeLoadedVideoId != vid.id) return
+            PlaybackHistoryManager.saveVideoState(
+                context = context,
+                videoId = vid.id.toString(),
+                positionMs = player.currentPosition,
+                subtitleName = subtitleState.currentSubtitleName,
+                rawSrtText = subtitleState.rawSrtContent,
+                delaySec = subtitleState.delaySec,
+                yFraction = subtitleState.yFraction,
+                isEnabled = subtitleState.isEnabled
+            )
+        }
+
+        fun stopAndClearPlayback() {
+            saveCurrentVideoState(currentPlayingVideo)
+            player.pause()
+            player.stop()
+            player.clearMediaItems()
+            isPlaying = false
+            isBackgroundAudioEnabled = false
+            isPlayerFullScreen = false
+            bridge.stopMediaPlayback()
+            currentPlayingVideo = null
+        }
+
+        fun toggleBackgroundAudio() {
+            val vid = currentPlayingVideo ?: return
+            if (!isBackgroundAudioEnabled) {
+                isBackgroundAudioEnabled = true
+                bridge.startMediaPlayback(vid.name, "Omni Background Player", player.isPlaying) { playState ->
+                    if (playState) player.play() else player.pause()
+                }
+                bridge.showToast("Background audio enabled")
+            } else {
+                isBackgroundAudioEnabled = false
+                bridge.stopMediaPlayback()
+                bridge.showToast("Background audio disabled")
+            }
+        }
+
+        // Load media only when the active video changes
+        LaunchedEffect(currentPlayingVideo?.id) {
+            val vid = currentPlayingVideo ?: return@LaunchedEffect
+            activeLoadedVideoId = null
+            subtitleState.clearSubtitle()
+            val savedState = PlaybackHistoryManager.getSavedState(context, vid.id.toString())
+            if (savedState != null) {
+                subtitleState.delaySec = savedState.optDouble("delaySec", 0.0).toFloat()
+                subtitleState.yFraction = savedState.optDouble("yFraction", 0.08).toFloat()
+                subtitleState.isEnabled = savedState.optBoolean("isEnabled", true)
+            }
+            val cachedSub = PlaybackHistoryManager.getSavedSubtitle(context, vid.id.toString())
+            if (cachedSub != null) {
+                subtitleState.loadSrtText(cachedSub.second, cachedSub.first)
+            } else if (vid.path.isNotEmpty()) {
+                val sidecar = withContext(Dispatchers.IO) {
+                    try {
+                        val videoFile = File(vid.path)
+                        val parentDir = videoFile.parentFile
+                        val baseName = videoFile.nameWithoutExtension
+                        val match = parentDir?.listFiles()?.firstOrNull { f ->
+                            f.isFile &&
+                                (f.extension.equals("srt", true) || f.extension.equals("vtt", true)) &&
+                                f.nameWithoutExtension.equals(baseName, ignoreCase = true)
+                        }
+                        if (match != null && match.length() > 0) {
+                            Pair(match.name, match.readText(Charsets.UTF_8))
+                        } else null
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (sidecar != null) {
+                    subtitleState.loadSrtText(sidecar.second, sidecar.first)
+                    PlaybackHistoryManager.saveVideoState(
+                        context = context,
+                        videoId = vid.id.toString(),
+                        positionMs = savedState?.optLong("positionMs", 0L) ?: 0L,
+                        subtitleName = sidecar.first,
+                        rawSrtText = sidecar.second,
+                        delaySec = subtitleState.delaySec,
+                        yFraction = subtitleState.yFraction,
+                        isEnabled = subtitleState.isEnabled
+                    )
+                    bridge.showToast("Auto-loaded: ${sidecar.first}")
+                }
+            }
+
+            totalDuration = vid.durationMs.coerceAtLeast(1L)
+            val resumeMs = savedState?.optLong("positionMs", 0L) ?: 0L
+            currentPos = resumeMs
+            player.setMediaItem(MediaItem.fromUri(vid.uri), resumeMs)
+            player.prepare()
+            player.play()
+            isPlaying = true
+            activeLoadedVideoId = vid.id
+
+            if (isBackgroundAudioEnabled) {
+                bridge.updateMediaPlayback(vid.name, "Omni Background Player", true)
+            }
+        }
+
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner, isBackgroundAudioEnabled) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
+                    if (!isBackgroundAudioEnabled && player.isPlaying) {
+                        player.pause()
+                        saveCurrentVideoState(currentPlayingVideo)
+                    }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+
+        // Track Timeline Progress across fullscreen & background mini-player
+        LaunchedEffect(player, currentPlayingVideo?.id, isPlaying) {
+            while (isActive && currentPlayingVideo != null) {
+                if (player.isPlaying) {
+                    currentPos = player.currentPosition
+                    if (player.duration > 0) totalDuration = player.duration
+                }
+                delay(200)
+            }
+        }
+
+        DisposableEffect(player) {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                    if (isBackgroundAudioEnabled) {
+                        bridge.updateMediaPlayback(
+                            currentPlayingVideo?.name ?: "Omni Player",
+                            "Omni Background Player",
+                            playing
+                        )
+                    }
+                    if (!playing) {
+                        saveCurrentVideoState(currentPlayingVideo)
+                    }
+                }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY && player.duration > 0) {
+                        totalDuration = player.duration
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        val finishedVid = currentPlayingVideo
+                        if (finishedVid != null) {
+                            if (activeLoadedVideoId == finishedVid.id) {
+                                PlaybackHistoryManager.saveVideoState(
+                                    context = context,
+                                    videoId = finishedVid.id.toString(),
+                                    positionMs = 0L,
+                                    subtitleName = subtitleState.currentSubtitleName,
+                                    rawSrtText = subtitleState.rawSrtContent,
+                                    delaySec = subtitleState.delaySec,
+                                    yFraction = subtitleState.yFraction,
+                                    isEnabled = subtitleState.isEnabled
+                                )
+                            }
+                            libraryRefreshTick++
+                            val wasManualSeekToEnd = System.currentTimeMillis() < suppressAutoNextUntilMs
+                            if (wasManualSeekToEnd) {
+                                player.pause()
+                            } else if (isAutoPlayNextEnabled) {
+                                val curIdx = videoQueue.indexOfFirst { it.id == finishedVid.id }
+                                if (curIdx >= 0 && curIdx < videoQueue.lastIndex) {
+                                    val nextVid = videoQueue[curIdx + 1]
+                                    activeLoadedVideoId = null
+                                    subtitleState.clearSubtitle()
+                                    currentPlayingVideo = nextVid
+                                    bridge.showToast("Up Next: ${nextVid.name}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            player.addListener(listener)
+            onDispose {
+                saveCurrentVideoState(currentPlayingVideo)
+                bridge.stopMediaPlayback()
+                bridge.setImmersiveMode(false)
+                bridge.setScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+                player.removeListener(listener)
+                player.release()
+            }
+        }
         fun returnBackToSavedReel() {
             val reelId = returnToReelDeckId ?: return
             returnToReelDeckId = null
