@@ -752,8 +752,9 @@ object StudyClipExporter {
                 val aMime = aFmt?.getString(MediaFormat.KEY_MIME) ?: ""
                 val isAac = aMime.equals(MediaFormat.MIMETYPE_AUDIO_AAC, ignoreCase = true)
 
-                muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                val muxV = muxer.addTrack(vFmt)
+                val activeMuxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                muxer = activeMuxer
+                val muxV = activeMuxer.addTrack(vFmt)
                 var muxA = -1
                 var needTranscode = false
                 var sr = 48000
@@ -761,7 +762,7 @@ object StudyClipExporter {
 
                 if (aFmt != null) {
                     if (isAac) {
-                        muxA = runCatching { muxer.addTrack(aFmt) }.getOrDefault(-1)
+                        muxA = runCatching { activeMuxer.addTrack(aFmt) }.getOrDefault(-1)
                     } else {
                         sr = if (aFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) aFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 48000
                         ch = if (aFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) aFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2) else 2
@@ -773,12 +774,12 @@ object StudyClipExporter {
                         }
                         muxA = runCatching {
                             needTranscode = true
-                            muxer.addTrack(encFmt)
+                            activeMuxer.addTrack(encFmt)
                         }.getOrDefault(-1)
                     }
                 }
 
-                muxer.start()
+                activeMuxer.start()
 
                 val buf = ByteBuffer.allocateDirect(1024 * 1024)
                 val info = MediaCodec.BufferInfo()
@@ -802,7 +803,7 @@ object StudyClipExporter {
                     if (pts <= lastVPts) pts = lastVPts + 1L
                     lastVPts = pts
                     info.set(0, sz, pts, flags)
-                    muxer.writeSampleData(muxV, buf, info)
+                    activeMuxer.writeSampleData(muxV, buf, info)
                     if (st > actualEndUs) actualEndUs = st
                     if (!videoExtractor.advance()) break
                 }
@@ -824,7 +825,7 @@ object StudyClipExporter {
                             if (pts <= lastAPts) pts = lastAPts + 1L
                             lastAPts = pts
                             info.set(0, sz, pts, 0)
-                            muxer.writeSampleData(muxA, buf, info)
+                            activeMuxer.writeSampleData(muxA, buf, info)
                             if (!audioExtractor.advance()) break
                         }
                     } else if (aFmt != null) {
@@ -837,14 +838,14 @@ object StudyClipExporter {
                             lastAudioPtsUs = -1L,
                             targetSampleRate = sr,
                             targetChannels = ch,
-                            muxer = muxer,
+                            muxer = activeMuxer,
                             muxAudioTrack = muxA
                         )
                     }
                 }
 
-                runCatching { muxer.stop() }
-                runCatching { muxer.release() }
+                runCatching { activeMuxer.stop() }
+                runCatching { activeMuxer.release() }
                 muxer = null
 
                 if (tempFile.exists() && tempFile.length() > 1024L) {
