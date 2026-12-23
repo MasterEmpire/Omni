@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -118,13 +119,31 @@ fun StudyExtractorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 640.dp)
                 .align(Alignment.BottomCenter)
-                .background(Color(0xFF0B0E14), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .background(Color(0xFF0B0E14), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .navigationBarsPadding()
+                .imePadding()
                 .clickable(enabled = false) {}
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            // Header
+            // Sheet Drag Handle
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.22f))
+                )
+            }
+
+            // Pinned Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -148,309 +167,392 @@ fun StudyExtractorSheet(
                 }
             }
 
-            // Existing Reels for this Movie
-            if (existingDecks.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "SAVED REELS FOR THIS MOVIE",
-                    color = Color(0xFF8B949E),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                existingDecks.forEach { deck ->
+            Spacer(Modifier.height(10.dp))
+
+            // Scrollable Middle Content (Never clips the bottom CTA button)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                // Existing Reels for this Movie
+                if (existingDecks.isNotEmpty()) {
+                    Text(
+                        text = "SAVED REELS FOR THIS MOVIE",
+                        color = Color(0xFF8B949E),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    existingDecks.forEach { deck ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF00E676).copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color(0xFF00E676).copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onOpenExistingDeck(deck) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "▶  ${deck.title}",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${deck.moments.size} study clips • ${deck.moments.count { it.mastered }} mastered",
+                                        color = Color(0xFF00E676),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Text("OPEN ›", color = Color(0xFF00E676), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                if (cues.isEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF00E676).copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Color(0xFF00E676).copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onOpenExistingDeck(deck) }
+                        color = Color(0xFF161B22),
+                        border = BorderStroke(1.dp, Color(0xFFF85149).copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "▶  ${deck.title}",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${deck.moments.size} study clips • ${deck.moments.count { it.mastered }} mastered",
-                                    color = Color(0xFF00E676),
-                                    fontSize = 11.sp
-                                )
-                            }
-                            Text("OPEN ›", color = Color(0xFF00E676), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Text(
+                            text = "Load an .srt subtitle first (via CC button) so we have timestamps to extract.",
+                            color = Color(0xFFF85149),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            if (cues.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF161B22),
-                    border = BorderStroke(1.dp, Color(0xFFF85149).copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Load an .srt subtitle first (via CC button) so we have timestamps to extract.",
-                        color = Color(0xFFF85149),
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                return@Column
-            }
-
-            // Focus Filter Pills
-            Text("Learner Focus (B2 → C2)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf(
-                    "ALL" to "All Gems",
-                    "SLANG_IDIOMS" to "Slang & Idioms",
-                    "RARE_VOCAB" to "Rare Vocab"
-                ).forEach { (key, label) ->
-                    val sel = focusMode == key
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (sel) Color(0xFF00E676).copy(alpha = 0.2f) else Color(0xFF161B22),
-                        border = BorderStroke(1.dp, if (sel) Color(0xFF00E676) else Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { focusMode = key }
-                    ) {
-                        Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = label,
-                                color = if (sel) Color(0xFF00E676) else Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Mode Switcher: Copy/Paste vs Auto Bridge
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf(0 to "📋 Copy & Paste JSON", 1 to "⚡ Auto AI Extract").forEach { (idx, label) ->
-                    val sel = selectedTab == idx
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (sel) Color(0xFF58A6FF).copy(alpha = 0.2f) else Color(0xFF161B22),
-                        border = BorderStroke(1.dp, if (sel) Color(0xFF58A6FF) else Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !isExtracting) {
-                                selectedTab = idx
-                                errorMsg = null
-                            }
-                    ) {
-                        Box(modifier = Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = label,
-                                color = if (sel) Color(0xFF58A6FF) else Color(0xFF8B949E),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            if (selectedTab == 0) {
-                val compressedPreview = remember(cues) { StudyPromptBuilder.compressSrtForAi(cues) }
-                Text(
-                    text = "${cues.size} cues compressed (${compressedPreview.length / 1000} KB) — ready for Gemini, ChatGPT, or Claude.",
-                    color = Color(0xFF8B949E),
-                    fontSize = 11.sp
-                )
-                Spacer(Modifier.height(8.dp))
-
-                Button(
-                    onClick = {
-                        val bundle = StudyPromptBuilder.buildCopyPasteBundle(cues, cleanMovieTitle, focusMode)
-                        clipboard.setText(AnnotatedString(bundle))
-                        bridge.showToast("Copied Prompt + SRT! Paste in AI, copy JSON, then paste below.")
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(42.dp)
-                ) {
-                    Text("1. Copy Prompt + Cleaned SRT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("2. Paste AI JSON Result", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "📥 Paste Clipboard",
-                        color = Color(0xFF00E676),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable {
-                                val clipText = clipboard.getText()?.text
-                                if (!clipText.isNullOrBlank()) {
-                                    jsonInput = clipText
-                                    errorMsg = null
-                                } else {
-                                    bridge.showToast("Clipboard is empty")
+                } else {
+                    // Focus Filter Pills
+                    Text("Learner Focus (B2 → C2)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(
+                            "ALL" to "All Gems",
+                            "SLANG_IDIOMS" to "Slang & Idioms",
+                            "RARE_VOCAB" to "Rare Vocab"
+                        ).forEach { (key, label) ->
+                            val sel = focusMode == key
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) Color(0xFF00E676).copy(alpha = 0.2f) else Color(0xFF161B22),
+                                border = BorderStroke(1.dp, if (sel) Color(0xFF00E676) else Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { focusMode = key }
+                            ) {
+                                Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        color = if (sel) Color(0xFF00E676) else Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+                        }
+                    }
 
-                Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(10.dp))
 
-                OutlinedTextField(
-                    value = jsonInput,
-                    onValueChange = {
-                        jsonInput = it
-                        errorMsg = null
-                    },
-                    minLines = 4,
-                    maxLines = 6,
-                    placeholder = { Text("[{\"start\":\"00:12:04.2\",\"end\":\"00:12:07.8\",\"line\":\"...\",\"phrase\":\"...\",\"meaning\":\"...\"}]", fontSize = 11.sp) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF00E676),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    // Mode Switcher: Copy/Paste vs Auto Bridge
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(0 to "📋 Copy & Paste JSON", 1 to "⚡ Auto AI Extract").forEach { (idx, label) ->
+                            val sel = selectedTab == idx
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) Color(0xFF58A6FF).copy(alpha = 0.2f) else Color(0xFF161B22),
+                                border = BorderStroke(1.dp, if (sel) Color(0xFF58A6FF) else Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isExtracting) {
+                                        selectedTab = idx
+                                        errorMsg = null
+                                    }
+                            ) {
+                                Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        color = if (sel) Color(0xFF58A6FF) else Color(0xFF8B949E),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(10.dp))
 
-                Button(
-                    onClick = { buildAndOpenFromJson(jsonInput) },
-                    enabled = jsonInput.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
-                ) {
-                    Text("▶  Build TikTok Study Reel", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF161B22),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    if (selectedTab == 0) {
+                        val compressedPreview = remember(cues) { StudyPromptBuilder.compressSrtForAi(cues) }
                         Text(
-                            text = "Engine: $providerLabel",
-                            color = Color(0xFF00E676),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Automatically scans all ${cues.size} lines through your configured AI bridge and launches the TikTok reel.",
+                            text = "${cues.size} cues compressed (${(compressedPreview.length / 1000).coerceAtLeast(1)} KB) — ready for Gemini, ChatGPT, or Claude.",
                             color = Color(0xFF8B949E),
                             fontSize = 11.sp
                         )
-                    }
-                }
+                        Spacer(Modifier.height(8.dp))
 
-                Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                val bundle = StudyPromptBuilder.buildCopyPasteBundle(cues, cleanMovieTitle, focusMode)
+                                clipboard.setText(AnnotatedString(bundle))
+                                bridge.showToast("Copied Prompt + SRT! Paste in AI, copy JSON, then paste below.")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Text("1. Copy Prompt + Cleaned SRT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
 
-                if (isExtracting) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    ) {
-                        CircularProgressIndicator(color = Color(0xFF00E676), strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                        Text(extractStatus.ifBlank { "Scanning movie..." }, color = Color.White, fontSize = 12.sp)
-                    }
-                }
+                        Spacer(Modifier.height(10.dp))
 
-                Button(
-                    onClick = {
-                        if (isExtracting) return@Button
-                        isExtracting = true
-                        errorMsg = null
-                        extractStatus = "Preparing transcript..."
-                        scope.launch {
-                            val (moments, err) = StudyAiExtractor.extractViaBridge(
-                                context = context,
-                                bridge = bridge,
-                                cues = cues,
-                                movieTitle = cleanMovieTitle,
-                                focusMode = focusMode,
-                                onStatus = { extractStatus = it }
-                            )
-                            isExtracting = false
-                            if (moments.isNotEmpty()) {
-                                val deck = StudyReelDeck(
-                                    title = cleanMovieTitle,
-                                    sourceVideoId = video.id,
-                                    sourceVideoUri = video.uri.toString(),
-                                    sourceVideoPath = video.path,
-                                    moments = moments
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("2. Paste AI JSON Result", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (jsonInput.isNotEmpty()) {
+                                    Text(
+                                        text = "Clear",
+                                        color = Color(0xFF8B949E),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable {
+                                                jsonInput = ""
+                                                errorMsg = null
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "📥 Paste Clipboard",
+                                    color = Color(0xFF00E676),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .clickable {
+                                            val clipText = clipboard.getText()?.text
+                                            if (!clipText.isNullOrBlank()) {
+                                                jsonInput = clipText
+                                                errorMsg = null
+                                            } else {
+                                                bridge.showToast("Clipboard is empty")
+                                            }
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
-                                StudyReelStore.saveDeck(context, deck)
-                                bridge.showToast("Extracted ${moments.size} study moments!")
-                                onDeckCreated(deck)
-                            } else {
-                                errorMsg = err ?: "Could not extract moments."
                             }
                         }
-                    },
-                    enabled = !isExtracting,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
-                ) {
-                    Text(
-                        if (isExtracting) "Extracting..." else "⚡ Extract & Launch Reel",
-                        color = Color.Black,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        OutlinedTextField(
+                            value = jsonInput,
+                            onValueChange = {
+                                jsonInput = it
+                                errorMsg = null
+                            },
+                            minLines = 3,
+                            maxLines = 4,
+                            placeholder = { Text("[{\"start\":\"00:12:04.2\",\"end\":\"00:12:07.8\",\"line\":\"...\",\"phrase\":\"...\",\"meaning\":\"...\"}]", fontSize = 11.sp) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF00E676),
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.2f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF161B22),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Engine: $providerLabel",
+                                    color = Color(0xFF00E676),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Automatically scans all ${cues.size} lines through your configured AI bridge and launches the TikTok reel.",
+                                    color = Color(0xFF8B949E),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+
+                        if (isExtracting) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            ) {
+                                CircularProgressIndicator(color = Color(0xFF00E676), strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                Text(extractStatus.ifBlank { "Scanning movie..." }, color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    // Selectable & 1-Tap Copyable Error Box
+                    if (errorMsg != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0x26F85149),
+                            border = BorderStroke(1.dp, Color(0xFFF85149).copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Error Details",
+                                        color = Color(0xFFF85149),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = Color(0xFF161B22),
+                                        border = BorderStroke(0.8.dp, Color(0xFFF85149).copy(alpha = 0.6f)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                clipboard.setText(AnnotatedString(errorMsg!!))
+                                                bridge.showToast("Error copied to clipboard")
+                                            }
+                                    ) {
+                                        Text(
+                                            text = "📋 Copy Error",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 105.dp)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    SelectionContainer {
+                                        Text(
+                                            text = errorMsg!!,
+                                            color = Color(0xFFFFB4AE),
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            if (errorMsg != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(errorMsg!!, color = Color(0xFFF85149), fontSize = 12.sp)
+            // Pinned Bottom Primary CTA Button (Always visible!)
+            if (cues.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                if (selectedTab == 0) {
+                    Button(
+                        onClick = { buildAndOpenFromJson(jsonInput) },
+                        enabled = jsonInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        Text("▶  Build TikTok Study Reel", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            if (isExtracting) return@Button
+                            isExtracting = true
+                            errorMsg = null
+                            extractStatus = "Preparing transcript..."
+                            scope.launch {
+                                val (moments, err) = StudyAiExtractor.extractViaBridge(
+                                    context = context,
+                                    bridge = bridge,
+                                    cues = cues,
+                                    movieTitle = cleanMovieTitle,
+                                    focusMode = focusMode,
+                                    onStatus = { extractStatus = it }
+                                )
+                                isExtracting = false
+                                if (moments.isNotEmpty()) {
+                                    val deck = StudyReelDeck(
+                                        title = cleanMovieTitle,
+                                        sourceVideoId = video.id,
+                                        sourceVideoUri = video.uri.toString(),
+                                        sourceVideoPath = video.path,
+                                        moments = moments
+                                    )
+                                    StudyReelStore.saveDeck(context, deck)
+                                    bridge.showToast("Extracted ${moments.size} study moments!")
+                                    onDeckCreated(deck)
+                                } else {
+                                    errorMsg = err ?: "Could not extract moments."
+                                }
+                            }
+                        },
+                        enabled = !isExtracting,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        Text(
+                            if (isExtracting) "Extracting..." else "⚡ Extract & Launch Reel",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(10.dp))
         }
     }
 }
-
 // ========================================================
 // 2. TIKTOK VERTICAL SWIPE REEL PLAYER
 // ========================================================
