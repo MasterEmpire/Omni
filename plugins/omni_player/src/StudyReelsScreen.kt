@@ -1197,7 +1197,7 @@ fun StudyReelsFeedScreen(
         } else {
             VerticalPager(
                 state = pagerState,
-                outOfBoundsPageCount = 1,
+                beyondViewportPageCount = 1,
                 key = { idx -> activeMoments.getOrNull(idx)?.id ?: "empty_$idx" },
                 modifier = Modifier.fillMaxSize()
             ) { pageIndex ->
