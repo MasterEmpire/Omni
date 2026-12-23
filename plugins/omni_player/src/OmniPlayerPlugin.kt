@@ -308,6 +308,44 @@ object VideoRepository {
     }
 }
 
+object VideoSeenTracker {
+    private const val PREFS_NAME = "omni_player_prefs"
+    private const val KEY_INIT = "key_known_videos_initialized"
+    private const val KEY_KNOWN_IDS = "key_known_video_ids"
+
+    fun getNewVideoIds(context: Context, allVideos: List<VideoItem>): Set<Long> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_INIT, false)) {
+            val initialSet = allVideos.map { it.id.toString() }.toSet()
+            prefs.edit()
+                .putBoolean(KEY_INIT, true)
+                .putStringSet(KEY_KNOWN_IDS, initialSet)
+                .apply()
+            return emptySet()
+        }
+        val known = prefs.getStringSet(KEY_KNOWN_IDS, emptySet()) ?: emptySet()
+        return allVideos.asSequence()
+            .map { it.id }
+            .filter { !known.contains(it.toString()) }
+            .toSet()
+    }
+
+    fun markSeen(context: Context, videoIds: Collection<Long>) {
+        if (videoIds.isEmpty()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val current = (prefs.getStringSet(KEY_KNOWN_IDS, emptySet()) ?: emptySet()).toMutableSet()
+        var changed = false
+        for (id in videoIds) {
+            if (current.add(id.toString())) changed = true
+        }
+        if (changed) {
+            prefs.edit()
+                .putBoolean(KEY_INIT, true)
+                .putStringSet(KEY_KNOWN_IDS, current)
+                .apply()
+        }
+    }
+}
 object VideoSnapshotHelper {
 
     suspend fun captureScreen(activity: Activity?): Bitmap? = suspendCancellableCoroutine { cont ->
@@ -448,6 +486,57 @@ class OmniPlayerPlugin : PluginEntry() {
         var isStudyReelsFolderOpen by remember { mutableStateOf(false) }
         var returnToReelDeckId by remember { mutableStateOf<String?>(null) }
         var pendingJumpSeekMs by remember { mutableStateOf<Long?>(null) }
+        var playbackOrderMode by remember {
+            mutableStateOf(
+                playerPrefs.getString("key_playback_order_mode", null)
+                    ?: if (isAutoPlayNextEnabled) "ORDER" else "ONCE"
+            )
+        }
+
+        fun setPlayOrderMode(mode: String) {
+            playbackOrderMode = mode
+            playerPrefs.edit().putString("key_playback_order_mode", mode).apply()
+            player.repeatMode = if (mode == "LOOP_ONE") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            val autoNext = (mode == "ORDER" || mode == "SHUFFLE")
+            isAutoPlayNextEnabled = autoNext
+            playerPrefs.edit().putBoolean("key_auto_play_next", autoNext).apply()
+        }
+
+        fun cyclePlaybackOrderMode() {
+            val nextMode = when (playbackOrderMode) {
+                "ORDER" -> "LOOP_ONE"
+                "LOOP_ONE" -> "SHUFFLE"
+                "SHUFFLE" -> "ONCE"
+                else -> "ORDER"
+            }
+            setPlayOrderMode(nextMode)
+            val label = when (nextMode) {
+                "ORDER" -> "Play Mode: In Order"
+                "LOOP_ONE" -> "Play Mode: Loop Current"
+                "SHUFFLE" -> "Play Mode: Shuffle"
+                else -> "Play Mode: Stop After Current"
+            }
+            bridge.showToast(label)
+        }
+
+        fun skipToNextInQueue() {
+            if (videoQueue.isEmpty()) return
+            val curIdx = videoQueue.indexOfFirst { it.id == currentPlayingVideo?.id }
+            val nextVid = if (playbackOrderMode == "SHUFFLE" && videoQueue.size > 1) {
+                val candidates = videoQueue.indices.filter { it != curIdx }
+                videoQueue[candidates.random()]
+            } else {
+                val nextIdx = if (curIdx >= 0 && curIdx < videoQueue.lastIndex) curIdx + 1 else 0
+                videoQueue[nextIdx]
+            }
+            saveCurrentVideoState(currentPlayingVideo)
+            activeLoadedVideoId = null
+            subtitleState.clearSubtitle()
+            currentPlayingVideo = nextVid
+            if (isBackgroundAudioEnabled) {
+                bridge.updateMediaPlayback(nextVid.name, "Omni Background Player", true)
+            }
+        }
         fun saveCurrentVideoState(vid: VideoItem?) {
             if (vid == null || activeLoadedVideoId != vid.id) return
             PlaybackHistoryManager.saveVideoState(
@@ -537,6 +626,9 @@ class OmniPlayerPlugin : PluginEntry() {
                 }
             }
 
+            VideoSeenTracker.markSeen(context, listOf(vid.id))
+            libraryRefreshTick++
+            player.repeatMode = if (playbackOrderMode == "LOOP_ONE") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             totalDuration = vid.durationMs.coerceAtLeast(1L)
             val resumeMs = pendingJumpSeekMs?.also { pendingJumpSeekMs = null }
                 ?: (savedState?.optLong("positionMs", 0L) ?: 0L)
@@ -616,14 +708,33 @@ class OmniPlayerPlugin : PluginEntry() {
                             val wasManualSeekToEnd = System.currentTimeMillis() < suppressAutoNextUntilMs
                             if (wasManualSeekToEnd) {
                                 player.pause()
-                            } else if (isAutoPlayNextEnabled) {
-                                val curIdx = videoQueue.indexOfFirst { it.id == finishedVid.id }
-                                if (curIdx >= 0 && curIdx < videoQueue.lastIndex) {
-                                    val nextVid = videoQueue[curIdx + 1]
-                                    activeLoadedVideoId = null
-                                    subtitleState.clearSubtitle()
-                                    currentPlayingVideo = nextVid
-                                    bridge.showToast("Up Next: ${nextVid.name}")
+                            } else {
+                                when (playbackOrderMode) {
+                                    "LOOP_ONE" -> {
+                                        player.seekTo(0L)
+                                        player.play()
+                                    }
+                                    "SHUFFLE" -> {
+                                        if (videoQueue.size > 1) {
+                                            val curIdx = videoQueue.indexOfFirst { it.id == finishedVid.id }
+                                            val candidates = videoQueue.indices.filter { it != curIdx }
+                                            val nextVid = videoQueue[candidates.random()]
+                                            activeLoadedVideoId = null
+                                            subtitleState.clearSubtitle()
+                                            currentPlayingVideo = nextVid
+                                            bridge.showToast("Shuffle: ${nextVid.name}")
+                                        }
+                                    }
+                                    "ORDER" -> {
+                                        val curIdx = videoQueue.indexOfFirst { it.id == finishedVid.id }
+                                        if (curIdx >= 0 && curIdx < videoQueue.lastIndex) {
+                                            val nextVid = videoQueue[curIdx + 1]
+                                            activeLoadedVideoId = null
+                                            subtitleState.clearSubtitle()
+                                            currentPlayingVideo = nextVid
+                                            bridge.showToast("Up Next: ${nextVid.name}")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -731,9 +842,10 @@ class OmniPlayerPlugin : PluginEntry() {
                 subtitleState = subtitleState,
                 isBackgroundAudioEnabled = isBackgroundAudioEnabled,
                 isAutoPlayNextEnabled = isAutoPlayNextEnabled,
+                playbackOrderMode = playbackOrderMode,
+                onCyclePlayMode = { cyclePlaybackOrderMode() },
                 onToggleAutoPlayNext = { enabled ->
-                    isAutoPlayNextEnabled = enabled
-                    playerPrefs.edit().putBoolean("key_auto_play_next", enabled).apply()
+                    setPlayOrderMode(if (enabled) "ORDER" else "ONCE")
                 },
                 onToggleBackgroundAudio = { toggleBackgroundAudio() },
                 onSeekTo = { targetMs ->
@@ -803,7 +915,11 @@ class OmniPlayerPlugin : PluginEntry() {
                             context = context,
                             folder = currentFolder!!,
                             refreshKey = libraryRefreshTick,
-                            onBack = { currentFolder = null },
+                            onVideosSeen = { libraryRefreshTick++ },
+                            onBack = {
+                                currentFolder = null
+                                libraryRefreshTick++
+                            },
                             onPlayVideo = { video, queue ->
                                 videoQueue = queue
                                 if (currentPlayingVideo?.id != video.id) {
@@ -842,6 +958,10 @@ class OmniPlayerPlugin : PluginEntry() {
                         isPlaying = isPlaying,
                         currentPos = currentPos,
                         totalDuration = totalDuration,
+                        playbackOrderMode = playbackOrderMode,
+                        hasNext = videoQueue.size > 1,
+                        onCyclePlayMode = { cyclePlaybackOrderMode() },
+                        onNext = { skipToNextInQueue() },
                         onOpenPlayer = { isPlayerFullScreen = true },
                         onTogglePlayPause = {
                             if (player.isPlaying) player.pause() else player.play()
@@ -860,6 +980,10 @@ class OmniPlayerPlugin : PluginEntry() {
         isPlaying: Boolean,
         currentPos: Long,
         totalDuration: Long,
+        playbackOrderMode: String,
+        hasNext: Boolean,
+        onCyclePlayMode: () -> Unit,
+        onNext: () -> Unit,
         onOpenPlayer: () -> Unit,
         onTogglePlayPause: () -> Unit,
         onClose: () -> Unit
@@ -873,6 +997,13 @@ class OmniPlayerPlugin : PluginEntry() {
             (currentPos.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
         } else 0f
 
+        val modeShortLabel = when (playbackOrderMode) {
+            "LOOP_ONE" -> "Loop 1"
+            "SHUFFLE" -> "Shuf"
+            "ONCE" -> "Once"
+            else -> "Order"
+        }
+
         Surface(
             color = Color(0xFF161B22),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
@@ -881,7 +1012,6 @@ class OmniPlayerPlugin : PluginEntry() {
                 .clickable { onOpenPlayer() }
         ) {
             Column {
-                // Electric green progress hairline
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -904,7 +1034,7 @@ class OmniPlayerPlugin : PluginEntry() {
                 ) {
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             Icons.Default.Close,
@@ -918,8 +1048,8 @@ class OmniPlayerPlugin : PluginEntry() {
 
                     Box(
                         modifier = Modifier
-                            .width(52.dp)
-                            .height(36.dp)
+                            .width(48.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.Black),
                         contentAlignment = Alignment.Center
@@ -936,7 +1066,7 @@ class OmniPlayerPlugin : PluginEntry() {
                         }
                     }
 
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(8.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -957,20 +1087,41 @@ class OmniPlayerPlugin : PluginEntry() {
                     }
 
                     Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF00E676).copy(alpha = 0.16f),
-                        modifier = Modifier.size(28.dp)
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (playbackOrderMode != "ORDER") Color(0xFF00E676).copy(alpha = 0.16f) else Color(0xFF21262D),
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (playbackOrderMode != "ORDER") Color(0xFF00E676) else Color.White.copy(alpha = 0.15f)
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onCyclePlayMode() }
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            CineHeadphonesIcon(tint = Color(0xFF00E676), modifier = Modifier.size(14.dp))
+                        Text(
+                            text = modeShortLabel,
+                            color = if (playbackOrderMode != "ORDER") Color(0xFF00E676) else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    if (hasNext) {
+                        IconButton(
+                            onClick = onNext,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            CineSkipIcon(
+                                isNext = true,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
 
-                    Spacer(Modifier.width(4.dp))
-
                     IconButton(
                         onClick = onTogglePlayPause,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         CinePlayPauseIcon(
                             isPlaying = isPlaying,
@@ -982,7 +1133,6 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
     }
-
     // ==========================================
     // SCREEN 1: DEVICE FOLDERS VIEW
     // ==========================================
@@ -1000,8 +1150,16 @@ class OmniPlayerPlugin : PluginEntry() {
         var allVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
         var historyMap by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
         var studyReels by remember { mutableStateOf<List<StudyReelDeck>>(emptyList()) }
+        var newVideoIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
         var isLoading by remember { mutableStateOf(true) }
+        var isSearchOpen by remember { mutableStateOf(false) }
+        var searchQuery by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
+
+        BackHandler(enabled = isSearchOpen) {
+            isSearchOpen = false
+            searchQuery = ""
+        }
 
         fun loadData(showSpinner: Boolean = true) {
             scope.launch {
@@ -1023,16 +1181,25 @@ class OmniPlayerPlugin : PluginEntry() {
                 val loadedReels = withContext(Dispatchers.IO) {
                     StudyReelStore.getAllDecks(context)
                 }
+                val unseenIds = withContext(Dispatchers.IO) {
+                    VideoSeenTracker.getNewVideoIds(context, loadedVideos)
+                }
                 allVideos = loadedVideos
                 folders = loadedFolders
                 historyMap = PlaybackHistoryManager.getAllHistory(context)
                 studyReels = loadedReels
+                newVideoIds = unseenIds
                 isLoading = false
             }
         }
 
         LaunchedEffect(refreshKey) {
             loadData(showSpinner = folders.isEmpty())
+        }
+
+        val newCountByFolder = remember(allVideos, newVideoIds) {
+            if (newVideoIds.isEmpty()) emptyMap()
+            else allVideos.filter { newVideoIds.contains(it.id) }.groupingBy { it.folderName }.eachCount()
         }
 
         val recentVideos = remember(allVideos, historyMap) {
@@ -1042,6 +1209,27 @@ class OmniPlayerPlugin : PluginEntry() {
                 val updated = obj.optLong("updatedAt", 0L)
                 if (pos > 2000L) Triple(vid, pos, updated) else null
             }.sortedByDescending { it.third }.take(10)
+        }
+
+        val trimmedQuery = searchQuery.trim()
+        val isSearchingActive = isSearchOpen && trimmedQuery.isNotEmpty()
+        val matchingFolders = remember(folders, trimmedQuery) {
+            if (trimmedQuery.isEmpty()) emptyList()
+            else folders.filter { it.name.contains(trimmedQuery, ignoreCase = true) }
+        }
+        val matchingVideos = remember(allVideos, trimmedQuery) {
+            if (trimmedQuery.isEmpty()) emptyList()
+            else allVideos.filter {
+                it.name.contains(trimmedQuery, ignoreCase = true) ||
+                    it.folderName.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+        val matchingReels = remember(studyReels, trimmedQuery) {
+            if (trimmedQuery.isEmpty()) emptyList()
+            else studyReels.filter { d ->
+                d.title.contains(trimmedQuery, ignoreCase = true) ||
+                    d.moments.any { it.targetPhrase.contains(trimmedQuery, ignoreCase = true) }
+            }
         }
 
         Column(
@@ -1078,6 +1266,16 @@ class OmniPlayerPlugin : PluginEntry() {
                 }
 
                 Row {
+                    IconButton(onClick = {
+                        isSearchOpen = !isSearchOpen
+                        if (!isSearchOpen) searchQuery = ""
+                    }) {
+                        Icon(
+                            if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = "Global Search",
+                            tint = if (isSearchOpen) Color(0xFF00E676) else Color.White
+                        )
+                    }
                     IconButton(onClick = { loadData() }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color(0xFF58A6FF))
                     }
@@ -1087,11 +1285,212 @@ class OmniPlayerPlugin : PluginEntry() {
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            if (isSearchOpen) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text("Search all videos, folders, or study reels...", color = Color(0xFF8B949E), fontSize = 13.sp)
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF00E676),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
 
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Color(0xFF00E676), strokeWidth = 2.dp)
+                }
+            } else if (isSearchingActive) {
+                if (matchingReels.isEmpty() && matchingFolders.isEmpty() && matchingVideos.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No results for \"$trimmedQuery\"", color = Color(0xFF8B949E), fontSize = 14.sp)
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (matchingReels.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "STUDY REELS (${matchingReels.size})",
+                                    color = Color(0xFF58A6FF),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(matchingReels, key = { "sr_${it.id}" }) { deck ->
+                                Card(
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF101926)),
+                                    border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onOpenStudyReelsFolder() }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("🎬", fontSize = 20.sp)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(deck.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${deck.moments.size} clips", color = Color(0xFF58A6FF), fontSize = 11.sp)
+                                        }
+                                        Text("OPEN ›", color = Color(0xFF58A6FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (matchingFolders.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "FOLDERS (${matchingFolders.size})",
+                                    color = Color(0xFF00E676),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(matchingFolders, key = { "sf_${it.id}" }) { folder ->
+                                val newInFolder = newCountByFolder[folder.name] ?: 0
+                                Card(
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF11151D)),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onOpenFolder(folder) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CineFolderIcon(tint = Color(0xFF00E676), modifier = Modifier.size(22.dp))
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(folder.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${folder.videoCount} videos", color = Color(0xFF8B949E), fontSize = 11.sp)
+                                        }
+                                        if (newInFolder > 0) {
+                                            Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFF00E676)) {
+                                                Text("+$newInFolder NEW", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (matchingVideos.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "VIDEOS (${matchingVideos.size})",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(matchingVideos, key = { "sv_${it.id}" }) { vid ->
+                                var thumb by remember(vid.id) { mutableStateOf<Bitmap?>(null) }
+                                LaunchedEffect(vid.id) {
+                                    thumb = VideoRepository.getThumbnail(context, vid.id, vid.uri, vid.path)
+                                }
+                                val isNew = newVideoIds.contains(vid.id)
+                                Card(
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF11151D)),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onPlayRecent(vid, matchingVideos) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(84.dp)
+                                                .height(48.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.Black),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (thumb != null) {
+                                                Image(
+                                                    bitmap = thumb!!.asImageBitmap(),
+                                                    contentDescription = vid.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                CinePlayPauseIcon(isPlaying = false, tint = Color(0xFF8B949E), modifier = Modifier.size(16.dp))
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(3.dp),
+                                                color = Color.Black.copy(alpha = 0.8f),
+                                                modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = VideoRepository.formatDuration(vid.durationMs),
+                                                    color = Color.White,
+                                                    fontSize = 8.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = vid.name,
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "${vid.folderName}  •  ${VideoRepository.formatFileSize(vid.sizeBytes)}",
+                                                color = Color(0xFF8B949E),
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isNew) {
+                                            Surface(shape = RoundedCornerShape(4.dp), color = Color(0xFF00E676)) {
+                                                Text("NEW", color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else if (folders.isEmpty() && studyReels.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1107,70 +1506,6 @@ class OmniPlayerPlugin : PluginEntry() {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (studyReels.isNotEmpty()) {
-                        item {
-                            val totalClips = studyReels.sumOf { it.moments.size }
-                            val totalMastered = studyReels.sumOf { d -> d.moments.count { it.mastered } }
-                            Card(
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFF111A24)),
-                                border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onOpenStudyReelsFolder() }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = Color(0xFF58A6FF).copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.35f)),
-                                        modifier = Modifier.size(46.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text("🎬", fontSize = 22.sp)
-                                        }
-                                    }
-
-                                    Spacer(Modifier.width(14.dp))
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Study Reels (TikTok)",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = "${studyReels.size} movies  •  $totalClips clips  •  $totalMastered done",
-                                            color = Color(0xFF58A6FF),
-                                            fontSize = 12.sp
-                                        )
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF58A6FF).copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.45f))
-                                    ) {
-                                        Text(
-                                            text = "${studyReels.size}",
-                                            color = Color(0xFF58A6FF),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                     if (recentVideos.isNotEmpty()) {
                         item {
                             Column(modifier = Modifier.padding(bottom = 8.dp)) {
@@ -1273,7 +1608,77 @@ class OmniPlayerPlugin : PluginEntry() {
                         }
                     }
 
+                    // Virtual Folder Card sitting right on top of the other folders, distinct blue theme
+                    item {
+                        val totalClips = studyReels.sumOf { it.moments.size }
+                        val totalMastered = studyReels.sumOf { d -> d.moments.count { it.mastered } }
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF101926)),
+                            border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenStudyReelsFolder() }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF17273C),
+                                    border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.35f)),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CineFolderIcon(tint = Color(0xFF58A6FF), modifier = Modifier.size(24.dp))
+                                    }
+                                }
+
+                                Spacer(Modifier.width(14.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Study Reels (TikTok)",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = if (studyReels.isEmpty()) "0 decks  •  Extract clips from subtitled movies"
+                                        else "${studyReels.size} decks  •  $totalClips clips  •  $totalMastered done",
+                                        color = Color(0xFF79C0FF),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFF58A6FF).copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color(0xFF58A6FF).copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "${studyReels.size}",
+                                        color = Color(0xFF58A6FF),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     items(folders) { folder ->
+                        val newCount = newCountByFolder[folder.name] ?: 0
                         Card(
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(containerColor = Color(0xFF11151D)),
@@ -1319,18 +1724,38 @@ class OmniPlayerPlugin : PluginEntry() {
                                     )
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFF00E676).copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, Color(0xFF00E676).copy(alpha = 0.35f))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "${folder.videoCount}",
-                                        color = Color(0xFF00E676),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
+                                    if (newCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFF00E676)
+                                        ) {
+                                            Text(
+                                                text = "$newCount NEW",
+                                                color = Color.Black,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF00E676).copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, Color(0xFF00E676).copy(alpha = 0.35f))
+                                    ) {
+                                        Text(
+                                            text = "${folder.videoCount}",
+                                            color = Color(0xFF00E676),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1339,7 +1764,6 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
     }
-
     // ==========================================
     // SCREEN 2: FOLDER VIDEO GRID VIEW
     // ==========================================
@@ -1349,6 +1773,7 @@ class OmniPlayerPlugin : PluginEntry() {
         context: Context,
         folder: VideoFolder,
         refreshKey: Int = 0,
+        onVideosSeen: () -> Unit = {},
         onBack: () -> Unit,
         onPlayVideo: (VideoItem, List<VideoItem>) -> Unit
     ) {
@@ -1357,24 +1782,38 @@ class OmniPlayerPlugin : PluginEntry() {
         }
         var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
         var historyMap by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+        var newVideoIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
         var isLoading by remember { mutableStateOf(true) }
         var isSearchOpen by remember { mutableStateOf(false) }
         var searchQuery by remember { mutableStateOf("") }
         var sortMode by remember { mutableStateOf(prefs.getString("key_folder_sort_mode", "NAME") ?: "NAME") }
         var showSortMenu by remember { mutableStateOf(false) }
 
+        fun closeFolderAndMarkSeen() {
+            val idsToMark = videos.map { it.id }
+            if (idsToMark.isNotEmpty()) {
+                VideoSeenTracker.markSeen(context, idsToMark)
+                onVideosSeen()
+            }
+            onBack()
+        }
+
         BackHandler {
             if (isSearchOpen) {
                 isSearchOpen = false
                 searchQuery = ""
             } else {
-                onBack()
+                closeFolderAndMarkSeen()
             }
         }
 
         LaunchedEffect(folder.name, refreshKey) {
             if (videos.isEmpty()) isLoading = true
-            videos = VideoRepository.getVideosInFolder(context, folder.name)
+            val allVids = VideoRepository.getAllVideos(context)
+            newVideoIds = withContext(Dispatchers.IO) {
+                VideoSeenTracker.getNewVideoIds(context, allVids)
+            }
+            videos = allVids.filter { it.folderName.equals(folder.name, ignoreCase = true) }
             historyMap = PlaybackHistoryManager.getAllHistory(context)
             isLoading = false
         }
@@ -1406,7 +1845,7 @@ class OmniPlayerPlugin : PluginEntry() {
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { closeFolderAndMarkSeen() }) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
                     Spacer(Modifier.width(6.dp))
@@ -1518,6 +1957,7 @@ class OmniPlayerPlugin : PluginEntry() {
                         val progressFrac = if (savedPos > 2000L && video.durationMs > 0L) {
                             (savedPos.toFloat() / video.durationMs.toFloat()).coerceIn(0.02f, 1f)
                         } else 0f
+                        val isNewVideo = newVideoIds.contains(video.id)
                         var thumbnail by remember(video.id) { mutableStateOf<Bitmap?>(null) }
 
                         LaunchedEffect(video.id) {
@@ -1527,7 +1967,10 @@ class OmniPlayerPlugin : PluginEntry() {
                         Card(
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(containerColor = Color(0xFF11151D)),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isNewVideo) Color(0xFF00E676).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
@@ -1559,7 +2002,24 @@ class OmniPlayerPlugin : PluginEntry() {
                                         }
                                     }
 
-                                    // Duration Tag (Bottom Right)
+                                    if (isNewVideo) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = Color(0xFF00E676),
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "NEW",
+                                                color = Color.Black,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
                                         color = Color.Black.copy(alpha = 0.8f),
@@ -1619,7 +2079,6 @@ class OmniPlayerPlugin : PluginEntry() {
             }
         }
     }
-
     // ==========================================
     // SCREEN 3: X-PLAYER CINEMA SCREEN
     // ==========================================
@@ -1637,6 +2096,8 @@ class OmniPlayerPlugin : PluginEntry() {
         subtitleState: SubtitleState,
         isBackgroundAudioEnabled: Boolean,
         isAutoPlayNextEnabled: Boolean,
+        playbackOrderMode: String = "ORDER",
+        onCyclePlayMode: () -> Unit = {},
         onToggleAutoPlayNext: (Boolean) -> Unit,
         onToggleBackgroundAudio: () -> Unit,
         onSeekTo: (Long) -> Unit,
@@ -2913,6 +3374,31 @@ DisposableEffect(hostActivity) {
                                     Text(
                                         text = "Reels",
                                         color = if (subtitleState.cues.isNotEmpty()) Color(0xFF58A6FF) else Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                val playModePillLabel = when (playbackOrderMode) {
+                                    "LOOP_ONE" -> "Loop 1"
+                                    "SHUFFLE" -> "Shuffle"
+                                    "ONCE" -> "Once"
+                                    else -> "Order"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (playbackOrderMode != "ORDER") Color(0xFF00E676).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.6f),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (playbackOrderMode != "ORDER") Color(0xFF00E676) else Color.White.copy(alpha = 0.2f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onCyclePlayMode() }
+                                ) {
+                                    Text(
+                                        text = playModePillLabel,
+                                        color = if (playbackOrderMode != "ORDER") Color(0xFF00E676) else Color.White,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
