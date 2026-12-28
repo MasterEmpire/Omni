@@ -6,6 +6,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.view.View
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -281,6 +287,7 @@ class ZeroChatPlugin : PluginEntry() {
         var selectedTab by remember { mutableIntStateOf(0) }
         var activeRole by remember { mutableStateOf(prefs.getString("active_role", "sender") ?: "sender") }
         var fcmEnabled by remember { mutableStateOf(prefs.getBoolean("fcm_enabled_send", true)) }
+        var metaReplyEnabled by remember { mutableStateOf(prefs.getBoolean("meta_reply_send", false)) }
         var delaySeconds by remember { mutableIntStateOf(0) }
         var showSizeMenu by remember { mutableStateOf(false) }
 
@@ -409,6 +416,7 @@ class ZeroChatPlugin : PluginEntry() {
             isBusy = true
             setBanner(
                 when {
+                    metaReplyEnabled -> "Sending ${formatBytes(bytes)} to Messenger (free.facebook.com)..."
                     !fcmEnabled -> "Saving ${formatBytes(bytes)} to DB (FCM OFF)..."
                     activeDelay > 0 -> "Queueing ${formatBytes(bytes)} push (${activeDelay}s delay)..."
                     else -> "Sending ${formatBytes(bytes)} via FCM..."
@@ -416,16 +424,23 @@ class ZeroChatPlugin : PluginEntry() {
             )
             val startedAt = System.currentTimeMillis()
             scope.launch {
-                val payload = JSONObject()
-                    .put("action", "send_push")
-                    .put("sender_device_id", senderVirtualId)
-                    .put("sender_name", "${displayName.trim().ifEmpty { "Omni" }} ($roleLabel)")
-                    .put("recipient_device_id", targetDeviceId)
-                    .put("body", clean)
-                    .put("fcm_enabled", fcmEnabled)
-                    .put("delay_seconds", activeDelay)
-                if (targetDeviceId == deviceId) {
-                    payload.put("test_mode", "role_chat")
+                val payload = if (metaReplyEnabled) {
+                    JSONObject()
+                        .put("action", "send_meta")
+                        .put("sender_device_id", senderVirtualId)
+                        .put("recipient_device_id", targetDeviceId)
+                        .put("body", clean)
+                } else {
+                    JSONObject()
+                        .put("action", "send_push")
+                        .put("sender_device_id", senderVirtualId)
+                        .put("sender_name", "${displayName.trim().ifEmpty { "Omni" }} ($roleLabel)")
+                        .put("recipient_device_id", targetDeviceId)
+                        .put("body", clean)
+                        .put("fcm_enabled", fcmEnabled)
+                        .put("delay_seconds", activeDelay).apply {
+                            if (targetDeviceId == deviceId) put("test_mode", "role_chat")
+                        }
                 }
 
                 val res = callEdgeFunction(supabaseUrl, anonKey, passcode, payload)
@@ -437,6 +452,9 @@ class ZeroChatPlugin : PluginEntry() {
                     val previewOnly = json.optBoolean("preview_only", false)
                     bridge.vibrate(50L)
                     when {
+                        metaReplyEnabled -> {
+                            setBanner("Delivered #$msgId into Messenger (${elapsedMs}ms) — check Free FB tab!", false)
+                        }
                         json.optBoolean("db_only", false) -> {
                             setBanner("Saved #$msgId in DB (${formatBytes(bytes)}, ${elapsedMs}ms) — switch mode & tap Fetch!", false)
                         }
@@ -482,7 +500,8 @@ class ZeroChatPlugin : PluginEntry() {
 
                 val (tLabel, tColor) = when {
                     srv.status == "failed" -> "FAILED" to Color(0xFFDC2626)
-                    srv.transport == "meta_webhook" -> "META" to Color(0xFF2563EB)
+                    srv.transport == "meta_reply" -> "META OUT" to Color(0xFF1D4ED8)
+                    srv.transport == "meta_webhook" || srv.transport == "meta_sync" -> "META" to Color(0xFF2563EB)
                     srv.status == "db_only" -> "DB" to Color(0xFF475569)
                     fcm != null -> "FCM+DB" to Color(0xFF059669)
                     srv.status == "pushed" -> "FETCH" to Color(0xFF0891B2)
@@ -630,7 +649,7 @@ class ZeroChatPlugin : PluginEntry() {
             }
 
             // Sleek Tab Bar
-            val tabs = listOf("Chat", "Tools", "Settings")
+            val tabs = listOf("Chat", "Free FB", "Tools", "Settings")
             TabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = Color(0xFF0B1322),
@@ -981,6 +1000,26 @@ class ZeroChatPlugin : PluginEntry() {
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }
+                            Surface(
+                                color = if (metaReplyEnabled) Color(0xFF1D4ED8) else Color(0xFF1E293B),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.clickable {
+                                    metaReplyEnabled = !metaReplyEnabled
+                                    prefs.edit().putBoolean("meta_reply_send", metaReplyEnabled).apply()
+                                    setBanner(
+                                        if (metaReplyEnabled) "Meta Reply ON — sends go straight to Messenger (visible in Free FB!)."
+                                        else "Meta Reply OFF — sends use normal FCM / DB test mode."
+                                    )
+                                }
+                            ) {
+                                Text(
+                                    if (metaReplyEnabled) "💬 Meta: ON" else "💬 Meta",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (metaReplyEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
 
                             Spacer(Modifier.weight(1f))
 
@@ -1042,8 +1081,19 @@ class ZeroChatPlugin : PluginEntry() {
                     }
                 }
 
-                // TAB 1: CLEAN TOOLS & SPEED LAB
+                // TAB 1: BUILT-IN FREE FACEBOOK WEBVIEW
                 1 -> {
+                    FreeFacebookTab(
+                        initialUrl = fbPageUrl.trim().ifEmpty { "https://free.facebook.com/" },
+                        onOpenToolsSync = {
+                            selectedTab = 0
+                            runFetch()
+                        }
+                    )
+                }
+
+                // TAB 2: CLEAN TOOLS & SPEED LAB
+                2 -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1135,22 +1185,12 @@ class ZeroChatPlugin : PluginEntry() {
                                 Text("Zero-Balance Outbound (Meta Relay)", color = Color(0xFF34D399), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 Text("Opens your Facebook Page on free.facebook.com. Messages you send there hit Supabase's webhook and bounce into Chat via FCM.", color = Color(0xFF94A3B8), fontSize = 12.sp)
                                 Button(
-                                    onClick = {
-                                        try {
-                                            val url = fbPageUrl.trim().ifEmpty { "https://free.facebook.com/" }
-                                            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                            }
-                                            appCtx.startActivity(i)
-                                        } catch (e: Exception) {
-                                            bridge.showToast("Could not open browser: ${e.message}")
-                                        }
-                                    },
+                                    onClick = { selectedTab = 1 },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Open free.facebook.com Bot", color = Color.White)
+                                    Text("Open Built-In Free FB Browser", color = Color.White)
                                 }
                             }
                         }
@@ -1392,6 +1432,97 @@ class ZeroChatPlugin : PluginEntry() {
                     }
                 }
             }
+        }
+    }
+    @SuppressLint("SetJavaScriptEnabled")
+    @Composable
+    private fun FreeFacebookTab(
+        initialUrl: String,
+        onOpenToolsSync: () -> Unit
+    ) {
+        var webViewRef by remember { mutableStateOf<WebView?>(null) }
+        var pageTitle by remember { mutableStateOf("free.facebook.com") }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0B1322))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color(0xFF1E293B),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable {
+                        if (webViewRef?.canGoBack() == true) webViewRef?.goBack()
+                    }
+                ) {
+                    Text("←", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                }
+                Surface(
+                    color = Color(0xFF1E293B),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable { webViewRef?.reload() }
+                ) {
+                    Text("↻", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                }
+                Surface(
+                    color = Color(0xFF1E293B),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable { webViewRef?.loadUrl(initialUrl) }
+                ) {
+                    Text("Home", color = Color(0xFF7DD3FC), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
+                }
+                Text(
+                    pageTitle,
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = Color(0xFF059669),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable { onOpenToolsSync() }
+                ) {
+                    Text("Sync Chat", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
+                }
+            }
+
+            AndroidView(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val u = request?.url?.toString().orEmpty()
+                                // Block fb:// or intent:// so Android never hijacks to native Facebook app
+                                return !(u.startsWith("http://") || u.startsWith("https://"))
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                pageTitle = view?.title?.takeIf { it.isNotBlank() } ?: (url ?: "free.facebook.com")
+                            }
+                        }
+                        loadUrl(initialUrl)
+                        webViewRef = this
+                    }
+                }
+            )
         }
     }
 }
