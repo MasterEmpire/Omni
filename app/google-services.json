@@ -1,0 +1,69 @@
+{
+  "project_info": {
+    "project_number": "122731841237",
+    "firebase_url": "https://telechat-8452f-default-rtdb.firebaseio.com",
+    "project_id": "telechat-8452f",
+    "storage_bucket": "telechat-8452f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:122731841237:android:f4494c64692c334ddcc45c",
+        "android_client_info": {
+          "package_name": "com.example.myandroid"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "122731841237-a3qligkfcr6r8lf61g79ebn10c211iub.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAwJ_MNSDnSuT1YT54-Q7o_Q1ZfuMlIsOI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "122731841237-a3qligkfcr6r8lf61g79ebn10c211iub.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:122731841237:android:a45e86a3491ac49fdcc45c",
+        "android_client_info": {
+          "package_name": "com.omni.hub"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "122731841237-a3qligkfcr6r8lf61g79ebn10c211iub.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAwJ_MNSDnSuT1YT54-Q7o_Q1ZfuMlIsOI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "122731841237-a3qligkfcr6r8lf61g79ebn10c211iub.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
