@@ -167,6 +167,150 @@ function getSupabaseAdmin() {
   }
   return createClient(url, serviceKey, { auth: { persistSession: false } });
 }
+async function syncMetaInbox(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  preferredDeviceId: string | null,
+  pushNewViaFcm: boolean
+): Promise<{ synced: number; pushed: number; skipped?: string }> {
+  const pageToken = (Deno.env.get("META_PAGE_ACCESS_TOKEN") ?? "").trim();
+  if (!pageToken) {
+    return { synced: 0, pushed: 0, skipped: "missing_meta_page_token" };
+  }
+
+  let targetDevice = null;
+  if (preferredDeviceId) {
+    const cleanDev = preferredDeviceId.split(":")[0].trim();
+    const { data } = await supabase
+      .from("zero_chat_devices")
+      .select("*")
+      .eq("device_id", cleanDev)
+      .maybeSingle();
+    targetDevice = data;
+  }
+  if (!targetDevice) {
+    const { data } = await supabase
+      .from("zero_chat_devices")
+      .select("*")
+      .order("last_seen_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    targetDevice = data;
+  }
+  if (!targetDevice) {
+    return { synced: 0, pushed: 0, skipped: "no_registered_device" };
+  }
+
+  const fields = encodeURIComponent("id,updated_time,messages.limit(10){message,from,created_time}");
+  const metaUrl = `https://graph.facebook.com/v21.0/me/conversations?fields=${fields}&access_token=${encodeURIComponent(pageToken)}`;
+  const metaResp = await fetch(metaUrl);
+  const metaJson = await metaResp.json();
+  if (!metaResp.ok) {
+    throw new Error(`Meta Graph error (${metaResp.status}): ${JSON.stringify(metaJson)}`);
+  }
+
+  const { data: existingRows } = await supabase
+    .from("zero_chat_messages")
+    .select("fcm_message_id")
+    .eq("recipient_device_id", targetDevice.device_id)
+    .like("fcm_message_id", "meta:%")
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  const seenMetaIds = new Set<string>();
+  for (const row of existingRows ?? []) {
+    const val = String(row.fcm_message_id ?? "");
+    if (val.startsWith("meta:")) {
+      const mId = val.slice(5).split("|")[0].trim();
+      if (mId) seenMetaIds.add(mId);
+    }
+  }
+
+  const candidates: Array<{ metaId: string; senderId: string; senderName: string; text: string; createdTime: string }> = [];
+  const conversations = Array.isArray(metaJson?.data) ? metaJson.data : [];
+  for (const conv of conversations) {
+    const msgs = Array.isArray(conv?.messages?.data) ? conv.messages.data : [];
+    for (const m of msgs) {
+      const metaId = String(m?.id ?? "").trim();
+      const text = String(m?.message ?? "").trim();
+      const senderId = String(m?.from?.id ?? "meta_user").trim();
+      const senderName = String(m?.from?.name ?? "Meta User").trim();
+      const createdTime = String(m?.created_time ?? "").trim();
+      if (!metaId || !text || seenMetaIds.has(metaId)) continue;
+      candidates.push({ metaId, senderId, senderName, text, createdTime });
+      seenMetaIds.add(metaId);
+    }
+  }
+
+  // Insert oldest -> newest so chat history stays chronological
+  candidates.reverse();
+
+  let synced = 0;
+  let pushed = 0;
+  const maxPushCount = 3;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const item = candidates[i];
+    const shouldPush = pushNewViaFcm && (candidates.length - i) <= maxPushCount;
+    const rowPayload: Record<string, unknown> = {
+      sender_device_id: `meta:${item.senderId}`,
+      recipient_device_id: targetDevice.device_id,
+      body: item.text,
+      transport: "meta_sync",
+      status: shouldPush ? "queued" : "db_only",
+      fcm_message_id: `meta:${item.metaId}`,
+    };
+    if (item.createdTime) {
+      const parsedDate = new Date(item.createdTime);
+      if (!Number.isNaN(parsedDate.getTime())) {
+        rowPayload.created_at = parsedDate.toISOString();
+      }
+    }
+
+    const { data: inserted, error: insErr } = await supabase
+      .from("zero_chat_messages")
+      .insert(rowPayload)
+      .select("id")
+      .single();
+
+    if (insErr) {
+      console.error("[zero-chat] meta_sync insert failed:", insErr);
+      continue;
+    }
+    synced++;
+
+    if (shouldPush && inserted?.id && targetDevice.fcm_token) {
+      try {
+        const encoder = new TextEncoder();
+        const bytes = encoder.encode(item.text).length;
+        const previewText = bytes > 3400 ? item.text.slice(0, 1200) : item.text;
+        const fcmRes = await sendFcmDataPush(targetDevice.fcm_token, {
+          type: "zero_chat",
+          id: String(inserted.id),
+          sender_name: `${item.senderName} (Meta)`,
+          sender_device_id: `meta:${item.senderId}`,
+          body: previewText,
+          transport: "meta_sync",
+          ts: String(Date.now()),
+          is_truncated: bytes > 3400 ? "true" : "false",
+          byte_size: String(bytes),
+        });
+        pushed++;
+        await supabase
+          .from("zero_chat_messages")
+          .update({ status: "pushed", fcm_message_id: `meta:${item.metaId}|${fcmRes.messageId}` })
+          .eq("id", inserted.id);
+      } catch (pushErr) {
+        const errMsg = pushErr instanceof Error ? pushErr.message : String(pushErr);
+        await supabase
+          .from("zero_chat_messages")
+          .update({ status: "failed", error_message: errMsg })
+          .eq("id", inserted.id);
+      }
+    }
+  }
+
+  return { synced, pushed };
+}
 
 Deno.serve(async (req: Request) => {
   const reqId = crypto.randomUUID().slice(0, 8);
@@ -395,6 +539,11 @@ Deno.serve(async (req: Request) => {
       if (!deviceId) {
         return jsonResponse({ ok: false, error: "device_id is required" }, 400);
       }
+      const metaSync = await syncMetaInbox(supabase, deviceId, false).catch((err) => ({
+        synced: 0,
+        pushed: 0,
+        error: err instanceof Error ? err.message : String(err),
+      }));
       const { data, error } = await supabase
         .from("zero_chat_messages")
         .select("id, sender_device_id, recipient_device_id, body, transport, status, fcm_message_id, error_message, created_at")
@@ -407,7 +556,88 @@ Deno.serve(async (req: Request) => {
         ...m,
         byte_size: encoder.encode(String(m.body ?? "")).length,
       }));
-      return jsonResponse({ ok: true, messages: enriched });
+      return jsonResponse({ ok: true, messages: enriched, meta_sync: metaSync });
+    }
+
+    if (action === "sync_meta") {
+      const deviceId = String(body?.device_id ?? "").trim() || null;
+      const pushNew = body?.push !== false;
+      const result = await syncMetaInbox(supabase, deviceId, pushNew);
+      return jsonResponse({ ok: true, ...result });
+    }
+
+    if (action === "send_meta") {
+      const pageToken = (Deno.env.get("META_PAGE_ACCESS_TOKEN") ?? "").trim();
+      if (!pageToken) {
+        return jsonResponse({ ok: false, error: "META_PAGE_ACCESS_TOKEN secret is not set." }, 500);
+      }
+      const senderDeviceId = String(body?.sender_device_id ?? "").trim() || null;
+      const rawRecipient = String(body?.recipient_device_id ?? senderDeviceId ?? "").trim();
+      const recipientDeviceId = rawRecipient.split(":")[0].trim();
+      const text = String(body?.body ?? "").trim();
+      let recipientPsid = String(body?.meta_recipient_id ?? "").trim();
+
+      if (!recipientDeviceId || !text) {
+        return jsonResponse({ ok: false, error: "recipient_device_id and body are required" }, 400);
+      }
+
+      if (!recipientPsid) {
+        const { data: lastMeta } = await supabase
+          .from("zero_chat_messages")
+          .select("sender_device_id")
+          .like("sender_device_id", "meta:%")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (lastMeta?.sender_device_id) {
+          recipientPsid = String(lastMeta.sender_device_id).slice(5).trim();
+        }
+      }
+
+      if (!recipientPsid) {
+        return jsonResponse({ ok: false, error: "No Meta sender PSID found yet. Send 1 message in Free FB first and tap Fetch." }, 404);
+      }
+
+      const sendResp = await fetch(
+        `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recipient: { id: recipientPsid },
+            messaging_type: "RESPONSE",
+            message: { text: text.slice(0, 1950) },
+          }),
+        }
+      );
+      const sendJson = await sendResp.json();
+      if (!sendResp.ok) {
+        return jsonResponse(
+          { ok: false, error: `Meta send failed (${sendResp.status}): ${JSON.stringify(sendJson)}` },
+          502
+        );
+      }
+
+      const metaMessageId = String(sendJson?.message_id ?? crypto.randomUUID());
+      const { data: inserted } = await supabase
+        .from("zero_chat_messages")
+        .insert({
+          sender_device_id: senderDeviceId,
+          recipient_device_id: recipientDeviceId,
+          body: text,
+          transport: "meta_reply",
+          status: "pushed",
+          fcm_message_id: `meta:${metaMessageId}`,
+        })
+        .select("id")
+        .single();
+
+      return jsonResponse({
+        ok: true,
+        message_id: inserted?.id ?? null,
+        meta_message_id: metaMessageId,
+        recipient_psid: recipientPsid,
+      });
     }
 
     if (action === "send_push") {
