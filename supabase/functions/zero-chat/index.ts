@@ -169,6 +169,10 @@ function getSupabaseAdmin() {
 }
 
 Deno.serve(async (req: Request) => {
+  const reqId = crypto.randomUUID().slice(0, 8);
+  const ua = req.headers.get("user-agent") ?? "unknown";
+  console.log(`[zero-chat][${reqId}] ${req.method} hit | ua="${ua.slice(0, 80)}" | hasSig=${req.headers.has("x-hub-signature-256")} | hasPass=${req.headers.has("x-zero-passcode")}`);
+
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -180,108 +184,160 @@ Deno.serve(async (req: Request) => {
     const token = url.searchParams.get("hub.verify_token");
     const challenge = url.searchParams.get("hub.challenge") ?? "";
     const verifyToken = Deno.env.get("META_VERIFY_TOKEN") ?? "";
+    const matched = Boolean(mode === "subscribe" && verifyToken && token && timingSafeEqualStr(token, verifyToken));
+    console.log(`[zero-chat][${reqId}] GET verify | mode=${mode} | hasVerifySecret=${Boolean(verifyToken)} | matched=${matched}`);
 
-    if (mode === "subscribe" && verifyToken && token && timingSafeEqualStr(token, verifyToken)) {
+    if (matched) {
       return new Response(challenge, { status: 200 });
     }
     return new Response("Verification failed", { status: 403 });
   }
 
   if (req.method !== "POST") {
+    console.warn(`[zero-chat][${reqId}] Rejected method ${req.method}`);
     return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
   }
 
   try {
     const rawBody = await req.text();
     const body = rawBody ? JSON.parse(rawBody) : {};
+    console.log(`[zero-chat][${reqId}] POST parsed | bytes=${rawBody.length} | object=${body?.object ?? "none"} | action=${body?.action ?? "none"}`);
     const supabase = getSupabaseAdmin();
 
     // 2. Meta Messenger Incoming Webhook (POST object === "page")
     if (body?.object === "page" && Array.isArray(body?.entry)) {
+      console.log(`[zero-chat][${reqId}] Meta raw payload: ${rawBody.slice(0, 2000)}`);
       const sigOk = await verifyMetaSignature(rawBody, req.headers.get("x-hub-signature-256"));
       if (!sigOk) {
+        console.error(`[zero-chat][${reqId}] Meta signature verification FAILED (check META_APP_SECRET)`);
         return jsonResponse({ ok: false, error: "Invalid Meta signature" }, 403);
       }
 
+      const incomingTexts: Array<{ senderPsid: string; text: string; source: string }> = [];
+
       for (const entry of body.entry) {
-        const events = Array.isArray(entry?.messaging) ? entry.messaging : [];
-        for (const ev of events) {
+        const messagingEvents = [
+          ...(Array.isArray(entry?.messaging) ? entry.messaging : []),
+          ...(Array.isArray(entry?.standby) ? entry.standby : []),
+        ];
+        for (const ev of messagingEvents) {
           const text = String(ev?.message?.text ?? "").trim();
           const senderPsid = String(ev?.sender?.id ?? "meta_user");
-          if (!text) continue;
-
-          // Optional routing prefix: "@DeviceName: your message"
-          let targetHint: string | null = null;
-          let cleanText = text;
-          const match = text.match(/^@([^:]{1,40}):\s*([\s\S]+)$/);
-          if (match) {
-            targetHint = match[1].trim();
-            cleanText = match[2].trim();
-          }
-
-          let targetDevice = null;
-          if (targetHint) {
-            const { data } = await supabase
-              .from("zero_chat_devices")
-              .select("*")
-              .ilike("display_name", targetHint)
-              .order("last_seen_at", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            targetDevice = data;
-          }
-          if (!targetDevice) {
-            const { data } = await supabase
-              .from("zero_chat_devices")
-              .select("*")
-              .order("last_seen_at", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            targetDevice = data;
-          }
-
-          if (!targetDevice) {
+          const isEcho = Boolean(ev?.message?.is_echo);
+          if (!text) {
+            console.log(`[zero-chat][${reqId}] Skipped non-text messaging event keys=${Object.keys(ev ?? {}).join(",")}`);
             continue;
           }
+          if (isEcho) {
+            console.log(`[zero-chat][${reqId}] Skipped page echo message`);
+            continue;
+          }
+          incomingTexts.push({ senderPsid, text, source: "messaging" });
+        }
 
-          const { data: inserted } = await supabase
-            .from("zero_chat_messages")
-            .insert({
-              sender_device_id: `meta:${senderPsid}`,
-              recipient_device_id: targetDevice.device_id,
-              body: cleanText,
-              transport: "meta_webhook",
-              status: "queued",
-            })
-            .select("id")
-            .single();
+        const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+        for (const ch of changes) {
+          if (ch?.field === "messages") {
+            const val = ch?.value ?? {};
+            const text = String(
+              val?.message?.text ??
+              val?.text ??
+              (typeof val?.message === "string" ? val.message : "") ??
+              "Meta Webhook Test Event"
+            ).trim();
+            const senderPsid = String(val?.sender?.id ?? "meta_test");
+            incomingTexts.push({ senderPsid, text, source: "changes_test" });
+          }
+        }
+      }
 
-          try {
-            const push = await sendFcmDataPush(targetDevice.fcm_token, {
-              type: "zero_chat",
-              id: String(inserted?.id ?? crypto.randomUUID()),
-              sender_name: "Meta Bot Relay",
-              body: cleanText,
-              transport: "meta_webhook",
-              ts: String(Date.now()),
-            });
+      console.log(`[zero-chat][${reqId}] Extracted ${incomingTexts.length} Meta text message(s)`);
 
-            if (inserted?.id) {
-              await supabase
-                .from("zero_chat_messages")
-                .update({ status: "pushed", fcm_message_id: push.messageId })
-                .eq("id", inserted.id);
-            }
-          } catch (pushErr) {
-            if (inserted?.id) {
-              await supabase
-                .from("zero_chat_messages")
-                .update({
-                  status: "failed",
-                  error_message: pushErr instanceof Error ? pushErr.message : String(pushErr),
-                })
-                .eq("id", inserted.id);
-            }
+      for (const msgItem of incomingTexts) {
+        const text = msgItem.text;
+        const senderPsid = msgItem.senderPsid;
+
+        // Optional routing prefix: "@DeviceName: your message"
+        let targetHint: string | null = null;
+        let cleanText = text;
+        const match = text.match(/^@([^:]{1,40}):\s*([\s\S]+)$/);
+        if (match) {
+          targetHint = match[1].trim();
+          cleanText = match[2].trim();
+        }
+
+        let targetDevice = null;
+        if (targetHint) {
+          const { data } = await supabase
+            .from("zero_chat_devices")
+            .select("*")
+            .ilike("display_name", targetHint)
+            .order("last_seen_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          targetDevice = data;
+        }
+        if (!targetDevice) {
+          const { data } = await supabase
+            .from("zero_chat_devices")
+            .select("*")
+            .order("last_seen_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          targetDevice = data;
+        }
+
+        if (!targetDevice) {
+          console.warn(`[zero-chat][${reqId}] No registered device found in zero_chat_devices; dropping Meta message.`);
+          continue;
+        }
+
+        const { data: inserted, error: insErr } = await supabase
+          .from("zero_chat_messages")
+          .insert({
+            sender_device_id: `meta:${senderPsid}`,
+            recipient_device_id: targetDevice.device_id,
+            body: cleanText,
+            transport: "meta_webhook",
+            status: "queued",
+          })
+          .select("id")
+          .single();
+
+        if (insErr) {
+          console.error(`[zero-chat][${reqId}] DB insert error:`, insErr);
+          continue;
+        }
+        console.log(`[zero-chat][${reqId}] Saved Meta msg id=${inserted?.id} (${msgItem.source}) -> target=${targetDevice.display_name}`);
+
+        try {
+          const push = await sendFcmDataPush(targetDevice.fcm_token, {
+            type: "zero_chat",
+            id: String(inserted?.id ?? crypto.randomUUID()),
+            sender_name: "Meta Bot Relay",
+            body: cleanText,
+            transport: "meta_webhook",
+            ts: String(Date.now()),
+          });
+          console.log(`[zero-chat][${reqId}] FCM push OK id=${push.messageId}`);
+
+          if (inserted?.id) {
+            await supabase
+              .from("zero_chat_messages")
+              .update({ status: "pushed", fcm_message_id: push.messageId })
+              .eq("id", inserted.id);
+          }
+        } catch (pushErr) {
+          const errStr = pushErr instanceof Error ? pushErr.message : String(pushErr);
+          console.error(`[zero-chat][${reqId}] FCM push FAILED:`, errStr);
+          if (inserted?.id) {
+            await supabase
+              .from("zero_chat_messages")
+              .update({
+                status: "failed",
+                error_message: errStr,
+              })
+              .eq("id", inserted.id);
           }
         }
       }
