@@ -395,15 +395,8 @@ class ZeroChatPlugin : PluginEntry() {
                     val metaTag = if (metaSynced > 0) " • +$metaSynced Meta" else ""
                     val kbps = (totalBytes / 1024.0) / (elapsedMs / 1000.0)
                     val summary = "Fetched ${parsed.size} msgs$metaTag • ${formatBytes(totalBytes)} in ${elapsedMs}ms (${String.format(Locale.US, "%.1f", kbps)} KB/s)"
-                    lastFetchReport = summaryEasy fix, **Mister X**! Conduit had actually already applied almost everything from the previous run (except one tiny banner line in `ZeroChatPlugin.kt`), and left 3 stacked copies of `syncMetaInbox` inside `index.ts` from the retry.
-
-### Architectural Analysis
-1. **`supabase/functions/zero-chat/index.ts`:** Collapses the 3 duplicate copies of `syncMetaInbox` between `getSupabaseAdmin()` and `Deno.serve(...)` down to **1 clean function** (keeping `list_messages`, `sync_meta`, and `send_meta` intact).
-2. **`plugins/zero_chat/src/ZeroChatPlugin.kt`:** Adds the `+N Meta` counter onto the `runFetch` banner using bullet-free anchors.
-
-### The Payload
-
-```xml
+                    lastFetchStats = summary
+                    setBanner(summary, false)
                     bridge.vibrate(35L)
                 }.onFailure { err ->
                     val msg = "Fetch failed (${elapsedMs}ms): ${err.message}"
