@@ -12,6 +12,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.ui.viewinterop.AndroidView
+import android.net.http.SslError
+import android.view.ViewGroup
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
+import java.net.SocketTimeoutException
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -173,7 +180,7 @@ private fun resolveRoleTag(senderDeviceId: String, senderName: String, transport
 class ZeroChatPlugin : PluginEntry() {
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -273,6 +280,8 @@ class ZeroChatPlugin : PluginEntry() {
                     Result.failure(RuntimeException(err))
                 }
             }
+        } catch (_: SocketTimeoutException) {
+            Result.failure(RuntimeException("Supabase blocked/timed out — use the Free FB tab on 0-balance SIM!"))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1443,9 +1452,16 @@ class ZeroChatPlugin : PluginEntry() {
         onOpenToolsSync: () -> Unit
     ) {
         var webViewRef by remember { mutableStateOf<WebView?>(null) }
-        var pageTitle by remember { mutableStateOf("free.facebook.com") }
+        var currentUrl by remember { mutableStateOf(initialUrl) }
+        var loadProgress by remember { mutableIntStateOf(0) }
+        var isLoading by remember { mutableStateOf(true) }
+        var webError by remember { mutableStateOf("") }
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF070D17))
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1466,19 +1482,25 @@ class ZeroChatPlugin : PluginEntry() {
                 Surface(
                     color = Color(0xFF1E293B),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable { webViewRef?.reload() }
+                    modifier = Modifier.clickable {
+                        webError = ""
+                        webViewRef?.reload()
+                    }
                 ) {
                     Text("↻", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
                 }
                 Surface(
                     color = Color(0xFF1E293B),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable { webViewRef?.loadUrl(initialUrl) }
+                    modifier = Modifier.clickable {
+                        webError = ""
+                        webViewRef?.loadUrl(initialUrl)
+                    }
                 ) {
                     Text("Home", color = Color(0xFF7DD3FC), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
                 }
                 Text(
-                    pageTitle,
+                    currentUrl.removePrefix("https://").removePrefix("http://"),
                     color = Color(0xFF94A3B8),
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -1494,37 +1516,140 @@ class ZeroChatPlugin : PluginEntry() {
                 }
             }
 
-            AndroidView(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val u = request?.url?.toString().orEmpty()
-                                // Block fb:// or intent:// so Android never hijacks to native Facebook app
-                                return !(u.startsWith("http://") || u.startsWith("https://"))
-                            }
+            if (isLoading) {
+                LinearProgressIndicator(
+                    progress = { (loadProgress.coerceIn(5, 100)) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = Color(0xFF22D3EE),
+                    trackColor = Color(0xFF0B1322)
+                )
+            }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                pageTitle = view?.title?.takeIf { it.isNotBlank() } ?: (url ?: "free.facebook.com")
-                            }
-                        }
-                        loadUrl(initialUrl)
-                        webViewRef = this
+            if (webError.isNotBlank()) {
+                Surface(
+                    color = Color(0xFF3F1A22),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            webError,
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "Retry",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable {
+                                    webError = ""
+                                    webViewRef?.loadUrl(currentUrl)
+                                }
+                                .padding(start = 10.dp)
+                        )
                     }
                 }
-            )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(android.graphics.Color.WHITE)
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.loadsImagesAutomatically = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    loadProgress = newProgress
+                                    isLoading = newProgress in 1..99
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val u = request?.url?.toString().orEmpty()
+                                    return !(u.startsWith("http://") || u.startsWith("https://"))
+                                }
+
+                                override fun onPageStarted(
+                                    view: WebView?,
+                                    url: String?,
+                                    favicon: android.graphics.Bitmap?
+                                ) {
+                                    isLoading = true
+                                    webError = ""
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    isLoading = false
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        isLoading = false
+                                        webError = "Load error (${error?.errorCode}): ${error?.description}"
+                                    }
+                                }
+
+                                override fun onReceivedHttpError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    errorResponse: WebResourceResponse?
+                                ) {
+                                    if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                                        webError = "HTTP ${errorResponse?.statusCode}: ${errorResponse?.reasonPhrase}"
+                                    }
+                                }
+
+                                override fun onReceivedSslError(
+                                    view: WebView?,
+                                    handler: SslErrorHandler?,
+                                    error: SslError?
+                                ) {
+                                    handler?.cancel()
+                                    isLoading = false
+                                    webError = "SSL error (${error?.primaryError})"
+                                }
+                            }
+                            loadUrl(initialUrl)
+                            webViewRef = this
+                        }
+                    }
+                )
+            }
         }
     }
 }
