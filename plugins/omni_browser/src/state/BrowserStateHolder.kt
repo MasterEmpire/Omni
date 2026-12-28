@@ -4781,6 +4781,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
     override fun onVoiceStopRequested() {
         stopVoiceReadAloud()
     }
+    private val webAgentTabIds = mutableMapOf<String, String>()
+
     override fun onOpenTabWithProfileRequested(url: String, profileId: String?) {
         val targetProf = profileId?.takeIf { pId -> profiles.any { it.id == pId } } ?: selectedProfileId
         val existingTab = tabs.firstOrNull { it.url == url && it.profileId == targetProf }
@@ -4793,6 +4795,27 @@ poolManager.pool.remove(targetId)?.let { wv ->
         isHomeOverlayOpen = false
         isTabSwitcherOpen = false
         createNewTab(targetUrl = url, targetProfileId = targetProf, insertAtIndex = insertAt)
+    }
+
+    override fun onOpenOrReuseAgentTab(sessionId: String, url: String, profileId: String?) {
+        val targetProf = profileId?.takeIf { pId -> profiles.any { it.id == pId } } ?: selectedProfileId
+        val mappedId = webAgentTabIds[sessionId]
+        val existingBySession = mappedId?.let { mId -> tabs.firstOrNull { it.id == mId && it.profileId == targetProf } }
+        val existingTab = existingBySession ?: tabs.firstOrNull { it.url == url && it.profileId == targetProf }
+        if (existingTab != null) {
+            webAgentTabIds[sessionId] = existingTab.id
+            switchToTab(existingTab.id)
+            if (url.isNotBlank() && url != "about:blank" && existingTab.url != url) {
+                navigateTo(url)
+            }
+            return
+        }
+        val currentIdx = tabs.indexOfFirst { it.id == activeTabId }
+        val insertAt = if (currentIdx >= 0) currentIdx + 1 else tabs.size
+        isHomeOverlayOpen = false
+        isTabSwitcherOpen = false
+        createNewTab(targetUrl = url, targetProfileId = targetProf, insertAtIndex = insertAt)
+        webAgentTabIds[sessionId] = activeTabId
     }
     fun toggleBrowserImmersiveMode() {
         isBrowserImmersiveMode = !isBrowserImmersiveMode
