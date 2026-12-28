@@ -542,6 +542,33 @@ class OmniBrowser : PluginEntry() {
                     agent.closeSession(sessionId)
                     onResult?.invoke("closed", null)
                 }
+                "WEB_AGENT_TOUCH" -> {
+                    val nx = (payload["nx"] as? Float) ?: ((payload["nx"] as? Double)?.toFloat() ?: 0.5f)
+                    val ny = (payload["ny"] as? Float) ?: ((payload["ny"] as? Double)?.toFloat() ?: 0.5f)
+                    agent.sendTouch(sessionId, nx, ny) { res, err ->
+                        onResult?.invoke(res?.toString(), err)
+                    }
+                }
+                "WEB_AGENT_SCROLL" -> {
+                    val dx = (payload["dx"] as? Float) ?: ((payload["dx"] as? Double)?.toFloat() ?: 0f)
+                    val dy = (payload["dy"] as? Float) ?: ((payload["dy"] as? Double)?.toFloat() ?: 0f)
+                    agent.sendScroll(sessionId, dx, dy) { res, err ->
+                        onResult?.invoke(res?.toString(), err)
+                    }
+                }
+                "WEB_AGENT_TYPE_TEXT" -> {
+                    val text = (payload["text"] as? String) ?: ""
+                    val submit = (payload["submit"] as? Boolean) ?: false
+                    agent.sendText(sessionId, text, submit) { res, err ->
+                        onResult?.invoke(res?.toString(), err)
+                    }
+                }
+                "WEB_AGENT_PRESS_KEY" -> {
+                    val key = (payload["key"] as? String) ?: ""
+                    agent.sendKey(sessionId, key) { res, err ->
+                        onResult?.invoke(res?.toString(), err)
+                    }
+                }
                 "WEB_AGENT_CLOSE_ALL" -> {
                     agent.closeAllSessions()
                     onResult?.invoke("closed_all", null)
