@@ -854,7 +854,14 @@ class WebViewPoolManager(
                 }
 
                 override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: android.net.http.SslError?) {
-                    handler?.proceed()
+                    val errUrl = error?.url ?: view?.url ?: ""
+                    val host = try { Uri.parse(errUrl).host?.lowercase(Locale.US) ?: "" } catch (_: Exception) { "" }
+                    if (host == "localhost" || host == "127.0.0.1") {
+                        handler?.proceed()
+                    } else {
+                        bridge.log("SSL_BLOCKED", "Cancelled invalid SSL certificate on external host: $errUrl")
+                        handler?.cancel()
+                    }
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
