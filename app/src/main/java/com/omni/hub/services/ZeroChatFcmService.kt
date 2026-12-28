@@ -65,6 +65,7 @@ object ZeroChatStore {
             put("body", body)
             put("transport", transport)
             put("ts", tsMillis)
+            put("received_at", System.currentTimeMillis())
         }
         updated.put(item)
 
