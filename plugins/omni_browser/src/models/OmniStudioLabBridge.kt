@@ -33,8 +33,9 @@ class OmniStudioLabBridge(
     private val scope: CoroutineScope,
     private val getActiveWebView: () -> WebView?,
     private val onPipelineStateChanged: (Boolean) -> Unit = {},
-    private val onOpenTab: (url: String, profileId: String?) -> Unit = { _, _ -> }
-) {
+    private val onOpenTab: (url: String, profileId: String?) -> Unit = { _, _ -> },
+    private val onOpenAgentTab: (sessionId: String, url: String, profileId: String?) -> Unit = { _, url, prof -> onOpenTab(url, prof) }
+) {</find>
     private val mainHandler = Handler(Looper.getMainLooper())
     private var savedWindowBrightness: Float? = null
     private var savedSystemBrightness: Int? = null
@@ -1660,7 +1661,7 @@ class OmniStudioLabBridge(
         val url = info.optString("url", "about:blank")
         val prof = info.optString("profileId", "default")
         mainHandler.post {
-            onOpenTab(url, prof)
+            onOpenAgentTab(sessionId, url, prof)
             resolve(callId, JSONObject().put("ok", true).put("url", url).put("profileId", prof))
         }
     }
@@ -1669,6 +1670,34 @@ class OmniStudioLabBridge(
     fun webAgentCloseSession(callId: String, sessionId: String) {
         webAgent.closeSession(sessionId)
         resolve(callId, "Closed")
+    }
+
+    @JavascriptInterface
+    fun webAgentTouch(callId: String, sessionId: String, normX: Float, normY: Float) {
+        webAgent.sendTouch(sessionId, normX, normY) { res, err ->
+            if (res != null) resolve(callId, res) else reject(callId, err ?: "Touch failed")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentScroll(callId: String, sessionId: String, normDx: Float, normDy: Float) {
+        webAgent.sendScroll(sessionId, normDx, normDy) { res, err ->
+            if (res != null) resolve(callId, res) else reject(callId, err ?: "Scroll failed")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentTypeText(callId: String, sessionId: String, text: String, submit: Boolean) {
+        webAgent.sendText(sessionId, text, submit) { res, err ->
+            if (res != null) resolve(callId, res) else reject(callId, err ?: "Type failed")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentPressKey(callId: String, sessionId: String, key: String) {
+        webAgent.sendKey(sessionId, key) { res, err ->
+            if (res != null) resolve(callId, res) else reject(callId, err ?: "Key press failed")
+        }
     }
 
     @JavascriptInterface
