@@ -57,6 +57,9 @@ interface WebViewEventListener {
     fun onHideCustomView(tabId: String)
     fun onOrientationLockRequested(tabId: String, orientation: String)
     fun onOrientationUnlockRequested(tabId: String)
+    fun onOpenOrReuseAgentTab(sessionId: String, url: String, profileId: String?) {
+        onOpenTabWithProfileRequested(url, profileId)
+    }
 }
 
 
@@ -556,8 +559,11 @@ class WebViewPoolManager(
                 },
                 onOpenTab = { url, profId ->
                     listener.onOpenTabWithProfileRequested(url, profId)
+                },
+                onOpenAgentTab = { sId, url, profId ->
+                    listener.onOpenOrReuseAgentTab(sId, url, profId)
                 }
-            )
+            )</find>
             addJavascriptInterface(studioLabBridge, "__OmniStudioLabBridge")
             tabLabBridges[tabId] = studioLabBridge
 
