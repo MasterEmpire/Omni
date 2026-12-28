@@ -27,6 +27,7 @@ class OmniStudioLabBridge(
     private val automator: AiStudioAutomator,
     private val chatGptAutomator: ChatGptAutomator = ChatGptAutomator(context, bridge),
     private val geminiAutomator: GeminiAutomator = GeminiAutomator(context, bridge),
+    private val webAgent: com.omni.plugin.browser.engine.GeneralBrowserAgent = com.omni.plugin.browser.engine.GeneralBrowserAgent(context, bridge),
     private val onIdePull: (project: String, files: List<String>, onResult: (String, Int) -> Unit) -> Unit,
     private val onIdeCommit: (xml: String, onResult: (String, String) -> Unit) -> Unit,
     private val scope: CoroutineScope,
@@ -65,6 +66,7 @@ class OmniStudioLabBridge(
             automator.closeAllSessions()
             chatGptAutomator.closeAllSessions()
             geminiAutomator.closeAllSessions()
+            webAgent.closeAllSessions()
             AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "tab_$reason")
         }
     }
@@ -1513,5 +1515,165 @@ class OmniStudioLabBridge(
                 reject(callId, e.message ?: "Failed releasing WakeLock")
             }
         }
+    }
+
+    // --- 7. Open General Browser Agent SDK (Playbook-Supplied API Keys + Live Streaming) ---
+    @JavascriptInterface
+    fun webAgentCreateSession(callId: String, optsJson: String) {
+        mainHandler.post {
+            try {
+                val json = if (optsJson.isBlank()) JSONObject() else JSONObject(optsJson)
+                val rawProf = json.optString("profile", json.optString("profileId", "default")).ifEmpty { "default" }
+                val resolvedProf = resolveProfileId(rawProf)
+                val startUrl = json.optString("url", json.optString("startUrl", "about:blank"))
+                val desktop = json.optBoolean("desktop", json.optBoolean("desktopMode", false))
+                val width = json.optInt("width", 0)
+                val height = json.optInt("height", 0)
+
+                webAgent.createSession(resolvedProf, startUrl, width, height, desktop) { sId, err ->
+                    if (sId != null) {
+                        resolve(callId, JSONObject().put("sessionId", sId).put("profileId", resolvedProf))
+                    } else {
+                        reject(callId, err ?: "Failed creating WebAgent session")
+                    }
+                }
+            } catch (e: Exception) {
+                reject(callId, "Invalid webAgent options: ${e.message}")
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentNavigate(callId: String, sessionId: String, url: String, timeoutMs: Long) {
+        webAgent.navigate(sessionId, url, if (timeoutMs > 0L) timeoutMs else 20_000L) { res, err ->
+            if (res != null) resolve(callId, res) else reject(callId, err ?: "Navigate failed")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentObserve(callId: String, sessionId: String, optsJson: String) {
+        try {
+            val json = if (optsJson.isBlank()) JSONObject() else JSONObject(optsJson)
+            webAgent.observe(
+                sessionId = sessionId,
+                redactSecrets = json.optBoolean("redactSecrets", true),
+                includeScreenshot = json.optBoolean("includeScreenshot", false),
+                screenshotQuality = json.optInt("quality", 62),
+                maxWidth = json.optInt("maxWidth", 720),
+                maxTextChars = json.optInt("maxTextChars", 5500)
+            ) { res, err ->
+                if (res != null) resolve(callId, res) else reject(callId, err ?: "Observe failed")
+            }
+        } catch (e: Exception) {
+            reject(callId, "Invalid observe options: ${e.message}")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentAct(callId: String, sessionId: String, actionJson: String) {
+        webAgent.act(sessionId, actionJson) { res, err ->
+            if (res != null) resolve(callId, res) else reject(callId, err ?: "Action failed")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentCaptureFrame(callId: String, sessionId: String, optsJson: String) {
+        try {
+            val json = if (optsJson.isBlank()) JSONObject() else JSONObject(optsJson)
+            webAgent.captureFrame(
+                sessionId = sessionId,
+                quality = json.optInt("quality", 60),
+                maxWidth = json.optInt("maxWidth", 720)
+            ) { frame, err ->
+                if (frame != null) resolve(callId, JSONObject().put("frame", frame))
+                else reject(callId, err ?: "Frame capture failed")
+            }
+        } catch (e: Exception) {
+            reject(callId, e.message ?: "Frame capture error")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentStartStream(callId: String, sessionId: String, optsJson: String) {
+        try {
+            val json = if (optsJson.isBlank()) JSONObject() else JSONObject(optsJson)
+            val fps = json.optDouble("fps", 1.0)
+            val quality = json.optInt("quality", 52)
+            val maxWidth = json.optInt("maxWidth", 640)
+            val started = webAgent.startStream(sessionId, fps, quality, maxWidth) { frameObj ->
+                progress(callId, frameObj)
+            }
+            if (!started) reject(callId, "Session '$sessionId' not active")
+        } catch (e: Exception) {
+            reject(callId, e.message ?: "Stream start failed")
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentStopStream(callId: String, sessionId: String) {
+        webAgent.stopStream(sessionId)
+        resolve(callId, "Stopped")
+    }
+
+    @JavascriptInterface
+    fun webAgentRunGoal(callId: String, sessionId: String, configJson: String) {
+        webAgent.runGoal(
+            sessionId = sessionId,
+            configJson = configJson,
+            onEvent = { ev -> progress(callId, ev) },
+            onDone = { res, err ->
+                if (res != null) resolve(callId, res) else reject(callId, err ?: "WebAgent run failed")
+            }
+        )
+    }
+
+    @JavascriptInterface
+    fun webAgentPause(callId: String, sessionId: String) {
+        webAgent.pause(sessionId)
+        resolve(callId, "Paused")
+    }
+
+    @JavascriptInterface
+    fun webAgentResume(callId: String, sessionId: String) {
+        webAgent.resume(sessionId)
+        resolve(callId, "Resumed")
+    }
+
+    @JavascriptInterface
+    fun webAgentStopRun(callId: String, sessionId: String) {
+        webAgent.stopRun(sessionId)
+        resolve(callId, "Stopped")
+    }
+
+    @JavascriptInterface
+    fun webAgentListSessions(callId: String) {
+        resolve(callId, webAgent.listSessionsJson())
+    }
+
+    @JavascriptInterface
+    fun webAgentOpenInTab(callId: String, sessionId: String) {
+        val info = webAgent.getSessionInfo(sessionId)
+        if (info == null) {
+            reject(callId, "Session '$sessionId' not active")
+            return
+        }
+        val url = info.optString("url", "about:blank")
+        val prof = info.optString("profileId", "default")
+        mainHandler.post {
+            onOpenTab(url, prof)
+            resolve(callId, JSONObject().put("ok", true).put("url", url).put("profileId", prof))
+        }
+    }
+
+    @JavascriptInterface
+    fun webAgentCloseSession(callId: String, sessionId: String) {
+        webAgent.closeSession(sessionId)
+        resolve(callId, "Closed")
+    }
+
+    @JavascriptInterface
+    fun webAgentCloseAll(callId: String) {
+        webAgent.closeAllSessions()
+        resolve(callId, "Closed all")
     }
 }
