@@ -342,18 +342,26 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await supabase
         .from("zero_chat_messages")
         .select("id, sender_device_id, recipient_device_id, body, transport, status, fcm_message_id, error_message, created_at")
-        .or(`recipient_device_id.eq.${deviceId},sender_device_id.eq.${deviceId}`)
+        .or(`recipient_device_id.eq.${deviceId},sender_device_id.eq.${deviceId},sender_device_id.like.${deviceId}:%`)
         .order("created_at", { ascending: false })
-        .limit(50);
+        .limit(80);
       if (error) throw error;
-      return jsonResponse({ ok: true, messages: data ?? [] });
+      const encoder = new TextEncoder();
+      const enriched = (data ?? []).map((m) => ({
+        ...m,
+        byte_size: encoder.encode(String(m.body ?? "")).length,
+      }));
+      return jsonResponse({ ok: true, messages: enriched });
     }
 
     if (action === "send_push") {
+      const encoder = new TextEncoder();
       const senderDeviceId = String(body?.sender_device_id ?? "").trim() || null;
       const senderName = String(body?.sender_name ?? "Omni Device").trim().slice(0, 60);
-      const recipientDeviceId = String(body?.recipient_device_id ?? senderDeviceId ?? "").trim();
+      const rawRecipient = String(body?.recipient_device_id ?? senderDeviceId ?? "").trim();
+      const recipientDeviceId = rawRecipient.split(":")[0].trim();
       const text = String(body?.body ?? "").trim();
+      const fcmEnabled = body?.fcm_enabled !== false;
       const rawDelay = Number(body?.delay_seconds ?? 0);
       const delaySeconds = Number.isFinite(rawDelay)
         ? Math.min(Math.max(Math.round(rawDelay), 0), 60)
@@ -364,15 +372,33 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ ok: false, error: "recipient_device_id and body are required" }, 400);
       }
 
+      const fullBytes = encoder.encode(text).length;
+
+      // Safe UTF-8 truncation so massive messages never exceed FCM's 4 KB hard cap
+      const truncateUtf8 = (input: string, maxBytes: number): string => {
+        let used = 0;
+        let out = "";
+        for (const ch of input) {
+          const b = encoder.encode(ch).length;
+          if (used + b > maxBytes) break;
+          used += b;
+          out += ch;
+        }
+        return out;
+      };
+
       const { data: device, error: devErr } = await supabase
         .from("zero_chat_devices")
         .select("device_id, display_name, fcm_token")
         .eq("device_id", recipientDeviceId)
         .maybeSingle();
       if (devErr) throw devErr;
-      if (!device?.fcm_token) {
+      if (fcmEnabled && !device?.fcm_token) {
         return jsonResponse({ ok: false, error: "Recipient device not registered." }, 404);
       }
+
+      const transport = fcmEnabled ? "fcm_direct" : "db_fetch";
+      const initialStatus = fcmEnabled ? "queued" : "db_only";
 
       const { data: inserted, error: insErr } = await supabase
         .from("zero_chat_messages")
@@ -380,12 +406,26 @@ Deno.serve(async (req: Request) => {
           sender_device_id: senderDeviceId,
           recipient_device_id: recipientDeviceId,
           body: text,
-          transport: "fcm_direct",
-          status: "queued",
+          transport,
+          status: initialStatus,
         })
         .select("id")
         .single();
       if (insErr) throw insErr;
+
+      // Manual fetch test mode: store in DB only, intentionally skip Google FCM
+      if (!fcmEnabled) {
+        return jsonResponse({
+          ok: true,
+          db_only: true,
+          message_id: inserted.id,
+          byte_size: fullBytes,
+        });
+      }
+
+      const MAX_FCM_BODY_BYTES = 3400;
+      const isTruncated = fullBytes > MAX_FCM_BODY_BYTES;
+      const fcmBody = isTruncated ? truncateUtf8(text, 2200) : text;
 
       const executeDispatch = async (): Promise<{ messageId: string }> => {
         if (delaySeconds > 0) {
@@ -396,16 +436,19 @@ Deno.serve(async (req: Request) => {
           type: "zero_chat",
           id: String(inserted.id),
           sender_name: senderName,
-          body: text,
+          sender_device_id: senderDeviceId ?? "",
+          body: fcmBody,
           transport: "fcm_direct",
           ts: String(Date.now()),
+          is_truncated: isTruncated ? "true" : "false",
+          byte_size: String(fullBytes),
         };
         if (testMode) {
           pushPayload.test_mode = testMode;
         }
 
         try {
-          const push = await sendFcmDataPush(device.fcm_token, pushPayload);
+          const push = await sendFcmDataPush(device!.fcm_token, pushPayload);
           await supabase
             .from("zero_chat_messages")
             .update({ status: "pushed", fcm_message_id: push.messageId })
@@ -436,6 +479,8 @@ Deno.serve(async (req: Request) => {
             queued: true,
             message_id: inserted.id,
             delay_seconds: delaySeconds,
+            byte_size: fullBytes,
+            preview_only: isTruncated,
             server_time: new Date().toISOString(),
           });
         }
@@ -448,6 +493,8 @@ Deno.serve(async (req: Request) => {
           message_id: inserted.id,
           fcm_message_id: push.messageId,
           delay_seconds: delaySeconds,
+          byte_size: fullBytes,
+          preview_only: isTruncated,
         });
       } catch (pushErr) {
         const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
