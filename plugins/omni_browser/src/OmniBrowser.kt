@@ -75,6 +75,16 @@ class OmniBrowser : PluginEntry() {
         )
 
         private val ipcAiSessions = java.util.concurrent.ConcurrentHashMap<String, IpcAiSession>()
+        @Volatile
+        private var ipcWebAgentInstance: com.omni.plugin.browser.engine.GeneralBrowserAgent? = null
+
+        private fun getIpcWebAgent(ctx: Context, bridge: HostBridge): com.omni.plugin.browser.engine.GeneralBrowserAgent {
+            val existing = ipcWebAgentInstance
+            if (existing != null) return existing
+            return com.omni.plugin.browser.engine.GeneralBrowserAgent(ctx.applicationContext, bridge).also {
+                ipcWebAgentInstance = it
+            }
+        }
 
         @Volatile
         private var activeSolverAutomator: AiStudioAutomator? = null
@@ -223,6 +233,7 @@ class OmniBrowser : PluginEntry() {
                     } catch (_: Exception) {}
                 }
             }
+            ipcWebAgentInstance?.closeAllSessions()
         }
     }
 
@@ -444,6 +455,100 @@ class OmniBrowser : PluginEntry() {
             return
         }
 
+        if (event.startsWith("WEB_AGENT_")) {
+            val ctx = payload["context"] as? Context ?: return
+            val bridge = payload["bridge"] as? HostBridge ?: return
+            val agent = getIpcWebAgent(ctx, bridge)
+            val sessionId = (payload["session_id"] as? String) ?: ""
+            @Suppress("UNCHECKED_CAST")
+            val onResult = payload["on_result"] as? (String?, String?) -> Unit
+            @Suppress("UNCHECKED_CAST")
+            val onEvent = payload["on_event"] as? (String) -> Unit
+
+            when (event) {
+                "WEB_AGENT_CREATE" -> {
+                    val profileId = (payload["profile_id"] as? String)?.ifBlank { "default" } ?: "default"
+                    val startUrl = (payload["url"] as? String)?.ifBlank { "about:blank" } ?: "about:blank"
+                    val desktop = (payload["desktop"] as? Boolean) ?: false
+                    agent.createSession(profileId, startUrl, 0, 0, desktop) { sId, err ->
+                        onResult?.invoke(sId, err)
+                    }
+                }
+                "WEB_AGENT_NAVIGATE" -> {
+                    val url = (payload["url"] as? String) ?: "about:blank"
+                    val timeoutMs = (payload["timeout_ms"] as? Long) ?: 20_000L
+                    agent.navigate(sessionId, url, timeoutMs) { res, err ->
+                        onResult?.invoke(res?.toString(), err)
+                    }
+                }
+                "WEB_AGENT_OBSERVE" -> {
+                    val redact = (payload["redact_secrets"] as? Boolean) ?: true
+                    val shot = (payload["include_screenshot"] as? Boolean) ?: false
+                    agent.observe(sessionId, redact, shot) { res, err ->
+                        onResult?.invoke(res?.toString(), err)
+                    }
+                }
+                "WEB_AGENT_ACT" -> {
+                    val actionJson = (payload["action_json"] as? String) ?: "{}"
+                    agent.act(sessionId, actionJson) { res, err ->
+                        onResult?.invoke(res?.toString(), err)
+                    }
+                }
+                "WEB_AGENT_CAPTURE_FRAME" -> {
+                    val q = (payload["quality"] as? Int) ?: 60
+                    val maxW = (payload["max_width"] as? Int) ?: 720
+                    agent.captureFrame(sessionId, q, maxW) { frame, err ->
+                        onResult?.invoke(frame, err)
+                    }
+                }
+                "WEB_AGENT_STREAM_START" -> {
+                    val fps = (payload["fps"] as? Double) ?: 1.0
+                    val q = (payload["quality"] as? Int) ?: 52
+                    val maxW = (payload["max_width"] as? Int) ?: 640
+                    val ok = agent.startStream(sessionId, fps, q, maxW) { ev ->
+                        onEvent?.invoke(ev.toString())
+                    }
+                    onResult?.invoke(if (ok) "started" else null, if (ok) null else "Session not active")
+                }
+                "WEB_AGENT_STREAM_STOP" -> {
+                    agent.stopStream(sessionId)
+                    onResult?.invoke("stopped", null)
+                }
+                "WEB_AGENT_RUN" -> {
+                    val configJson = (payload["config_json"] as? String) ?: "{}"
+                    agent.runGoal(
+                        sessionId = sessionId,
+                        configJson = configJson,
+                        onEvent = { ev -> onEvent?.invoke(ev.toString()) },
+                        onDone = { res, err -> onResult?.invoke(res?.toString(), err) }
+                    )
+                }
+                "WEB_AGENT_PAUSE" -> {
+                    agent.pause(sessionId)
+                    onResult?.invoke("paused", null)
+                }
+                "WEB_AGENT_RESUME" -> {
+                    agent.resume(sessionId)
+                    onResult?.invoke("resumed", null)
+                }
+                "WEB_AGENT_STOP" -> {
+                    agent.stopRun(sessionId)
+                    onResult?.invoke("stopped", null)
+                }
+                "WEB_AGENT_LIST" -> {
+                    onResult?.invoke(agent.listSessionsJson().toString(), null)
+                }
+                "WEB_AGENT_CLOSE" -> {
+                    agent.closeSession(sessionId)
+                    onResult?.invoke("closed", null)
+                }
+                "WEB_AGENT_CLOSE_ALL" -> {
+                    agent.closeAllSessions()
+                    onResult?.invoke("closed_all", null)
+                }
+            }
+            return
+        }
         if (event == "AI_CLOSE_SESSION") {
             val sessionKey = (payload["session_key"] as? String)?.ifBlank { "default_ipc" } ?: "default_ipc"
             val session = ipcAiSessions.remove(sessionKey)
