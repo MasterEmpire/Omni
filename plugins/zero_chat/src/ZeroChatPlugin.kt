@@ -201,6 +201,10 @@ class ZeroChatPlugin : PluginEntry() {
         var devices by remember { mutableStateOf<List<ZeroDeviceItem>>(emptyList()) }
         var targetDeviceId by remember { mutableStateOf(deviceId) }
         var outgoingText by remember { mutableStateOf("Zero-balance test ping!") }
+        var serverMessages by remember { mutableStateOf<List<ZeroServerMessage>>(emptyList()) }
+        var lastFetchReport by remember { mutableStateOf("Not fetched yet") }
+        var selectedDelaySec by remember { mutableIntStateOf(30) }
+        var lastLoopbackId by remember { mutableStateOf("") }
         var statusBanner by remember { mutableStateOf("Ready. Tap Setup or Test Send.") }
         var isBusy by remember { mutableStateOf(false) }
 
