@@ -49,7 +49,10 @@ object ZeroChatStore {
         senderName: String,
         body: String,
         transport: String,
-        tsMillis: Long
+        tsMillis: Long,
+        senderDeviceId: String = "",
+        isTruncated: Boolean = false,
+        byteSize: Int = 0
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existing = try {
@@ -62,10 +65,13 @@ object ZeroChatStore {
         val item = JSONObject().apply {
             put("id", id)
             put("sender_name", senderName)
+            put("sender_device_id", senderDeviceId)
             put("body", body)
             put("transport", transport)
             put("ts", tsMillis)
             put("received_at", System.currentTimeMillis())
+            put("is_truncated", isTruncated)
+            put("byte_size", byteSize)
         }
         updated.put(item)
 
@@ -149,6 +155,9 @@ class ZeroChatFcmService : FirebaseMessagingService() {
             ?: "Zero Chat"
         val transport = data["transport"] ?: "fcm_console"
         val ts = data["ts"]?.toLongOrNull() ?: System.currentTimeMillis()
+        val senderDeviceId = data["sender_device_id"] ?: ""
+        val isTruncated = data["is_truncated"] == "true"
+        val byteSize = data["byte_size"]?.toIntOrNull() ?: body.toByteArray(Charsets.UTF_8).size
 
         ZeroChatStore.appendIncomingMessage(
             context = applicationContext,
@@ -156,7 +165,10 @@ class ZeroChatFcmService : FirebaseMessagingService() {
             senderName = sender,
             body = body,
             transport = transport,
-            tsMillis = ts
+            tsMillis = ts,
+            senderDeviceId = senderDeviceId,
+            isTruncated = isTruncated,
+            byteSize = byteSize
         )
     }
 }
