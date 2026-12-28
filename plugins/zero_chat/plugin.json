@@ -1,0 +1,7 @@
+{
+  "id": "zero_chat",
+  "name": "Zero Chat",
+  "version": "1.0.0",
+  "entryClass": "com.omni.plugin.ZeroChatPlugin",
+  "description": "Zero-balance inbound FCM push + outbound Meta Messenger relay testbed"
+}
