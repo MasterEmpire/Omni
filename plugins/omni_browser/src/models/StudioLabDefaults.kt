@@ -356,9 +356,21 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
                         stop: function() {
                             return rpcCall('webAgentStopRun', [sId]);
                         },
+                        touch: function(normX, normY) {
+                            return rpcCall('webAgentTouch', [sId, Number(normX), Number(normY)]);
+                        },
+                        scroll: function(normDx, normDy) {
+                            return rpcCall('webAgentScroll', [sId, Number(normDx || 0), Number(normDy || 0)]);
+                        },
+                        typeText: function(text, submit) {
+                            return rpcCall('webAgentTypeText', [sId, String(text || ''), !!submit]);
+                        },
+                        pressKey: function(key) {
+                            return rpcCall('webAgentPressKey', [sId, String(key || '')]);
+                        },
                         openInTab: function() {
                             return rpcCall('webAgentOpenInTab', [sId]);
-                        },
+                        },</find>
                         close: function() {
                             return rpcCall('webAgentCloseSession', [sId]);
                         }
