@@ -341,7 +341,7 @@ Deno.serve(async (req: Request) => {
       }
       const { data, error } = await supabase
         .from("zero_chat_messages")
-        .select("id, sender_device_id, recipient_device_id, body, transport, status, created_at")
+        .select("id, sender_device_id, recipient_device_id, body, transport, status, fcm_message_id, error_message, created_at")
         .or(`recipient_device_id.eq.${deviceId},sender_device_id.eq.${deviceId}`)
         .order("created_at", { ascending: false })
         .limit(50);
@@ -354,6 +354,12 @@ Deno.serve(async (req: Request) => {
       const senderName = String(body?.sender_name ?? "Omni Device").trim().slice(0, 60);
       const recipientDeviceId = String(body?.recipient_device_id ?? senderDeviceId ?? "").trim();
       const text = String(body?.body ?? "").trim();
+      const rawDelay = Number(body?.delay_seconds ?? 0);
+      const delaySeconds = Number.isFinite(rawDelay)
+        ? Math.min(Math.max(Math.round(rawDelay), 0), 60)
+        : 0;
+      const testMode = String(body?.test_mode ?? "").trim();
+
       if (!recipientDeviceId || !text) {
         return jsonResponse({ ok: false, error: "recipient_device_id and body are required" }, 400);
       }
@@ -381,32 +387,70 @@ Deno.serve(async (req: Request) => {
         .single();
       if (insErr) throw insErr;
 
-      try {
-        const push = await sendFcmDataPush(device.fcm_token, {
+      const executeDispatch = async (): Promise<{ messageId: string }> => {
+        if (delaySeconds > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000));
+        }
+
+        const pushPayload: Record<string, string> = {
           type: "zero_chat",
           id: String(inserted.id),
           sender_name: senderName,
           body: text,
           transport: "fcm_direct",
           ts: String(Date.now()),
-        });
+        };
+        if (testMode) {
+          pushPayload.test_mode = testMode;
+        }
 
-        await supabase
-          .from("zero_chat_messages")
-          .update({ status: "pushed", fcm_message_id: push.messageId })
-          .eq("id", inserted.id);
+        try {
+          const push = await sendFcmDataPush(device.fcm_token, pushPayload);
+          await supabase
+            .from("zero_chat_messages")
+            .update({ status: "pushed", fcm_message_id: push.messageId })
+            .eq("id", inserted.id);
+          return push;
+        } catch (pushErr) {
+          const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
+          await supabase
+            .from("zero_chat_messages")
+            .update({ status: "failed", error_message: msg })
+            .eq("id", inserted.id);
+          throw pushErr;
+        }
+      };
 
+      if (delaySeconds > 0) {
+        const edgeRuntime = (
+          globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }
+        ).EdgeRuntime;
+        if (edgeRuntime && typeof edgeRuntime.waitUntil === "function") {
+          edgeRuntime.waitUntil(
+            executeDispatch().catch(() => {
+              // Error already recorded in zero_chat_messages.error_message
+            })
+          );
+          return jsonResponse({
+            ok: true,
+            queued: true,
+            message_id: inserted.id,
+            delay_seconds: delaySeconds,
+            server_time: new Date().toISOString(),
+          });
+        }
+      }
+
+      try {
+        const push = await executeDispatch();
         return jsonResponse({
           ok: true,
           message_id: inserted.id,
           fcm_message_id: push.messageId,
+          delay_seconds: delaySeconds,
         });
       } catch (pushErr) {
         const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
-        await supabase
-          .from("zero_chat_messages")
-          .update({ status: "failed", error_message: msg })
-          .eq("id", inserted.id);
         return jsonResponse({ ok: false, error: msg }, 502);
       }
     }
