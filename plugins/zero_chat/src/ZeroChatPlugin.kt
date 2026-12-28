@@ -55,13 +55,24 @@ private data class ZeroInboxItem(
     val senderName: String,
     val body: String,
     val transport: String,
-    val ts: Long
+    val ts: Long,
+    val receivedAt: Long = 0L
 )
 
 private data class ZeroDeviceItem(
     val deviceId: String,
     val displayName: String,
     val lastSeenAt: String
+)
+
+private data class ZeroServerMessage(
+    val id: String,
+    val body: String,
+    val transport: String,
+    val status: String,
+    val fcmMessageId: String,
+    val errorMessage: String,
+    val createdAt: String
 )
 
 class ZeroChatPlugin : PluginEntry() {
@@ -104,7 +115,8 @@ class ZeroChatPlugin : PluginEntry() {
                             senderName = obj.optString("sender_name", "Zero Chat"),
                             body = obj.optString("body"),
                             transport = obj.optString("transport", "fcm_direct"),
-                            ts = obj.optLong("ts", System.currentTimeMillis())
+                            ts = obj.optLong("ts", System.currentTimeMillis()),
+                            receivedAt = obj.optLong("received_at", 0L)
                         )
                     )
                 }
@@ -419,8 +431,14 @@ class ZeroChatPlugin : PluginEntry() {
                                             Spacer(Modifier.height(6.dp))
                                             Text(msg.body, color = Color(0xFFE2E8F0), fontSize = 14.sp)
                                             Spacer(Modifier.height(6.dp))
+                                            val transitLabel = if (msg.receivedAt >= msg.ts && msg.ts > 0L && (msg.receivedAt - msg.ts) < 300_000L) {
+                                                val sec = (msg.receivedAt - msg.ts) / 1000.0
+                                                " • FCM transit ${String.format(Locale.US, "%.1fs", sec)}"
+                                            } else {
+                                                ""
+                                            }
                                             Text(
-                                                timeFmt.format(Date(msg.ts)),
+                                                timeFmt.format(Date(msg.ts)) + transitLabel + if (msg.id.isNotBlank()) " • #${msg.id.take(6)}" else "",
                                                 color = Color(0xFF64748B),
                                                 fontSize = 11.sp
                                             )
@@ -434,6 +452,101 @@ class ZeroChatPlugin : PluginEntry() {
 
                 // TAB 1: TEST SEND
                 1 -> {
+                    fun runServerFetch() {
+                        saveSettings()
+                        isBusy = true
+                        lastFetchReport = "Fetching from Supabase..."
+                        statusBanner = "Running real HTTPS fetch to Supabase..."
+                        val startedAt = System.currentTimeMillis()
+                        scope.launch {
+                            val res = callEdgeFunction(
+                                supabaseUrl,
+                                anonKey,
+                                passcode,
+                                JSONObject()
+                                    .put("action", "list_messages")
+                                    .put("device_id", deviceId)
+                            )
+                            val elapsedMs = System.currentTimeMillis() - startedAt
+                            isBusy = false
+                            res.onSuccess { json ->
+                                val arr = json.optJSONArray("messages") ?: JSONArray()
+                                val parsed = buildList {
+                                    for (i in 0 until arr.length()) {
+                                        val o = arr.optJSONObject(i) ?: continue
+                                        add(
+                                            ZeroServerMessage(
+                                                id = o.optString("id"),
+                                                body = o.optString("body"),
+                                                transport = o.optString("transport"),
+                                                status = o.optString("status"),
+                                                fcmMessageId = o.optString("fcm_message_id"),
+                                                errorMessage = o.optString("error_message"),
+                                                createdAt = o.optString("created_at")
+                                            )
+                                        )
+                                    }
+                                }
+                                serverMessages = parsed
+                                lastFetchReport = "OK • ${elapsedMs}ms • ${parsed.size} row(s) fetched from Supabase"
+                                statusBanner = "Fetch succeeded in ${elapsedMs}ms (${parsed.size} server message(s))."
+                                bridge.vibrate(40L)
+                            }.onFailure { err ->
+                                lastFetchReport = "FAILED • ${elapsedMs}ms • ${err.message}"
+                                statusBanner = "Fetch failed: ${err.message}"
+                            }
+                        }
+                    }
+
+                    fun runPush(recipient: String, text: String, delaySec: Int, isLoopback: Boolean) {
+                        if (text.isBlank()) {
+                            statusBanner = "Type a message first."
+                            return
+                        }
+                        saveSettings()
+                        isBusy = true
+                        statusBanner = if (delaySec > 0) {
+                            "Scheduling real FCM push (${delaySec}s server delay)..."
+                        } else {
+                            "Sending FCM push via Supabase..."
+                        }
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("action", "send_push")
+                                .put("sender_device_id", deviceId)
+                                .put("sender_name", displayName.trim().ifEmpty { "Omni Device" })
+                                .put("recipient_device_id", recipient)
+                                .put("body", text)
+                                .put("delay_seconds", delaySec)
+                            if (isLoopback) {
+                                payload.put("test_mode", "self_loopback")
+                            }
+                            val res = callEdgeFunction(supabaseUrl, anonKey, passcode, payload)
+                            isBusy = false
+                            res.onSuccess {
+                                val msgId = it.optString("message_id")
+                                if (isLoopback && msgId.isNotBlank()) {
+                                    lastLoopbackId = msgId
+                                }
+                                bridge.vibrate(60L)
+                                if (it.optBoolean("queued", false)) {
+                                    statusBanner = "QUEUED #${msgId.take(6)}! Turn Wi-Fi OFF now—server fires real FCM in ${it.optInt("delay_seconds", delaySec)}s!"
+                                    bridge.showToast("Queued! Switch to 0-balance SIM now!")
+                                } else {
+                                    statusBanner = "Push dispatched #${msgId.take(6)} • FCM: ${it.optString("fcm_message_id").takeLast(12)}"
+                                    bridge.showToast("FCM Push Sent!")
+                                }
+                            }.onFailure { err ->
+                                statusBanner = "Send failed: ${err.message}"
+                            }
+                        }
+                    }
+
+                    val loopbackServerRow = if (lastLoopbackId.isNotBlank()) {
+                        serverMessages.find { it.id == lastLoopbackId }
+                    } else null
+                    val loopbackArrivedLocal = lastLoopbackId.isNotBlank() && inbox.any { it.id == lastLoopbackId }
+
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -441,6 +554,7 @@ class ZeroChatPlugin : PluginEntry() {
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        // Single-Phone Real Loopback Card
                         Card(
                             colors = CardDefaults.cardColors(containerColor = Color(0xFF111B2E)),
                             shape = RoundedCornerShape(14.dp),
@@ -451,7 +565,243 @@ class ZeroChatPlugin : PluginEntry() {
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    "Send Test FCM Push",
+                                    "1-Phone Real Loopback Test (You → You)",
+                                    color = Color(0xFFFBBF24),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                                Text(
+                                    "1. Pick a server delay below and tap Queue Loopback Push while online.\n2. Immediately turn Wi-Fi OFF and leave only your 0-balance SIM data ON.\n3. Wait for Supabase to fire a REAL FCM push down mtalk:5228.",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(0, 15, 30, 60).forEach { sec ->
+                                        val selected = selectedDelaySec == sec
+                                        Surface(
+                                            color = if (selected) Color(0xFFD97706) else Color(0xFF0F172A),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { selectedDelaySec = sec }
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    "${sec}s",
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Button(
+                                    enabled = !isBusy,
+                                    onClick = {
+                                        val stamp = timeFmt.format(Date())
+                                        val text = "Loopback test ($stamp, ${selectedDelaySec}s delay) — real FCM via Supabase"
+                                        runPush(deviceId, text, selectedDelaySec, isLoopback = true)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        if (selectedDelaySec == 0) "Send Real Self-Push Now" else "Queue Real Self-Push (${selectedDelaySec}s Delay)",
+                                        color = Color.White
+                                    )
+                                }
+
+                                if (lastLoopbackId.isNotBlank()) {
+                                    HorizontalDivider(color = Color(0xFF1E293B))
+                                    Text(
+                                        "Proof Tracker • #${lastLoopbackId.take(6)}",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val serverStatusText = when {
+                                            loopbackServerRow?.status == "pushed" -> "SERVER: PUSHED"
+                                            loopbackServerRow?.status == "failed" -> "SERVER: FAILED"
+                                            loopbackServerRow?.status == "queued" -> "SERVER: QUEUED"
+                                            else -> "SERVER: TAP FETCH"
+                                        }
+                                        val serverColor = when (loopbackServerRow?.status) {
+                                            "pushed" -> Color(0xFF047857)
+                                            "failed" -> Color(0xFF991B1B)
+                                            "queued" -> Color(0xFF92400E)
+                                            else -> Color(0xFF334155)
+                                        }
+                                        Surface(
+                                            color = serverColor,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                serverStatusText,
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            color = if (loopbackArrivedLocal) Color(0xFF047857) else Color(0xFF334155),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                if (loopbackArrivedLocal) "PHONE: RECEIVED" else "PHONE: WAITING",
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Real Server Fetch Diagnostic Card
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF111B2E)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Real Server Fetch Test (Pull from Supabase)",
+                                    color = Color(0xFF22D3EE),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                                Text(
+                                    "Tries a real HTTPS pull right now on whichever network is active. Run this on 0-balance SIM data to verify if fetching works too!",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp
+                                )
+                                Button(
+                                    enabled = !isBusy,
+                                    onClick = { runServerFetch() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7490)),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Fetch Server Messages", color = Color.White)
+                                }
+                                Surface(
+                                    color = Color(0xFF0F172A),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        lastFetchReport,
+                                        color = if (lastFetchReport.startsWith("OK")) Color(0xFF34D399)
+                                        else if (lastFetchReport.startsWith("FAILED")) Color(0xFFFCA5A5)
+                                        else Color(0xFF94A3B8),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                                if (serverMessages.isNotEmpty()) {
+                                    HorizontalDivider(color = Color(0xFF1E293B))
+                                    serverMessages.take(8).forEach { sMsg ->
+                                        val sBadgeColor = when (sMsg.status) {
+                                            "pushed" -> Color(0xFF047857)
+                                            "failed" -> Color(0xFF991B1B)
+                                            else -> Color(0xFF92400E)
+                                        }
+                                        Surface(
+                                            color = Color(0xFF0F172A),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        "#${sMsg.id.take(6)} • ${sMsg.transport}",
+                                                        color = Color(0xFFCBD5E1),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                    Surface(
+                                                        color = sBadgeColor,
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            sMsg.status.uppercase(Locale.US),
+                                                            color = Color.White,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    sMsg.body,
+                                                    color = Color(0xFFE2E8F0),
+                                                    fontSize = 12.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (sMsg.errorMessage.isNotBlank()) {
+                                                    Text(
+                                                        "Error: ${sMsg.errorMessage}",
+                                                        color = Color(0xFFFCA5A5),
+                                                        fontSize = 10.sp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                } else if (sMsg.fcmMessageId.isNotBlank()) {
+                                                    Text(
+                                                        "FCM: ${sMsg.fcmMessageId.takeLast(18)}",
+                                                        color = Color(0xFF64748B),
+                                                        fontSize = 10.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Standard Custom Send Card
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF111B2E)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    "Send Custom FCM Push",
                                     color = Color(0xFF22D3EE),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
@@ -476,32 +826,7 @@ class ZeroChatPlugin : PluginEntry() {
                                 ) {
                                     Button(
                                         enabled = !isBusy,
-                                        onClick = {
-                                            saveSettings()
-                                            isBusy = true
-                                            statusBanner = "Sending FCM push via Supabase..."
-                                            scope.launch {
-                                                val res = callEdgeFunction(
-                                                    supabaseUrl,
-                                                    anonKey,
-                                                    passcode,
-                                                    JSONObject()
-                                                        .put("action", "send_push")
-                                                        .put("sender_device_id", deviceId)
-                                                        .put("sender_name", displayName.trim().ifEmpty { "Omni Device" })
-                                                        .put("recipient_device_id", targetDeviceId)
-                                                        .put("body", outgoingText.trim())
-                                                )
-                                                isBusy = false
-                                                res.onSuccess {
-                                                    bridge.vibrate(60L)
-                                                    statusBanner = "Push dispatched! ID: ${it.optString("fcm_message_id").takeLast(12)}"
-                                                    bridge.showToast("FCM Push Sent!")
-                                                }.onFailure { err ->
-                                                    statusBanner = "Send failed: ${err.message}"
-                                                }
-                                            }
-                                        },
+                                        onClick = { runPush(targetDeviceId, outgoingText.trim(), selectedDelaySec, isLoopback = (targetDeviceId == deviceId)) },
                                         modifier = Modifier.weight(1f),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0891B2)),
                                         shape = RoundedCornerShape(10.dp)
@@ -629,7 +954,6 @@ class ZeroChatPlugin : PluginEntry() {
                         }
                     }
                 }
-
                 // TAB 2: SETUP
                 else -> {
                     Column(
