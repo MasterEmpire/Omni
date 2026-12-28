@@ -35,7 +35,8 @@ class OmniStudioLabBridge(
     private val onPipelineStateChanged: (Boolean) -> Unit = {},
     private val onOpenTab: (url: String, profileId: String?) -> Unit = { _, _ -> },
     private val onOpenAgentTab: (sessionId: String, url: String, profileId: String?) -> Unit = { _, url, prof -> onOpenTab(url, prof) }
-) {</find>
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())</find>
     private val mainHandler = Handler(Looper.getMainLooper())
     private var savedWindowBrightness: Float? = null
     private var savedSystemBrightness: Int? = null
