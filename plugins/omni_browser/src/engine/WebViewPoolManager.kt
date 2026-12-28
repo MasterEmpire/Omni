@@ -563,7 +563,7 @@ class WebViewPoolManager(
                 onOpenAgentTab = { sId, url, profId ->
                     listener.onOpenOrReuseAgentTab(sId, url, profId)
                 }
-            )</find>
+            )
             addJavascriptInterface(studioLabBridge, "__OmniStudioLabBridge")
             tabLabBridges[tabId] = studioLabBridge
 
