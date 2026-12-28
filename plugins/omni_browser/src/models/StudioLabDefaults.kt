@@ -316,6 +316,61 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
                 }
                 return false;
             }
+        },
+        webAgent: {
+            createSession: function(opts) {
+                opts = opts || {};
+                return rpcCall('webAgentCreateSession', [JSON.stringify(opts)]).then(function(res) {
+                    var sId = res.sessionId;
+                    var resolvedProf = res.profileId || opts.profile || 'default';
+                    return {
+                        id: sId,
+                        profile: resolvedProf,
+                        navigate: function(url, timeoutMs) {
+                            return rpcCall('webAgentNavigate', [sId, String(url || ''), Number(timeoutMs || 20000)]);
+                        },
+                        observe: function(obsOpts) {
+                            return rpcCall('webAgentObserve', [sId, JSON.stringify(obsOpts || {})]);
+                        },
+                        act: function(actionObj) {
+                            return rpcCall('webAgentAct', [sId, JSON.stringify(actionObj || {})]);
+                        },
+                        captureFrame: function(frameOpts) {
+                            return rpcCall('webAgentCaptureFrame', [sId, JSON.stringify(frameOpts || {})]);
+                        },
+                        startStream: function(streamOpts, onFrame) {
+                            return rpcCall('webAgentStartStream', [sId, JSON.stringify(streamOpts || {})], onFrame);
+                        },
+                        stopStream: function() {
+                            return rpcCall('webAgentStopStream', [sId]);
+                        },
+                        run: function(runConfig, onEvent) {
+                            return rpcCall('webAgentRunGoal', [sId, JSON.stringify(runConfig || {})], onEvent);
+                        },
+                        pause: function() {
+                            return rpcCall('webAgentPause', [sId]);
+                        },
+                        resume: function() {
+                            return rpcCall('webAgentResume', [sId]);
+                        },
+                        stop: function() {
+                            return rpcCall('webAgentStopRun', [sId]);
+                        },
+                        openInTab: function() {
+                            return rpcCall('webAgentOpenInTab', [sId]);
+                        },
+                        close: function() {
+                            return rpcCall('webAgentCloseSession', [sId]);
+                        }
+                    };
+                });
+            },
+            listSessions: function() {
+                return rpcCall('webAgentListSessions', []);
+            },
+            closeAll: function() {
+                return rpcCall('webAgentCloseAll', []);
+            }
         }
     };
     console.log("⚡ [Omni Studio Lab] window.Omni SDK initialized & ready.");
