@@ -454,6 +454,11 @@ class BrowserStateHolder(
                 syncHeadlessWebViewAnchors()
             }
         }
+        com.omni.plugin.browser.engine.GeneralBrowserAgent.onLivePoolChanged = {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                syncHeadlessWebViewAnchors()
+            }
+        }
 
         try {
             val prefs = context.getSharedPreferences("omni_browser_prefs", Context.MODE_PRIVATE)
@@ -751,6 +756,7 @@ if ("full_source" in remaining) {
 
             val hotEngines = poolManager.pool.size +
                 com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.size +
+                com.omni.plugin.browser.engine.GeneralBrowserAgent.liveWebViews.size +
                 poolManager.pendingPurge.size
             val enginePressure = (hotEngines * 7).coerceAtMost(95).toDouble()
 
@@ -963,7 +969,8 @@ if ("full_source" in remaining) {
         // 3. Kill all IPC AI sessions, automators, headless puppets & EVERY tab WebView (0 exceptions)
         com.omni.plugin.browser.OmniBrowser.clearAllIpcSessions()
         automator.stop(containerLayout)
-        val nukedPuppets = com.omni.plugin.browser.engine.AiStudioAutomator.nukeAllHeadlessWebViews(bridge)
+        val nukedPuppets = com.omni.plugin.browser.engine.AiStudioAutomator.nukeAllHeadlessWebViews(bridge) +
+            com.omni.plugin.browser.engine.GeneralBrowserAgent.nukeAllWebViews(bridge)
         val nukedTabs = poolManager.nukeAllTabs(containerLayout)
 
         currentWebView = null
@@ -4921,7 +4928,9 @@ poolManager.pool.remove(targetId)?.let { wv ->
             activePlaybookTabIds.remove(tabId)
             com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "pipeline_stopped")
             syncHeadlessWebViewAnchors()
-            if (activePlaybookTabIds.isEmpty() && isBackgroundOverlayHosting && com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.isEmpty()) {
+            if (activePlaybookTabIds.isEmpty() && isBackgroundOverlayHosting &&
+                com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.isEmpty() &&
+                com.omni.plugin.browser.engine.GeneralBrowserAgent.liveWebViews.isEmpty()) {
                 exitBackgroundExecutionMode()
             }
         }
@@ -4929,7 +4938,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     fun syncHeadlessWebViewAnchors() {
         com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "anchor_sync")
-        val headlessList = com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList()
+        val headlessList = (com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList() +
+            com.omni.plugin.browser.engine.GeneralBrowserAgent.liveWebViews.toList()).distinct()
 
         if (isBackgroundOverlayHosting) {
             val hostBox = backgroundHostOverlayView
@@ -4991,7 +5001,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     fun enterBackgroundExecutionMode() {
         com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "on_stop")
-        val headlessList = com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList()
+        val headlessList = (com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList() +
+            com.omni.plugin.browser.engine.GeneralBrowserAgent.liveWebViews.toList()).distinct()
         val playbookWvs = activePlaybookTabIds.mapNotNull { poolManager.pool[it] }
         val aiTabWvs = tabs.filter { isLiveAiTab(it) }.mapNotNull { poolManager.pool[it.id] }
         val liveTabWvs = (playbookWvs + aiTabWvs).distinct()
