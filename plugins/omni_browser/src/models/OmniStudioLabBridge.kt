@@ -1325,30 +1325,36 @@ class OmniStudioLabBridge(
     // --- 3. Conduit IDE Interoperability ---
     @JavascriptInterface
     fun idePullFiles(callId: String, project: String, filesJson: String) {
-        scope.launch(Dispatchers.IO) {
+        mainHandler.post {
             try {
                 val arr = JSONArray(filesJson)
                 val fileList = mutableListOf<String>()
                 for (i in 0 until arr.length()) fileList.add(arr.getString(i))
 
-                onIdePull(project, fileList) { dumpText, count ->
-                    val resArr = JSONArray()
-                    dumpText.split(Regex("--- START OF FILE [^\n]+ ---")).filter { it.isNotBlank() }.forEach { chunk ->
-                        val pathLine = chunk.lines().find { it.startsWith("FILE:") }
-                        val path = pathLine?.removePrefix("FILE:")?.trim() ?: "unknown"
-                        val content = chunk.substringAfter(pathLine ?: "").trim()
-                        resArr.put(JSONObject().apply {
-                            put("path", path)
-                            put("content", content)
-                        })
+                onIdePull(project, fileList) { dumpText, _ ->
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            val resArr = JSONArray()
+                            dumpText.split(Regex("--- START OF FILE [^\n]+ ---")).filter { it.isNotBlank() }.forEach { chunk ->
+                                val pathLine = chunk.lines().find { it.startsWith("FILE:") }
+                                val path = pathLine?.removePrefix("FILE:")?.trim() ?: "unknown"
+                                val content = chunk.substringAfter(pathLine ?: "").trim()
+                                resArr.put(JSONObject().apply {
+                                    put("path", path)
+                                    put("content", content)
+                                })
+                            }
+                            if (resArr.length() == 0 && dumpText.isNotBlank()) {
+                                resArr.put(JSONObject().apply {
+                                    put("path", fileList.firstOrNull() ?: "project_files")
+                                    put("content", dumpText)
+                                })
+                            }
+                            resolve(callId, resArr)
+                        } catch (e: Exception) {
+                            reject(callId, "IDE Pull parse error: ${e.message}")
+                        }
                     }
-                    if (resArr.length() == 0 && dumpText.isNotBlank()) {
-                        resArr.put(JSONObject().apply {
-                            put("path", fileList.firstOrNull() ?: "project_files")
-                            put("content", dumpText)
-                        })
-                    }
-                    resolve(callId, resArr)
                 }
             } catch (e: Exception) {
                 reject(callId, "IDE Pull error: ${e.message}")
