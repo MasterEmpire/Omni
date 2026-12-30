@@ -95,7 +95,9 @@ class ProxyEngine(
     private val hogDetector = HogDetectorEngine()
     @Volatile private var requeryScheduled = false
 
-    @Volatile var currentProfile: NetworkProfile = attribution.resolveCurrentProfile()
+        private val focusIpcPrefs = context.applicationContext.getSharedPreferences("omni_focus_shield_ipc", Context.MODE_PRIVATE)
+    @Volatile private var telegramBlockedNow: Boolean = false
+@Volatile var currentProfile: NetworkProfile = attribution.resolveCurrentProfile()
         private set
 
     val accessLogs: MutableList<AccessLogItem> = Collections.synchronizedList(ArrayList())
@@ -1236,16 +1238,29 @@ class ProxyEngine(
         val appInfo = attribution.resolveAppInfo(uid)
 
         val isDnsQuery = pkt.dstPort == 53
+        val tgBlocked = telegramBlockedNow
+        if (!isDnsQuery && tgBlocked) {
+            val knownUdpHost = dnsSniffer.peek(pkt.dstIpStr)?.hostname
+            if (adultFilter.isTelegramIp(pkt.dstIp) || (!knownUdpHost.isNullOrBlank() && adultFilter.isTelegramDomain(knownUdpHost))) {
+                blockedCounter.incrementAndGet()
+                if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
+                blockedUdpCooldown[key] = now + 5_000L
+                recordCustomLog(appInfo, pkt.dstIpStr, knownUdpHost ?: "Telegram Server", pkt.dstPort, 17, FilterDecision.DENY)
+                stateDirty = true
+                return
+            }
+        }
         if (isDnsQuery && pkt.payloadLength >= 13) {
             val qname = adultFilter.extractDnsQueryName(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
             if (!qname.isNullOrBlank()) {
+                val tgHit = tgBlocked && adultFilter.isTelegramDomain(qname)
                 val adultHit = adultFilter.isBlockedDomain(qname)
                 val dohHit = adultFilter.isDohBypassDomain(qname)
-                if (adultHit || dohHit) {
+                if (tgHit || adultHit || dohHit) {
                     blockedCounter.incrementAndGet()
                     if (blockedUdpCooldown.size >= 512) blockedUdpCooldown.clear()
                     blockedUdpCooldown[key] = now + 5_000L
-                    if (adultHit) {
+                    if (tgHit || adultHit) {
                         recordCustomLog(appInfo, pkt.dstIpStr, qname, pkt.dstPort, 17, FilterDecision.DENY)
                     }
                     adultFilter.buildNxdomainResponse(pkt.raw, pkt.payloadOffset, pkt.payloadLength)?.let { nx ->
