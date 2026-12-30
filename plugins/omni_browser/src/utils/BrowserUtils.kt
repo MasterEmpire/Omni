@@ -1709,13 +1709,15 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         return { els: els, ctxTypes: ctxTypes, msTags: msSet };
     }
 
-    function locateStore() {
+    function locateStore(allowReadonly) {
         try {
+        var checkSig = allowReadonly ? isReadableSignal : isWritableSignal;
         if (state.bg && state.col && state.acSig && state.entitiesSig && state.zdSig) {
             try {
                 var curEnt = state.entitiesSig();
                 var curAc = state.acSig();
-                if (curEnt instanceof Map && Array.isArray(curAc) && curAc[0] === state.col && Array.isArray(state.zdSig())) {
+                var writableOk = allowReadonly || (isWritableSignal(state.entitiesSig) && isWritableSignal(state.zdSig));
+                if (writableOk && curEnt instanceof Map && Array.isArray(curAc) && curAc[0] === state.col && Array.isArray(state.zdSig())) {
                     return { store: state, diag: null };
                 }
             } catch(_) {}
@@ -1857,7 +1859,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                     if (sigKeysSample.length === 0 && (typeof val.set === 'function' || typeof val.update === 'function')) {
                         try { sigKeysSample = Object.keys(val).slice(0, 8); } catch(_) {}
                     }
-                    if (isReadableSignal(val)) {
+                    if (checkSig(val)) {
                         var inner;
                         try { inner = val(); } catch(_) { continue; }
                         if (inner instanceof Map) {
@@ -1916,7 +1918,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 var hk = hKeys[i];
                 var hv;
                 try { hv = holderObj[hk]; } catch(_) { continue; }
-                if (!isReadableSignal(hv)) continue;
+                if (!checkSig(hv)) continue;
                 var arr;
                 try { arr = hv(); } catch(_) { continue; }
                 if (!Array.isArray(arr) || arr.length === 0 || arr.length > 4) continue;
@@ -1932,7 +1934,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                     for (var j = 0; j < c0Keys.length; j++) {
                         var cv;
                         try { cv = c0[c0Keys[j]]; } catch(_) { continue; }
-                        if (isReadableSignal(cv)) {
+                        if (checkSig(cv)) {
                             try { if (Array.isArray(cv())) hasArrSig = true; } catch(_) {}
                         } else if (cv && typeof cv === 'object' && typeof cv.model === 'function') {
                             hasModelObj = true;
@@ -1945,7 +1947,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
 
         function findZdOn(colObj, entMap) {
-            if (isReadableSignal(colObj.zd)) {
+            if (checkSig(colObj.zd)) {
                 try { if (Array.isArray(colObj.zd())) return { sig: colObj.zd, key: 'zd' }; } catch(_) {}
             }
             var cKeys;
@@ -1955,7 +1957,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 var ck = cKeys[i];
                 var cs;
                 try { cs = colObj[ck]; } catch(_) { continue; }
-                if (!isReadableSignal(cs)) continue;
+                if (!checkSig(cs)) continue;
                 var cv;
                 try { cv = cs(); } catch(_) { continue; }
                 if (Array.isArray(cv)) {
@@ -2208,7 +2210,10 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             opts = opts || {};
             var includeThoughts = !!opts.includeThoughts;
             try {
-                var res = locateStore();
+                var res = locateStore(false);
+                if (!res.store) {
+                    res = locateStore(true);
+                }
                 if (!res.store) {
                     var rawTurns = Array.from(document.querySelectorAll('ms-chat-turn, .chat-turn-container'));
                     rawTurns = rawTurns.filter(function(el, idx) {
