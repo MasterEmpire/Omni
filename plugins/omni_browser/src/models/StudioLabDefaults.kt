@@ -370,7 +370,7 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
                         },
                         openInTab: function() {
                             return rpcCall('webAgentOpenInTab', [sId]);
-                        },</find>
+                        },
                         close: function() {
                             return rpcCall('webAgentCloseSession', [sId]);
                         }
