@@ -1326,6 +1326,15 @@ if ("full_source" in remaining) {
 
         dragJob?.cancel()
         bridge.log("SWIPE_DEBUG", "onTopBarDragStart -> tabCount=${tabs.size}, activeTabId=$activeTabId")
+        val dragTabId = activeTabId
+        val dragWv = currentWebView
+        if (dragWv != null && !isCurrentTabHibernated && !isHomeOverlayOpen && currentUrl != "about:blank") {
+            dragWv.captureThumbnailAsync { thumb ->
+                if (thumb != null) {
+                    tabs = tabs.map { if (it.id == dragTabId) it.copy(thumbnail = thumb) else it }
+                }
+            }
+        }
 
         isTabSwiping = true
         swipeTargetTab = null
@@ -4737,18 +4746,50 @@ poolManager.pool.remove(targetId)?.let { wv ->
             aiNavArrowOffsetY = y
         )
     }
+    private var isOpeningTabSwitcher = false
+
     fun openTabSwitcher(focusManager: androidx.compose.ui.focus.FocusManager? = null) {
+        if (isTabSwitcherOpen || isOpeningTabSwitcher) return
         if (isSearchFocused) {
             dismissSearch()
         }
         focusManager?.clearFocus()
-        val thumb = currentWebView?.captureThumbnail()
-        val bundle = Bundle()
-        currentWebView?.saveState(bundle)
-        tabs = tabs.map { if (it.id == activeTabId) it.copy(stateBundle = bundle, thumbnail = thumb ?: it.thumbnail) else it }
-        android.webkit.CookieManager.getInstance().flush()
-        containerLayout?.visibility = android.view.View.INVISIBLE
-        isTabSwitcherOpen = true
+
+        val activeWv = currentWebView
+        val capturedTabId = activeTabId
+        val shouldPixelCopy = activeWv != null &&
+            !isCurrentTabHibernated &&
+            !isHomeOverlayOpen &&
+            currentUrl != "about:blank" &&
+            activeWv.visibility == android.view.View.VISIBLE &&
+            activeWv.width > 0 &&
+            activeWv.height > 0
+
+        fun finishOpen(capturedThumb: Bitmap?) {
+            isOpeningTabSwitcher = false
+            val bundle = Bundle()
+            activeWv?.saveState(bundle)
+            tabs = tabs.map {
+                if (it.id == capturedTabId) {
+                    it.copy(
+                        stateBundle = bundle,
+                        thumbnail = capturedThumb ?: it.thumbnail
+                    )
+                } else it
+            }
+            android.webkit.CookieManager.getInstance().flush()
+            containerLayout?.visibility = android.view.View.INVISIBLE
+            isTabSwitcherOpen = true
+        }
+
+        if (shouldPixelCopy && activeWv != null) {
+            isOpeningTabSwitcher = true
+            activeWv.captureThumbnailAsync { thumb ->
+                finishOpen(thumb)
+            }
+        } else {
+            finishOpen(activeWv?.captureThumbnail())
+        }
     }
 
     fun reloadCurrentPage() {
