@@ -1515,13 +1515,19 @@ fun ExportAiStudioChatDialog(
     jsonText: String,
     errorText: String?,
     diagJson: String,
+    profiles: List<BrowserProfile> = emptyList(),
+    aiAnalytics: Map<String, com.omni.plugin.browser.models.ProfileAiAnalytics> = emptyMap(),
+    selectedProfileId: String = "default",
     onToggleIncludeThoughts: (Boolean) -> Unit,
     onCopyJson: () -> Unit,
     onSaveFile: () -> Unit,
     onOpenInThreadArchitect: () -> Unit,
+    onOpenInProfile: (String) -> Unit = {},
     onCopyDiag: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showProfilePicker by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1E2228),
@@ -1682,10 +1688,129 @@ fun ExportAiStudioChatDialog(
                             Text("🧩 Architect", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    Button(
+                        onClick = { showProfilePicker = true },
+                        enabled = !isExporting && jsonText.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().height(36.dp)
+                    ) {
+                        Text("🚀 Load in Profile & Go", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         },
-        confirmButton = {
+                confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3C4043))
+            ) {
+                Text("Close", color = Color.White, fontSize = 11.sp)
+            }
+        }
+    )
+
+    if (showProfilePicker) {
+        val nowMs = remember { System.currentTimeMillis() }
+        val todayKey = remember(nowMs) { getAnalyticsTodayKey(nowMs) }
+        val pickerProfiles = remember(profiles) {
+            profiles.ifEmpty { listOf(BrowserProfile("default", "Default", 0xFF2979FF)) }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showProfilePicker = false },
+            containerColor = Color(0xFF1E2228),
+            title = {
+                Column {
+                    Text("Choose Profile & Go", color = Color(0xFFE8EAED), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Opens a fresh AI Studio tab and loads this chat directly", color = Color(0xFF8B949E), fontSize = 11.sp)
+                }
+            },
+            text = {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                ) {
+                    items(pickerProfiles.size, key = { idx -> pickerProfiles[idx].id }) { idx ->
+                        val prof = pickerProfiles[idx]
+                        val analytic = aiAnalytics[prof.id]
+                        val needsVerify = analytic?.needsVerification ?: false
+                        val isQuota = isQuotaCurrentlyActive(analytic?.lastTextQuotaHitTimestamp ?: 0L, nowMs)
+                        val promptsToday = analytic?.effectivePromptsToday(todayKey) ?: 0
+                        val profColor = Color(prof.colorValue)
+                        val isCurrent = prof.id == selectedProfileId
+
+                        val (badgeText, badgeColor) = when {
+                            needsVerify -> "Verify" to Color(0xFFF85149)
+                            isQuota -> "Quota" to Color(0xFFE3B341)
+                            else -> "Ready • ${promptsToday}t" to Color(0xFF3FB950)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isCurrent) profColor.copy(alpha = 0.14f) else Color(0xFF161B22),
+                            border = BorderStroke(1.dp, if (isCurrent) profColor else Color(0xFF30363D)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showProfilePicker = false
+                                    onOpenInProfile(prof.id)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(profColor)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = if (isCurrent) "${prof.name} (Current)" else prof.name,
+                                            color = Color(0xFFE8EAED),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = badgeColor.copy(alpha = 0.16f),
+                                    border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        color = badgeColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProfilePicker = false }) {
+                    Text("Cancel", color = Color(0xFF9AA0A6))
+                }
+            }
+        )
+    }
+}
+confirmButton = {
             Button(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3C4043))
