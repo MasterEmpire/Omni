@@ -1088,7 +1088,7 @@ object LiveAutoPilotEngine {
                 function processAutoPilotTick(forceImmediate, logDiagnostics) {
                     if (!window.__omniLiveAutoPilotActive) return;
 
-                    if (forceImmediate) {
+                    if (forceImmediate && logDiagnostics) {
                         try {
                             const scroller = document.querySelector('ms-autoscroll-container, .chat-view-container, .chat-history');
                             if (scroller) scroller.scrollTop = scroller.scrollHeight;
