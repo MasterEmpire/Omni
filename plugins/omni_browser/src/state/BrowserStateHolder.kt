@@ -2360,11 +2360,11 @@ poolManager.pool.remove(targetId)?.let { wv ->
         }
     }
 
-    private var pendingPlaybookPullCallback: ((String, Int) -> Unit)? = null
+    private val pendingPlaybookPullCallbacks = ArrayDeque<(String, Int) -> Unit>()
     private var pendingPlaybookCommitCallback: ((String, String) -> Unit)? = null
 
     override fun onPlaybookFilePullRequested(project: String, files: List<String>, onResult: (String, Int) -> Unit) {
-        pendingPlaybookPullCallback = onResult
+        pendingPlaybookPullCallbacks.addLast(onResult)
         val xml = "<pull_files project=\"${project}\" files=\"${files.joinToString(",")}\" />"
         executeFilePullDirectly(xml, sourceTabId = null, trackSourceQueue = false)
     }
@@ -2375,9 +2375,8 @@ poolManager.pool.remove(targetId)?.let { wv ->
     }
 
     override fun onFilesPulled(dumpText: String, fileCount: Int) {
-        val playbookCb = pendingPlaybookPullCallback
+        val playbookCb = pendingPlaybookPullCallbacks.removeFirstOrNull()
         if (playbookCb != null) {
-            pendingPlaybookPullCallback = null
             bridge.log("STUDIO_LAB", "Delivering pulled files directly to Playbook callback ($fileCount file(s))")
             playbookCb(dumpText, fileCount)
             return
