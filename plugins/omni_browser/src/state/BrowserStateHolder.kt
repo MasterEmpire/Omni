@@ -2759,6 +2759,66 @@ poolManager.pool.remove(targetId)?.let { wv ->
             bridge.showToast("Copied JSON! Open Thread Architect -> Paste")
         }
     }
+    fun launchExportedChatInProfile(targetProfileId: String) {
+        if (exportChatJson.isBlank()) {
+            bridge.showToast("No exported chat data to load")
+            return
+        }
+        try {
+            val exported = org.json.JSONObject(exportChatJson)
+            val rawTurns = exported.optJSONArray("turns") ?: org.json.JSONArray()
+            val cleanTurns = org.json.JSONArray()
+            for (i in 0 until rawTurns.length()) {
+                val t = rawTurns.optJSONObject(i) ?: continue
+                if (t.optBoolean("thought", false)) continue
+                val txt = t.optString("text", "")
+                if (txt.isBlank()) continue
+                val role = if (t.optString("role", "user").equals("model", ignoreCase = true) ||
+                    t.optString("role", "user").equals("assistant", ignoreCase = true)
+                ) "model" else "user"
+                cleanTurns.put(org.json.JSONObject().apply {
+                    put("role", role)
+                    put("text", txt)
+                })
+            }
+
+            if (cleanTurns.length() == 0) {
+                bridge.showToast("Exported chat has no turns to load")
+                return
+            }
+
+            var pendingPrompt = ""
+            val lastIdx = cleanTurns.length() - 1
+            if (lastIdx >= 0 && cleanTurns.optJSONObject(lastIdx)?.optString("role") == "user") {
+                pendingPrompt = cleanTurns.optJSONObject(lastIdx)?.optString("text", "") ?: ""
+                val trimmed = org.json.JSONArray()
+                for (i in 0 until lastIdx) {
+                    trimmed.put(cleanTurns.get(i))
+                }
+                while (cleanTurns.length() > 0) cleanTurns.remove(cleanTurns.length() - 1)
+                for (i in 0 until trimmed.length()) cleanTurns.put(trimmed.get(i))
+            }
+
+            val payload = org.json.JSONObject().apply {
+                put("profile", targetProfileId)
+                put("model", exported.optString("model", ""))
+                put("temporaryChat", exported.optBoolean("temporaryChat", true))
+                val sysP = exported.optString("sysPrompt", "")
+                if (sysP.isNotBlank()) put("sysPrompt", sysP)
+                put("turns", cleanTurns)
+                if (pendingPrompt.isNotBlank()) put("pendingPrompt", pendingPrompt)
+            }
+
+            showExportChatDialog = false
+            launchStudioThreadInVisibleTab(payload.toString()) { ok, msg ->
+                if (!ok) {
+                    bridge.showToast("Failed opening Studio tab: $msg")
+                }
+            }
+        } catch (e: Exception) {
+            bridge.showToast("Launch failed: ${e.message}")
+        }
+    }
     fun launchStudioThreadInVisibleTab(payloadJson: String, onResult: (Boolean, String) -> Unit) {
         try {
             val json = org.json.JSONObject(payloadJson)
