@@ -136,6 +136,7 @@ fun SettingsScreen(
     val showAiVoice = matches("ai studio", "read aloud", "voice", "gemini", "live", "pill", "auto-read", "persona", "aoede", "puck", "kore", "fenrir", "back guard", "api key", "groq", "vocab", "expressions", "flashcards", "jump", "navigation", "arrows", "bubble", "scroll")
     val showNetwork = matches("data", "saver", "extreme", "medium", "audio", "background", "media", "upload", "file", "picker", "nexus", "system")
     val showDev = matches("developer", "eruda", "devtools", "console", "port", "localhost", "captcha", "nocaptcha", "solver", "api key")
+    val showSdkDocs = matches("sdk", "spec", "specification", "manual", "playbook", "playbooks", "ai studio", "gemini", "chatgpt", "api", "copy")
     val showBackup = matches("backup", "export", "restore", "zip", "vault", "privacy", "cookies", "cache", "clear")
 
     Surface(
@@ -801,7 +802,68 @@ fun SettingsScreen(
                     }
                 }
 
-                // 5. BACKUP & PRIVACY
+                                // 4.5 PLAYBOOK SDK SPECIFICATIONS
+                if (showSdkDocs) {
+                    item(key = "cat_playbook_sdk") {
+                        SettingsSectionCard(
+                            icon = BrowserIcons.CodeFolder,
+                            title = "Playbook SDK Specifications",
+                            accent = Color(0xFF00E5FF)
+                        ) {
+                            Text(
+                                "Copy the full standalone SDK manual for building offline Playbooks (includes all session, turn, thread, Python, IDE, filesystem & power APIs).",
+                                color = Color(0xFF8B949E),
+                                fontSize = 11.sp
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        bridge.copyToClipboard(com.omni.plugin.browser.models.PLAYBOOK_SDK_SPEC_AI_STUDIO)
+                                        Toast.makeText(context, "Copied AI Studio Playbook SDK manual", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00E5FF)),
+                                    border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.65f)),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("AI Studio", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        bridge.copyToClipboard(com.omni.plugin.browser.models.PLAYBOOK_SDK_SPEC_GEMINI)
+                                        Toast.makeText(context, "Copied Gemini Playbook SDK manual", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF8AB4F8)),
+                                    border = BorderStroke(1.dp, Color(0xFF8AB4F8).copy(alpha = 0.65f)),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Gemini", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        bridge.copyToClipboard(com.omni.plugin.browser.models.PLAYBOOK_SDK_SPEC_CHATGPT)
+                                        Toast.makeText(context, "Copied ChatGPT Playbook SDK manual", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF3FB950)),
+                                    border = BorderStroke(1.dp, Color(0xFF3FB950).copy(alpha = 0.65f)),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("ChatGPT", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+// 5. BACKUP & PRIVACY
                 if (showBackup) {
                     item(key = "cat_backup") {
                         SettingsSectionCard(
@@ -863,7 +925,7 @@ fun SettingsScreen(
                     }
                 }
 
-                if (!showAppearance && !showAiVoice && !showNetwork && !showDev && !showBackup) {
+                if (!showAppearance && !showAiVoice && !showNetwork && !showDev && !showSdkDocs && !showBackup) {
                     item(key = "no_results") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
