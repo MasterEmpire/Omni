@@ -708,7 +708,11 @@ if ("full_source" in remaining) {
         val domain = getDomainForUrl(targetUrl)
         val zoom = getDomainZoom(domain)
         val zoomPercent = Math.round(zoom * 100f)
-        val script = "try { document.documentElement.style.zoom = '${zoomPercent}%'; } catch(_) {}"
+        val script = if (zoomPercent == 100) {
+            "try { if (document.documentElement.style.zoom && document.documentElement.style.zoom !== '100%' && document.documentElement.style.zoom !== '1') document.documentElement.style.zoom = ''; } catch(_) {}"
+        } else {
+            "try { if (document.documentElement.style.zoom !== '${zoomPercent}%') document.documentElement.style.zoom = '${zoomPercent}%'; } catch(_) {}"
+        }
         wv.evaluateJavascript(script, null)
     }
 
@@ -5021,13 +5025,120 @@ poolManager.pool.remove(targetId)?.let { wv ->
             tab.url.contains("chatgpt.com") ||
             tab.url.contains("gemini.google.com")
     }
+    private val saveAiScrollAnchorScript = """
+        (function() {
+            try {
+                var sels = ['ms-autoscroll-container', '.chat-view-container', '.chat-history', 'ms-chat-session'];
+                var scroller = null;
+                for (var i = 0; i < sels.length; i++) {
+                    var el = document.querySelector(sels[i]);
+                    if (el && el.scrollHeight > el.clientHeight + 20) { scroller = el; break; }
+                }
+                if (!scroller) scroller = document.scrollingElement || document.documentElement;
+                if (!scroller) return;
+
+                var isDoc = (scroller === document.documentElement || scroller === document.body || scroller === document.scrollingElement);
+                var viewTop = isDoc ? 0 : scroller.getBoundingClientRect().top;
+                var clientH = isDoc ? window.innerHeight : scroller.clientHeight;
+                var atBottom = (scroller.scrollHeight - scroller.scrollTop - clientH) < 36;
+
+                var turns = Array.from(document.querySelectorAll('ms-chat-turn, .chat-turn-container'));
+                turns = turns.filter(function(t, idx) {
+                    return turns.indexOf(t) === idx && !turns.some(function(o) { return o !== t && o.contains(t); });
+                });
+
+                var anchorIdx = -1;
+                var anchorOffset = 0;
+                for (var j = 0; j < turns.length; j++) {
+                    var r = turns[j].getBoundingClientRect();
+                    if (r.height > 0 && r.bottom > viewTop + 12) {
+                        anchorIdx = j;
+                        anchorOffset = r.top - viewTop;
+                        break;
+                    }
+                }
+
+                window.__omniSavedScrollAnchor = {
+                    scrollTop: scroller.scrollTop,
+                    scrollHeight: scroller.scrollHeight,
+                    atBottom: atBottom,
+                    anchorIdx: anchorIdx,
+                    anchorOffset: anchorOffset,
+                    savedAt: Date.now()
+                };
+            } catch(_) {}
+        })();
+    """.trimIndent()
+
+    private val restoreAiScrollAnchorScript = """
+        (function() {
+            try {
+                var anchor = window.__omniSavedScrollAnchor;
+                if (!anchor || (Date.now() - anchor.savedAt) > 1800000) return;
+
+                var sels = ['ms-autoscroll-container', '.chat-view-container', '.chat-history', 'ms-chat-session'];
+                var scroller = null;
+                for (var i = 0; i < sels.length; i++) {
+                    var el = document.querySelector(sels[i]);
+                    if (el && el.scrollHeight > el.clientHeight + 20) { scroller = el; break; }
+                }
+                if (!scroller) scroller = document.scrollingElement || document.documentElement;
+                if (!scroller || anchor.atBottom) return;
+
+                var userInteracted = false;
+                var cancelFn = function() { userInteracted = true; };
+                scroller.addEventListener('touchstart', cancelFn, { once: true, passive: true });
+                scroller.addEventListener('wheel', cancelFn, { once: true, passive: true });
+
+                function applyRestore() {
+                    if (userInteracted) return;
+                    var isDoc = (scroller === document.documentElement || scroller === document.body || scroller === document.scrollingElement);
+                    var viewTop = isDoc ? 0 : scroller.getBoundingClientRect().top;
+
+                    if (anchor.anchorIdx >= 0) {
+                        var turns = Array.from(document.querySelectorAll('ms-chat-turn, .chat-turn-container'));
+                        turns = turns.filter(function(t, idx) {
+                            return turns.indexOf(t) === idx && !turns.some(function(o) { return o !== t && o.contains(t); });
+                        });
+                        var targetTurn = turns[anchor.anchorIdx];
+                        if (targetTurn) {
+                            var curOffset = targetTurn.getBoundingClientRect().top - viewTop;
+                            var diff = curOffset - anchor.anchorOffset;
+                            if (Math.abs(diff) > 16) {
+                                scroller.scrollTop = Math.max(0, scroller.scrollTop + diff);
+                            }
+                            return;
+                        }
+                    }
+                    if (Math.abs(scroller.scrollTop - anchor.scrollTop) > 20) {
+                        scroller.scrollTop = anchor.scrollTop;
+                    }
+                }
+
+                applyRestore();
+                setTimeout(applyRestore, 120);
+                setTimeout(applyRestore, 350);
+            } catch(_) {}
+        })();
+    """.trimIndent()
 
     fun enterBackgroundExecutionMode() {
+        poolManager.pool[activeTabId]?.let { activeWv ->
+            if ((activeWv.url ?: "").contains("aistudio.google.com")) {
+                activeWv.evaluateJavascript(saveAiScrollAnchorScript, null)
+            }
+        }
+
         com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "on_stop")
         val headlessList = (com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList() +
             com.omni.plugin.browser.engine.GeneralBrowserAgent.liveWebViews.toList()).distinct()
         val playbookWvs = activePlaybookTabIds.mapNotNull { poolManager.pool[it] }
-        val aiTabWvs = tabs.filter { isLiveAiTab(it) }.mapNotNull { poolManager.pool[it.id] }
+        val shouldKeepAiAliveInBg = isAnyAiTabGenerating || isBackgroundGeneratingActive
+        val aiTabWvs = if (shouldKeepAiAliveInBg) {
+            tabs.filter { isLiveAiTab(it) }.mapNotNull { poolManager.pool[it.id] }
+        } else {
+            emptyList()
+        }
         val liveTabWvs = (playbookWvs + aiTabWvs).distinct()
         if (liveTabWvs.isEmpty() && headlessList.isEmpty()) return
 
@@ -5084,11 +5195,16 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 wv.resumeTimers()
             }
 
+            val hostW = (containerLayout?.width ?: 0).takeIf { it > 0 }
+                ?: context.resources.displayMetrics.widthPixels.coerceAtLeast(480)
+            val hostH = (containerLayout?.height ?: 0).takeIf { it > 0 }
+                ?: context.resources.displayMetrics.heightPixels.coerceAtLeast(800)
+
             val mounted = bridge.showOverlay(
                 tag = "omni_bg_webview_anchor",
                 view = hostBox,
-                width = 480,
-                height = 800,
+                width = hostW,
+                height = hostH,
                 gravity = android.view.Gravity.TOP or android.view.Gravity.START,
                 x = 0,
                 y = 0,
@@ -5098,7 +5214,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
             if (mounted) {
                 backgroundHostOverlayView = hostBox
                 isBackgroundOverlayHosting = true
-                bridge.log("BG_WEBVIEW_HOST", "🛡️ Mounted ${playbookWvs.size} playbook + ${aiTabWvs.size} AI + ${headlessList.size} headless WebView(s) into live overlay anchor on ON_STOP")
+                bridge.log("BG_WEBVIEW_HOST", "🛡️ Mounted ${playbookWvs.size} playbook + ${aiTabWvs.size} AI + ${headlessList.size} headless WebView(s) into ${hostW}x${hostH} overlay anchor on ON_STOP")
             }
         } catch (e: Exception) {
             bridge.log("BG_WEBVIEW_ERR", "Failed mounting background WebView host: ${e.message}")
@@ -5111,6 +5227,9 @@ poolManager.pool.remove(targetId)?.let { wv ->
                 poolManager.pool[t.id]?.let { wv ->
                     wv.onResume()
                     wv.resumeTimers()
+                    if (t.id == activeTabId && (wv.url ?: "").contains("aistudio.google.com")) {
+                        wv.evaluateJavascript(restoreAiScrollAnchorScript, null)
+                    }
                 }
             }
             syncHeadlessWebViewAnchors()
@@ -5137,6 +5256,11 @@ poolManager.pool.remove(targetId)?.let { wv ->
                         }
                         bgWv.onResume()
                         bgWv.resumeTimers()
+                    }
+                }
+                poolManager.pool[activeTabId]?.let { activeWv ->
+                    if ((activeWv.url ?: "").contains("aistudio.google.com")) {
+                        activeWv.evaluateJavascript(restoreAiScrollAnchorScript, null)
                     }
                 }
             }
