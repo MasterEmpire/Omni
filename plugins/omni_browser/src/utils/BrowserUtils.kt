@@ -4952,6 +4952,25 @@ fun isLocalFilePath(input: String): Boolean {
            (clean.contains("localhost") && (clean.contains("/ide") || clean.contains("vault_")))
 }
 
+private fun isBitmapPureBlack(bitmap: android.graphics.Bitmap): Boolean {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return true
+    val steps = 5
+    for (iy in 1..steps) {
+        val y = ((h * iy) / (steps + 1)).coerceIn(0, h - 1)
+        for (ix in 1..steps) {
+            val x = ((w * ix) / (steps + 1)).coerceIn(0, w - 1)
+            val px = bitmap.getPixel(x, y)
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            if (r >= 5 || g >= 5 || b >= 5) return false
+        }
+    }
+    return true
+}
+
 fun android.webkit.WebView.captureThumbnail(): android.graphics.Bitmap? {
     if (width <= 0 || height <= 0) return null
     return try {
@@ -4962,9 +4981,93 @@ fun android.webkit.WebView.captureThumbnail(): android.graphics.Bitmap? {
         val canvas = android.graphics.Canvas(bitmap)
         canvas.scale(scale, scale)
         draw(canvas)
-        bitmap
+        if (isBitmapPureBlack(bitmap)) {
+            bitmap.recycle()
+            null
+        } else {
+            bitmap
+        }
     } catch (_: Exception) {
         null
+    }
+}
+
+fun android.webkit.WebView.captureThumbnailAsync(onDone: (android.graphics.Bitmap?) -> Unit) {
+    if (width <= 0 || height <= 0) {
+        onDone(null)
+        return
+    }
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+        visibility != android.view.View.VISIBLE ||
+        !isAttachedToWindow
+    ) {
+        onDone(captureThumbnail())
+        return
+    }
+
+    var ctx: android.content.Context? = context
+    var act: android.app.Activity? = null
+    while (ctx is android.content.ContextWrapper) {
+        if (ctx is android.app.Activity) {
+            act = ctx
+            break
+        }
+        ctx = ctx.baseContext
+    }
+    val win = act?.window
+    val decor = win?.decorView
+    if (win == null || decor == null || decor.width <= 0 || decor.height <= 0) {
+        onDone(captureThumbnail())
+        return
+    }
+
+    val loc = IntArray(2)
+    getLocationInWindow(loc)
+    val left = loc[0].coerceAtLeast(0)
+    val top = loc[1].coerceAtLeast(0)
+    val right = (loc[0] + width).coerceAtMost(decor.width)
+    val bottom = (loc[1] + height).coerceAtMost(decor.height)
+    if (right - left < 8 || bottom - top < 8) {
+        onDone(captureThumbnail())
+        return
+    }
+
+    val scale = 0.5f
+    val w = ((right - left) * scale).toInt().coerceAtLeast(1)
+    val h = ((bottom - top) * scale).toInt().coerceAtLeast(1)
+    val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGB_565)
+    val srcRect = android.graphics.Rect(left, top, right, bottom)
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    val timeoutRunnable = Runnable {
+        if (finished.compareAndSet(false, true)) {
+            try { bitmap.recycle() } catch (_: Exception) {}
+            onDone(captureThumbnail())
+        }
+    }
+    handler.postDelayed(timeoutRunnable, 120L)
+
+    try {
+        android.view.PixelCopy.request(win, srcRect, bitmap, { copyResult ->
+            handler.removeCallbacks(timeoutRunnable)
+            if (finished.compareAndSet(false, true)) {
+                if (copyResult == android.view.PixelCopy.SUCCESS && !isBitmapPureBlack(bitmap)) {
+                    onDone(bitmap)
+                } else {
+                    try { bitmap.recycle() } catch (_: Exception) {}
+                    onDone(captureThumbnail())
+                }
+            } else {
+                try { bitmap.recycle() } catch (_: Exception) {}
+            }
+        }, handler)
+    } catch (_: Exception) {
+        handler.removeCallbacks(timeoutRunnable)
+        if (finished.compareAndSet(false, true)) {
+            try { bitmap.recycle() } catch (_: Exception) {}
+            onDone(captureThumbnail())
+        }
     }
 }
 
