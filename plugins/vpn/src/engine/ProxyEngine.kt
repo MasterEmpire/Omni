@@ -26,6 +26,7 @@ import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
 import java.security.SecureRandom
 import java.util.Collections
+import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingQueue
@@ -273,6 +274,7 @@ class ProxyEngine(
 
         syncThrottleConfig()
         OmniLogger.log("VPN_ENGINE", "Pure-Kotlin VPN engine started (profile=${currentProfile.label})")
+        refreshTelegramLockState(forceSweep = false)
         emitState(force = true)
         adultFilter.ensureReadyAndSyncAsync()
         return true
@@ -326,6 +328,62 @@ class ProxyEngine(
 
     fun requeryRules() {
         scheduleRequeryRules()
+    }
+    fun notifyTelegramPolicyChanged() {
+        if (!running.get()) return
+        selectorQueue.offer {
+            refreshTelegramLockState(forceSweep = true)
+        }
+        try { selector?.wakeup() } catch (_: Exception) {}
+    }
+
+    private fun computeTelegramBlockedNow(): Boolean {
+        return try {
+            val netOffset = focusIpcPrefs.getLong("network_offset_ms", 0L)
+            val accurateNow = System.currentTimeMillis() + netOffset
+            val emergUntil = focusIpcPrefs.getLong("emergency_window_until_ms", 0L)
+            if (emergUntil > accurateNow) return false
+
+            val manualUntil = focusIpcPrefs.getLong("manual_lock_until_ms", 0L)
+            val cal = Calendar.getInstance().apply { timeInMillis = accurateNow }
+            val hour = cal.get(Calendar.HOUR_OF_DAY)
+            val isNight = hour >= 22 || hour < 6
+            (manualUntil > accurateNow) || isNight
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun refreshTelegramLockState(forceSweep: Boolean = false) {
+        val next = computeTelegramBlockedNow()
+        val flippedOn = next && !telegramBlockedNow
+        telegramBlockedNow = next
+        if (next && (flippedOn || forceSweep)) {
+            killActiveTelegramSessions()
+            stateDirty = true
+        }
+    }
+
+    private fun killActiveTelegramSessions() {
+        val tcpIter = tcpSessions.values.iterator()
+        while (tcpIter.hasNext()) {
+            val s = tcpIter.next()
+            val host = dnsSniffer.peek(s.key.dstIpStr)?.hostname
+            if (adultFilter.isTelegramIp(s.srvIp) || (!host.isNullOrBlank() && adultFilter.isTelegramDomain(host))) {
+                blockedCounter.incrementAndGet()
+                sendTcpRst(s)
+                closeTcpSession(s)
+            }
+        }
+        val udpIter = udpSessions.values.iterator()
+        while (udpIter.hasNext()) {
+            val u = udpIter.next()
+            val host = dnsSniffer.peek(u.key.dstIpStr)?.hostname
+            if (adultFilter.isTelegramIp(u.srvIp) || (!host.isNullOrBlank() && adultFilter.isTelegramDomain(host))) {
+                blockedCounter.incrementAndGet()
+                closeUdpSession(u)
+            }
+        }
     }
 
     private fun scheduleRequeryRules() {
@@ -684,12 +742,14 @@ class ProxyEngine(
         val uid = attribution.resolveConnectionOwnerUid(6, pkt.srcIp, pkt.srcPort, pkt.dstIp, pkt.dstPort)
         val appInfo = attribution.resolveAppInfo(uid)
         val knownHost = dnsSniffer.peek(pkt.dstIpStr)?.hostname
+        val tgBlocked = telegramBlockedNow
+        val tgHit = tgBlocked && (adultFilter.isTelegramIp(pkt.dstIp) || (!knownHost.isNullOrBlank() && adultFilter.isTelegramDomain(knownHost)))
         val adultHit = !knownHost.isNullOrBlank() && adultFilter.isBlockedDomain(knownHost)
         val dohHit = !knownHost.isNullOrBlank() && pkt.dstPort == 443 && adultFilter.isDohBypassDomain(knownHost)
-        if (adultHit || dohHit) {
+        if (tgHit || adultHit || dohHit) {
             blockedCounter.incrementAndGet()
-            if (adultHit) {
-                recordCustomLog(appInfo, pkt.dstIpStr, knownHost, pkt.dstPort, 6, FilterDecision.DENY)
+            if (tgHit || adultHit) {
+                recordCustomLog(appInfo, pkt.dstIpStr, knownHost ?: if (tgHit) "Telegram Server" else null, pkt.dstPort, 6, FilterDecision.DENY)
             }
             if (db.getDenyMode() == DenyMode.RST) {
                 val rst = PacketCodec.buildTcpPacket(
@@ -912,11 +972,12 @@ class ProxyEngine(
                     s.sniInspected = true
                     val sni = PacketCodec.extractTlsSni(pkt.raw, pkt.payloadOffset, pkt.payloadLength)
                     if (!sni.isNullOrBlank()) {
+                        val tgHit = telegramBlockedNow && adultFilter.isTelegramDomain(sni)
                         val adultHit = adultFilter.isBlockedDomain(sni)
                         val dohHit = s.srvPort == 443 && adultFilter.isDohBypassDomain(sni)
-                        if (adultHit || dohHit) {
+                        if (tgHit || adultHit || dohHit) {
                             blockedCounter.incrementAndGet()
-                            if (adultHit) {
+                            if (tgHit || adultHit) {
                                 recordCustomLog(s.appInfo, s.key.dstIpStr, sni, s.srvPort, 6, FilterDecision.DENY)
                             }
                             sendTcpRst(s)
@@ -1474,6 +1535,7 @@ class ProxyEngine(
                 hogDetector.onTick(now, currentProfile, appLiveDownSpeed, appLiveUpSpeed)
             }
 
+            refreshTelegramLockState()
             val capMb = db.getMobileCapMb()
             if (capMb > 0 && currentProfile == NetworkProfile.MOBILE && db.isAutoLockdownOnCap() && !db.isCellularLockdown()) {
                 val capBytes = capMb.toLong() * 1024L * 1024L
