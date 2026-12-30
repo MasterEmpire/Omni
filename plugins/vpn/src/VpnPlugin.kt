@@ -530,6 +530,9 @@ class VpnPlugin : PluginEntry() {
             "TOGGLE_VPN" -> {
                 toggleVpn(bridge)
             }
+            "TELEGRAM_POLICY_CHANGED" -> {
+                engine?.notifyTelegramPolicyChanged()
+            }
         }
     }
 
