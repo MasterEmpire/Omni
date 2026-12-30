@@ -1780,7 +1780,11 @@ class OmniBrowser : PluginEntry() {
                     jsonText = state.exportChatJson,
                     errorText = state.exportChatError,
                     diagJson = state.exportChatDiagJson,
+                    profiles = state.profiles,
+                    aiAnalytics = state.aiAnalytics,
+                    selectedProfileId = state.selectedProfileId,
                     onToggleIncludeThoughts = { state.exportCurrentAiStudioChat(includeThoughts = it) },
+                    onOpenInProfile = { profId -> state.launchExportedChatInProfile(profId) },
                     onCopyJson = {
                         bridge.copyToClipboard(state.exportChatJson)
                         bridge.showToast("Copied ${state.exportChatTurnCount} turn(s) as JSON")
