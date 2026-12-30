@@ -175,6 +175,48 @@ class WebViewPoolManager(
         }
     }
 
+    private fun interceptOfflineTailwindRequest(reqUrl: String): WebResourceResponse {
+        val headers = mutableMapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "public, max-age=31536000"
+        )
+        val cacheDir = File(bridge.getPluginDir(), "cache").apply { mkdirs() }
+        val cacheFile = File(cacheDir, "tailwindcss.js")
+        if (cacheFile.exists() && cacheFile.length() > 1024L) {
+            return try {
+                WebResourceResponse("application/javascript", "UTF-8", 200, "OK", headers, cacheFile.inputStream())
+            } catch (_: Exception) {
+                WebResourceResponse("application/javascript", "UTF-8", 200, "OK", headers, java.io.ByteArrayInputStream(ByteArray(0)))
+            }
+        }
+        try {
+            val conn = (java.net.URL(reqUrl).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2500
+                readTimeout = 4000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", mobileUA.ifEmpty { "Mozilla/5.0" })
+            }
+            if (conn.responseCode in 200..299) {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (bytes.size > 1024) {
+                    val tmp = File(cacheDir, "tailwindcss.js.tmp")
+                    tmp.writeBytes(bytes)
+                    if (cacheFile.exists()) cacheFile.delete()
+                    tmp.renameTo(cacheFile)
+                    return WebResourceResponse("application/javascript", "UTF-8", 200, "OK", headers, java.io.ByteArrayInputStream(bytes))
+                }
+            }
+        } catch (_: Exception) {}
+        return WebResourceResponse(
+            "application/javascript",
+            "UTF-8",
+            200,
+            "OK",
+            headers,
+            java.io.ByteArrayInputStream("/* offline tailwind bypass */".toByteArray(Charsets.UTF_8))
+        )
+    }
     fun setTabDesktopMode(tabId: String, isDesktop: Boolean) {
         tabDesktopModes[tabId] = isDesktop
         val wv = pool[tabId] ?: return
@@ -789,6 +831,12 @@ class WebViewPoolManager(
 
                     if ((host == "localhost" || host == "127.0.0.1") && port == localPort) {
                         return interceptLocalhostRequest(reqUri, request)
+                    }
+                    if (!request.isForMainFrame && host == "cdn.tailwindcss.com" &&
+                        (currentPageHost == "localhost" || currentPageHost == "127.0.0.1" ||
+                            (request.requestHeaders["Referer"]?.contains("localhost") == true))
+                    ) {
+                        return interceptOfflineTailwindRequest(reqUri.toString())
                     }
 
                     // Site Cache Vault Interception (Immutable & ETag-Revalidated Assets)
