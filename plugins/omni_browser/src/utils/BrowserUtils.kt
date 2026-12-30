@@ -153,6 +153,12 @@ val BOT_BYPASS_POLYFILL = """
         } catch(_) {}
             // 🛡️ Intelligent Keyboard & Focus Viewport Guard (Scrolls inputs into view above IME)
         try {
+            var lastWindowFocusAt = 0;
+            var lastVpHeight = (window.visualViewport && window.visualViewport.height) ? window.visualViewport.height : window.innerHeight;
+            window.addEventListener('focus', function() {
+                lastWindowFocusAt = Date.now();
+            }, true);
+
             function scrollActiveInputIntoView(element) {
                 var el = element || document.activeElement;
                 if (!el) return;
@@ -169,6 +175,7 @@ val BOT_BYPASS_POLYFILL = """
             }
 
             document.addEventListener('focusin', function(e) {
+                if (Date.now() - lastWindowFocusAt < 450) return;
                 scrollActiveInputIntoView(e.target);
             }, true);
 
@@ -179,14 +186,19 @@ val BOT_BYPASS_POLYFILL = """
                 }
             }, true);
 
-            if (window.visualViewport) {
-                window.visualViewport.addEventListener('resize', function() {
+            function onViewportHeightChange() {
+                var curH = (window.visualViewport && window.visualViewport.height) ? window.visualViewport.height : window.innerHeight;
+                var keyboardOpened = curH < (lastVpHeight - 100);
+                lastVpHeight = curH;
+                if (keyboardOpened) {
                     scrollActiveInputIntoView();
-                });
+                }
             }
-            window.addEventListener('resize', function() {
-                scrollActiveInputIntoView();
-            });
+
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', onViewportHeightChange);
+            }
+            window.addEventListener('resize', onViewportHeightChange);
         } catch(e) {}
 })();
 """.trimIndent()
