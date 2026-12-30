@@ -210,6 +210,45 @@ class AdultContentFilter(
         return s
     }
 
+    fun isTelegramDomain(rawHost: String?): Boolean {
+        val host = rawHost?.trim()?.trimEnd('.')?.lowercase() ?: return false
+        val len = host.length
+        if (len == 0 || !host.contains('.')) return false
+
+        var idx = 0
+        while (idx < len) {
+            val sub = if (idx == 0) host else host.substring(idx)
+            if (TELEGRAM_DOMAINS.contains(sub)) return true
+            val dot = host.indexOf('.', idx)
+            if (dot < 0) break
+            idx = dot + 1
+        }
+        return false
+    }
+
+    fun isTelegramIp(ipBytes: ByteArray): Boolean {
+        if (ipBytes.size == 4) {
+            val b0 = ipBytes[0].toInt() and 0xFF
+            val b1 = ipBytes[1].toInt() and 0xFF
+            val b2 = ipBytes[2].toInt() and 0xFF
+            return (b0 == 149 && b1 == 154 && (b2 and 0xF0) == 160) ||
+                (b0 == 91 && b1 == 108 && ((b2 in 4..23) || (b2 in 56..59))) ||
+                (b0 == 91 && b1 == 105 && (b2 and 0xFE) == 192) ||
+                (b0 == 185 && b1 == 76 && b2 == 151)
+        }
+        if (ipBytes.size == 16) {
+            val b0 = ipBytes[0].toInt() and 0xFF
+            val b1 = ipBytes[1].toInt() and 0xFF
+            val b2 = ipBytes[2].toInt() and 0xFF
+            val b3 = ipBytes[3].toInt() and 0xFF
+            val b4 = ipBytes[4].toInt() and 0xFF
+            val b5 = ipBytes[5].toInt() and 0xFF
+            return (b0 == 0x2A && b1 == 0x0A && b2 == 0xF2 && b3 == 0x80) ||
+                (b0 == 0x20 && b1 == 0x01 && b2 == 0x06 && b3 == 0x7C && b4 == 0x04 && b5 == 0xE8) ||
+                (b0 == 0x20 && b1 == 0x01 && b2 == 0x0B && b3 == 0x28 && b4 == 0xF2 && (b5 == 0x3C || b5 == 0x3D || b5 == 0x3F))
+        }
+        return false
+    }
     fun isBlockedDomain(rawHost: String?): Boolean {
         val host = rawHost?.trim()?.trimEnd('.')?.lowercase() ?: return false
         val len = host.length
@@ -322,6 +361,13 @@ class AdultContentFilter(
             "doh.cleanbrowsing.org", "freedns.controld.com"
         )
 
+        private val TELEGRAM_DOMAINS = hashSetOf(
+            "telegram.org", "t.me", "telegram.me", "telegram.dog", "telegram.space",
+            "tx.me", "tg.dev", "tg.me", "telesco.pe", "telegra.ph",
+            "cdn-telegram.org", "telegram-cdn.org", "tlgrm.eu", "tlgrm.app",
+            "tgstat.com", "telemetr.io", "lyzem.com", "telega.io", "teleg.run",
+            "tlg.name", "telegram-web.com", "tdesktop.com"
+        )
         private val BUILTIN_ADULT_DOMAINS = listOf(
             // User-specified permanent blocks & companion CDNs
             "twitter.com", "x.com", "twimg.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com",
