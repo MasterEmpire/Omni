@@ -729,7 +729,14 @@ class FocusShieldPlugin : PluginEntry() {
         val hrStart = calStart.get(Calendar.HOUR_OF_DAY)
         val enforcingAtStart = (manualLockUntilMs > accurateAtStart) || (hrStart >= 22 || hrStart < 6)
         val forcedAtStart = enforcingAtStart && !AccessibilityDispatcher.isServiceActive(context)
-        syncForcedVpnIpc(context, forcedAtStart)
+        syncVpnIpcState(
+            context = context,
+            bridge = bridge,
+            forcedActive = forcedAtStart,
+            isEnforcing = enforcingAtStart,
+            isEmergencyActive = isEmergencyWindowActive(accurateAtStart),
+            forceNotifyVpn = true
+        )
         if ((forcedAtStart || freedomModeEnabled) && !bridge.isVpnServiceRunning()) {
             if (forcedAtStart) {
                 forcedVpnStartedEngine = true
@@ -851,6 +858,14 @@ class FocusShieldPlugin : PluginEntry() {
         emergencyCooldownUntilMs = emergencyWindowUntilMs + (30L * 60_000L)
         targetFirstSeenTimeMs = 0L
         savePersistedState(bridge)
+        syncVpnIpcState(
+            context = context,
+            bridge = bridge,
+            forcedActive = !AccessibilityDispatcher.isServiceActive(context),
+            isEnforcing = true,
+            isEmergencyActive = true,
+            forceNotifyVpn = true
+        )
         dismissPopupOverlay(bridge)
         bridge.vibrate(100L)
         bridge.showToast("⏱️ 1-Minute Emergency Window active! Native apps, Accessibility & new apps unlocked for 60s.")
@@ -858,16 +873,51 @@ class FocusShieldPlugin : PluginEntry() {
         return true
     }
 
-    private fun syncForcedVpnIpc(context: Context, active: Boolean) {
-        if (lastForcedVpnIpcState == active) return
-        lastForcedVpnIpcState = active
-        try {
-            context.applicationContext
-                .getSharedPreferences("omni_focus_shield_ipc", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("forced_vpn_active", active)
-                .apply()
-        } catch (_: Exception) {}
+    fun syncVpnIpcState(
+        context: Context,
+        bridge: HostBridge,
+        forcedActive: Boolean,
+        isEnforcing: Boolean,
+        isEmergencyActive: Boolean,
+        forceNotifyVpn: Boolean = false
+    ) {
+        val telegramLocked = isEnforcing && !isEmergencyActive
+        val manualUntil = manualLockUntilMs
+        val emergUntil = emergencyWindowUntilMs
+        val netOffset = NetworkClockGuard.networkOffsetMs
+        val tgChanged = lastTelegramLockIpcState != telegramLocked
+        val changed = (lastForcedVpnIpcState != forcedActive) ||
+            tgChanged ||
+            (lastSyncedManualLockIpcMs != manualUntil) ||
+            (lastSyncedEmergencyIpcMs != emergUntil) ||
+            (lastSyncedNetOffsetIpcMs != netOffset)
+
+        if (changed) {
+            lastForcedVpnIpcState = forcedActive
+            lastTelegramLockIpcState = telegramLocked
+            lastSyncedManualLockIpcMs = manualUntil
+            lastSyncedEmergencyIpcMs = emergUntil
+            lastSyncedNetOffsetIpcMs = netOffset
+            try {
+                context.applicationContext
+                    .getSharedPreferences("omni_focus_shield_ipc", Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("forced_vpn_active", forcedActive)
+                    .putBoolean("telegram_lock_active", telegramLocked)
+                    .putLong("manual_lock_until_ms", manualUntil)
+                    .putLong("emergency_window_until_ms", emergUntil)
+                    .putLong("network_offset_ms", netOffset)
+                    .apply()
+            } catch (_: Exception) {}
+        }
+
+        if ((tgChanged || forceNotifyVpn) && bridge.isVpnServiceRunning()) {
+            bridge.dispatchPluginEvent(
+                "vpn",
+                "TELEGRAM_POLICY_CHANGED",
+                mapOf("context" to context.applicationContext, "bridge" to bridge)
+            )
+        }
     }
 
     fun isFreedomActiveNow(bridge: HostBridge): Boolean {
@@ -881,7 +931,8 @@ class FocusShieldPlugin : PluginEntry() {
         isA11yActive: Boolean
     ) {
         val shouldForceVpn = isEnforcing && !isA11yActive
-        syncForcedVpnIpc(context, shouldForceVpn)
+        val isEmergency = isEmergencyWindowActive()
+        syncVpnIpcState(context, bridge, shouldForceVpn, isEnforcing, isEmergency)
 
         if (shouldForceVpn) {
             if (!bridge.isVpnServiceRunning()) {
@@ -2209,6 +2260,14 @@ class FocusShieldPlugin : PluginEntry() {
                                 plugin.savePersistedState(bridge)
                                 plugin.checkImmediateEviction(context, bridge)
                                 bridge.vibrate(200L)
+                                plugin.syncVpnIpcState(
+                                    context = context,
+                                    bridge = bridge,
+                                    forcedActive = !isA11yActive,
+                                    isEnforcing = true,
+                                    isEmergencyActive = plugin.isEmergencyWindowActive(accurateNow),
+                                    forceNotifyVpn = true
+                                )
                                 bridge.showToast("🔒 1-Hour Lockout Engaged! Pop-ups & browsers locked.")
                             } else {
                                 bridge.showToast("⛔ Lockout is irreversible! Wait for timer.")
@@ -2722,6 +2781,10 @@ class FocusShieldPlugin : PluginEntry() {
         @Volatile var forcedVpnStartedEngine = false
         @Volatile var lastForcedVpnDispatchMs = 0L
         @Volatile var lastForcedVpnIpcState: Boolean? = null
+        @Volatile var lastTelegramLockIpcState: Boolean? = null
+        @Volatile var lastSyncedManualLockIpcMs: Long = -1L
+        @Volatile var lastSyncedEmergencyIpcMs: Long = -1L
+        @Volatile var lastSyncedNetOffsetIpcMs: Long = Long.MIN_VALUE
         @Volatile var customLockedApps = listOf<LockedAppItem>()
         @Volatile var isWakeLockHeld = false
         @Volatile var screenReceiver: BroadcastReceiver? = null
