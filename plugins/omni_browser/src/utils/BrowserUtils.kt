@@ -1653,7 +1653,17 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
     }
 
     function isChunkLikeObject(v) {
-        return !!(v && typeof v === 'object' && (v.role === 'user' || v.role === 'model') && typeof v.id === 'string' && v.text !== undefined);
+        return !!(v && typeof v === 'object' && (v.role === 'user' || v.role === 'model') && typeof v.id === 'string' && (v.text !== undefined || Array.isArray(v.parts)));
+    }
+
+    function isReadableSignal(fn) {
+        if (typeof fn !== 'function') return false;
+        if (typeof fn.set === 'function') return true;
+        try {
+            return !!(Object.getOwnPropertySymbols && Object.getOwnPropertySymbols(fn).length > 0);
+        } catch(_) {
+            return false;
+        }
     }
 
     function collectSeeds() {
@@ -1745,6 +1755,16 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 addLv(lViewById[lvKeys[lvi]]);
             }
         }
+        var lViewMaps = window.__omniLViewMaps || null;
+        if (lViewMaps && lViewMaps.length) {
+            for (var lmi = 0; lmi < lViewMaps.length; lmi++) {
+                try {
+                    lViewMaps[lmi].forEach(function(lvVal) {
+                        if (Array.isArray(lvVal)) addLv(lvVal);
+                    });
+                } catch(_) {}
+            }
+        }
 
         var services = [];
         var seenSvc = new Set();
@@ -1758,7 +1778,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             if (!o || typeof o !== 'object') return;
             if (o instanceof Node || o === window || o === document) return;
             if (Array.isArray(o) || o instanceof Map || o instanceof Set) return;
-            if (seenSvc.has(o) || seenSvc.size >= 6000) return;
+            if (seenSvc.has(o) || seenSvc.size >= 12000) return;
             seenSvc.add(o);
             services.push({ obj: o, depth: d });
         }
@@ -1837,7 +1857,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                     if (sigKeysSample.length === 0 && (typeof val.set === 'function' || typeof val.update === 'function')) {
                         try { sigKeysSample = Object.keys(val).slice(0, 8); } catch(_) {}
                     }
-                    if (isWritableSignal(val)) {
+                    if (isReadableSignal(val)) {
                         var inner;
                         try { inner = val(); } catch(_) { continue; }
                         if (inner instanceof Map) {
@@ -1847,21 +1867,32 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                                     holderObjSeen.add(obj);
                                     entityHolders.push({ obj: obj, entitiesSig: val, key: k });
                                 }
-                            } else if (mapSignals.length < 6) {
-                                var firstVal = null;
-                                try {
-                                    var it = inner.values().next();
-                                    if (it && !it.done) firstVal = it.value;
-                                } catch(_) {}
-                                mapSignals.push(k + ':' + inner.size);
-                                if (firstVal && isChunkLikeObject(firstVal) && !holderObjSeen.has(obj)) {
-                                    holderObjSeen.add(obj);
-                                    fallbackHolders.push({ obj: obj, entitiesSig: val, key: k });
+                            } else {
+                                if (mapSignals.length < 10) {
+                                    mapSignals.push(k + ':' + inner.size);
+                                }
+                                if (inner.size > 0 && !holderObjSeen.has(obj)) {
+                                    var matchedChunk = false;
+                                    try {
+                                        var it = inner.values();
+                                        for (var scanCnt = 0; scanCnt < 10; scanCnt++) {
+                                            var step = it.next();
+                                            if (!step || step.done) break;
+                                            if (isChunkLikeObject(step.value)) {
+                                                matchedChunk = true;
+                                                break;
+                                            }
+                                        }
+                                    } catch(_) {}
+                                    if (matchedChunk) {
+                                        holderObjSeen.add(obj);
+                                        fallbackHolders.push({ obj: obj, entitiesSig: val, key: k });
+                                    }
                                 }
                             }
                         }
                     }
-                } else if (val && typeof val === 'object' && depth < 1) {
+                } else if (val && typeof val === 'object' && depth < 2) {
                     if (val instanceof Map) {
                         if (val.has('text-input-chunk-id')) {
                             textInputKeyHits.push('RAW:' + k + ':' + val.size);
@@ -1885,7 +1916,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 var hk = hKeys[i];
                 var hv;
                 try { hv = holderObj[hk]; } catch(_) { continue; }
-                if (!isWritableSignal(hv)) continue;
+                if (!isReadableSignal(hv)) continue;
                 var arr;
                 try { arr = hv(); } catch(_) { continue; }
                 if (!Array.isArray(arr) || arr.length === 0 || arr.length > 4) continue;
@@ -1901,7 +1932,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                     for (var j = 0; j < c0Keys.length; j++) {
                         var cv;
                         try { cv = c0[c0Keys[j]]; } catch(_) { continue; }
-                        if (isWritableSignal(cv)) {
+                        if (isReadableSignal(cv)) {
                             try { if (Array.isArray(cv())) hasArrSig = true; } catch(_) {}
                         } else if (cv && typeof cv === 'object' && typeof cv.model === 'function') {
                             hasModelObj = true;
@@ -1914,7 +1945,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
         }
 
         function findZdOn(colObj, entMap) {
-            if (isWritableSignal(colObj.zd)) {
+            if (isReadableSignal(colObj.zd)) {
                 try { if (Array.isArray(colObj.zd())) return { sig: colObj.zd, key: 'zd' }; } catch(_) {}
             }
             var cKeys;
@@ -1924,7 +1955,7 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                 var ck = cKeys[i];
                 var cs;
                 try { cs = colObj[ck]; } catch(_) { continue; }
-                if (!isWritableSignal(cs)) continue;
+                if (!isReadableSignal(cs)) continue;
                 var cv;
                 try { cv = cs(); } catch(_) { continue; }
                 if (Array.isArray(cv)) {
@@ -2179,6 +2210,75 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
             try {
                 var res = locateStore();
                 if (!res.store) {
+                    var rawTurns = Array.from(document.querySelectorAll('ms-chat-turn, .chat-turn-container'));
+                    rawTurns = rawTurns.filter(function(el, idx) {
+                        return rawTurns.indexOf(el) === idx && !rawTurns.some(function(o) { return o !== el && o.contains(el); });
+                    });
+                    var domTurns = [];
+                    var domSkipped = 0;
+                    var domIncluded = 0;
+                    function readNodeText(node) {
+                        if (!node) return '';
+                        var box = document.createElement('div');
+                        box.style.position = 'fixed';
+                        box.style.left = '-99999px';
+                        box.style.top = '-99999px';
+                        box.style.opacity = '0';
+                        box.style.pointerEvents = 'none';
+                        var cl = node.cloneNode(true);
+                        cl.style.display = 'block';
+                        cl.querySelectorAll('ms-thought-chunk, .author-label, .header, .timestamp, .info-container, .turn-information, loading-indicator, .turn-footer, button, .actions-container, ms-run-button, [data-omni-voice-btn]').forEach(function(x) { x.remove(); });
+                        cl.querySelectorAll('ms-text-chunk, ms-cmark-node, ms-code-block').forEach(function(x) { x.style.display = 'block'; });
+                        box.appendChild(cl);
+                        document.body.appendChild(box);
+                        var out = (box.innerText || box.textContent || '').trim();
+                        document.body.removeChild(box);
+                        return out;
+                    }
+                    for (var di = 0; di < rawTurns.length; di++) {
+                        var tNode = rawTurns[di];
+                        var roleAttr = (tNode.getAttribute('data-turn-role') || '').toLowerCase();
+                        var isUser = tNode.classList.contains('user') || roleAttr === 'user' || !!tNode.querySelector('.chat-turn-container.user, [data-turn-role="User" i]');
+                        var isModel = !isUser && (tNode.classList.contains('model') || roleAttr === 'model' || !!tNode.querySelector('.chat-turn-container.model, [data-turn-role="Model" i]'));
+                        if (!isUser && !isModel) continue;
+
+                        if (isModel) {
+                            var thNodes = Array.from(tNode.querySelectorAll('ms-thought-chunk'));
+                            for (var ti = 0; ti < thNodes.length; ti++) {
+                                var thTxt = (thNodes[ti].innerText || thNodes[ti].textContent || '').trim();
+                                if (!thTxt) continue;
+                                if (!includeThoughts) {
+                                    domSkipped++;
+                                } else {
+                                    domIncluded++;
+                                    domTurns.push({ role: 'model', text: thTxt, thought: true });
+                                }
+                            }
+                        }
+
+                        var bodyContainer = tNode.querySelector('.chat-turn-content, ms-chat-turn-content, .turn-content') || tNode;
+                        var bodyTxt = readNodeText(bodyContainer);
+                        if (bodyTxt) {
+                            domTurns.push({ role: isUser ? 'user' : 'model', text: bodyTxt });
+                        }
+                    }
+                    if (domTurns.length > 0) {
+                        var domModelEl = document.querySelector('ms-model-setting mat-select, mat-select[aria-label*="Model"], ms-model-switcher button');
+                        var domModel = domModelEl ? (domModelEl.textContent || '').trim() : '';
+                        var domSysEl = document.querySelector('button.system-instructions-card .subtitle, button[data-test-system-instructions-card] .subtitle');
+                        var domSys = domSysEl ? (domSysEl.textContent || '').trim() : '';
+                        return {
+                            ok: true,
+                            model: domModel,
+                            sysPrompt: domSys,
+                            temporaryChat: isTemporaryChatNow(),
+                            turnCount: domTurns.length,
+                            skippedThoughts: domSkipped,
+                            includedThoughts: domIncluded,
+                            turns: domTurns,
+                            source: 'dom_fallback'
+                        };
+                    }
                     return { ok: false, error: 'Could not locate AI Studio store', diag: res.diag };
                 }
                 var s = res.store;
@@ -2196,6 +2296,9 @@ val AI_STUDIO_THREAD_SWAP_SCRIPT = """
                         continue;
                     }
                     var txt = (c.text !== undefined && c.text !== null) ? String(c.text) : '';
+                    if (!txt && Array.isArray(c.parts)) {
+                        txt = c.parts.map(function(p) { return (p && p.text) ? String(p.text) : ''; }).join('');
+                    }
                     if (!txt.trim()) continue;
                     var entry = {
                         role: c.role === 'model' ? 'model' : 'user',
