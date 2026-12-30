@@ -1802,21 +1802,11 @@ fun ExportAiStudioChatDialog(
                     }
                 }
             },
-            confirmButton = {
+                        confirmButton = {
                 TextButton(onClick = { showProfilePicker = false }) {
                     Text("Cancel", color = Color(0xFF9AA0A6))
                 }
             }
         )
     }
-}
-confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3C4043))
-            ) {
-                Text("Close", color = Color.White, fontSize = 11.sp)
-            }
-        }
-    )
 }
