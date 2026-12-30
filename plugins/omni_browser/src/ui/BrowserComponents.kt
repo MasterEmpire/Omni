@@ -1474,7 +1474,16 @@ fun BrowserMenuOverlay(
                         Text("Edit Layout", color = Color(0xFF8AB4F8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        IconButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenSettings()
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(BrowserIcons.Settings, contentDescription = "Settings", tint = Color(0xFF8AB4F8), modifier = Modifier.size(19.dp))
+                        }
                         IconButton(
                             onClick = {
                                 onDismiss()
