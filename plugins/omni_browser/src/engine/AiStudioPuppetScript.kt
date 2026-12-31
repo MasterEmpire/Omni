@@ -720,6 +720,11 @@ function isRunButtonReady(btn) {
                     const TEMPORARY_CHAT = !!opts.temporaryChat;
                     const FALLBACK_ENABLED = opts.fallbackEnabled !== false;
                     const HEADLESS_TURBO = opts.headlessTurbo === true;
+                    const PRESET_ACTION = String(opts.presetAction || '').toLowerCase();
+                    const CREATE_IF_MISSING = opts.createIfMissing !== false;
+                    const SKIP_IF_EXISTS = !!opts.skipIfExists;
+                    const FORCE_UPDATE_SYS_PROMPT = PRESET_ACTION === 'create' || PRESET_ACTION === 'replace' || opts.forceUpdateSysPrompt === true;
+                    let presetOutcome = 'Configured';
 
                     try {
                         if (HEADLESS_TURBO && window.__omniEnableHeadlessTurbo) {
@@ -909,7 +914,7 @@ function isRunButtonReady(btn) {
 if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)) {
                                 try {
                                     updateStatus('Checking System Instructions...');
-                                    // Pre-seed/upsert localStorage preset list so AI Studio finds it immediately in 1 click
+                                    // Pre-seed/upsert localStorage preset list when allowed
                                     if (SYS_TITLE && SYS_TITLE.length > 0 && SYS_PROMPT && SYS_PROMPT.length > 0) {
                                         try {
                                             const lsKey = 'aistudio_all_system_instructions';
@@ -918,12 +923,12 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                                                 const normTitle = SYS_TITLE.trim().toLowerCase();
                                                 const idx = existingList.findIndex(item => item && (item.title || '').trim().toLowerCase() === normTitle);
                                                 if (idx >= 0) {
-                                                    if (existingList[idx].text !== SYS_PROMPT) {
+                                                    if (!(PRESET_ACTION === 'create' && SKIP_IF_EXISTS) && existingList[idx].text !== SYS_PROMPT) {
                                                         existingList[idx].text = SYS_PROMPT;
                                                         window.localStorage.setItem(lsKey, JSON.stringify(existingList));
                                                         hostLog('SYS_PROMPT', 'Updated existing preset "' + SYS_TITLE + '" in localStorage.');
                                                     }
-                                                } else {
+                                                } else if (PRESET_ACTION !== 'replace' || CREATE_IF_MISSING) {
                                                     existingList.push({ title: SYS_TITLE.trim(), text: SYS_PROMPT });
                                                     window.localStorage.setItem(lsKey, JSON.stringify(existingList));
                                                     hostLog('SYS_PROMPT', 'Pre-seeded new preset "' + SYS_TITLE + '" into localStorage.');
@@ -939,71 +944,116 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                                     const alreadyMatches = (SYS_TITLE && cardSub.toLowerCase().includes(SYS_TITLE.toLowerCase())) ||
                                                            (SYS_PROMPT && cardSub.length > 15 && SYS_PROMPT.startsWith(cardSub.slice(0, 15)));
 
-                                    if (alreadyMatches) {
+                                    if (alreadyMatches && !FORCE_UPDATE_SYS_PROMPT) {
                                         hostLog('SYS_PROMPT', 'System instructions already active on card. Skipping.');
                                     } else if (sysCard) {
-                                        await humanClick(sysCard);
-                                        await waitForEl('ms-system-instructions', 1800, 40);
-                                        await randomDelay(220, 420);
-                                        let matchedExisting = false;
-
-                                        const sysSelect = document.querySelector('ms-system-instructions mat-select, .select-tooltip-wrapper mat-select');
-                                        if (sysSelect) {
-                                            const curPreset = (sysSelect.textContent || '').trim().toLowerCase();
-                                            if (SYS_TITLE && curPreset === SYS_TITLE.toLowerCase()) {
-                                                matchedExisting = true;
-                                            } else {
-                                                await humanClick(sysSelect);
-                                                await waitForEl('.mat-mdc-select-panel mat-option, mat-option', 1500, 40);
-                                                await randomDelay(180, 360);
-                                                const options = Array.from(document.querySelectorAll('.mat-mdc-select-panel mat-option, mat-option'));
-                                                if (SYS_TITLE && SYS_TITLE.length > 0) {
-                                                    const match = options.find(opt => (opt.textContent || '').trim().toLowerCase() === SYS_TITLE.toLowerCase());
-                                                    if (match) {
-                                                        await humanClick(match);
-                                                        matchedExisting = true;
-                                                        hostLog('SYS_PROMPT', 'Selected preset "' + SYS_TITLE + '" in 1 click.');
-                                                        await randomDelay(220, 450);
-                                                    }
-                                                }
-                                                if (!matchedExisting) {
-                                                    const createNewOpt = options.find(opt => (opt.textContent || '').includes('Create new instruction'));
-                                                    if (createNewOpt) {
-                                                        await humanClick(createNewOpt);
-                                                        await randomDelay(220, 450);
-                                                    } else {
-                                                        await humanClick(document.body);
-                                                        await randomDelay(140, 280);
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if (!matchedExisting && FALLBACK_ENABLED && SYS_PROMPT && SYS_PROMPT.length > 0) {
-                                            const titleInput = document.querySelector('ms-system-instructions .title-row input, ms-system-instructions input[placeholder*="Title"], ms-system-instructions input');
-                                            if (titleInput && SYS_TITLE && SYS_TITLE.length > 0 && titleInput.value !== SYS_TITLE) {
-                                                await safeInjectText(titleInput, SYS_TITLE);
-                                                await randomDelay(180, 350);
-                                            }
-                                            const sysTa = await waitForEl('ms-system-instructions textarea, textarea.in-run-settings, textarea[aria-label*="System"], textarea[placeholder*="instructions"]', 2000, 40);
-                                            if (sysTa && sysTa.value !== SYS_PROMPT) {
-                                                await safeInjectText(sysTa, SYS_PROMPT);
-                                                await randomDelay(250, 500);
-                                            }
-                                            let saveWait = 0;
-                                            while (saveWait < 30) {
-                                                const saveIndicator = document.querySelector('mat-dialog-container .saving-status, .saving-status');
-                                                if (saveIndicator && (saveIndicator.textContent || '').toLowerCase().includes('saved')) break;
-                                                await delay(100);
-                                                saveWait++;
-                                            }
-                                        }
-
-                                        const closeBtn = document.querySelector('mat-dialog-container button[mat-dialog-close], mat-dialog-container button[aria-label*="Close"], button[data-test-close-button]');
-                                        if (closeBtn) {
-                                            await randomDelay(180, 360);
-                                            await humanClick(closeBtn);
+                                        window.__omniConfiguringSysPrompt = true;
+                                        try {
+                                            await humanClick(sysCard);
+                                            await waitForEl('ms-system-instructions', 1800, 40);
                                             await randomDelay(220, 420);
+                                            let matchedExisting = false;
+                                            let skipPresetEdit = false;
+
+                                            const sysSelect = document.querySelector('ms-system-instructions mat-select, .select-tooltip-wrapper mat-select');
+                                            if (sysSelect) {
+                                                const curPreset = (sysSelect.textContent || '').trim().toLowerCase();
+                                                if (SYS_TITLE && curPreset === SYS_TITLE.toLowerCase()) {
+                                                    if (PRESET_ACTION === 'create' && SKIP_IF_EXISTS) {
+                                                        skipPresetEdit = true;
+                                                        presetOutcome = 'Skipped (already exists)';
+                                                    } else {
+                                                        matchedExisting = true;
+                                                    }
+                                                } else {
+                                                    await humanClick(sysSelect);
+                                                    await waitForEl('.mat-mdc-select-panel mat-option, mat-option', 1500, 40);
+                                                    await randomDelay(180, 360);
+                                                    const options = Array.from(document.querySelectorAll('.mat-mdc-select-panel mat-option, mat-option'));
+                                                    if (SYS_TITLE && SYS_TITLE.length > 0) {
+                                                        const match = options.find(opt => (opt.textContent || '').trim().toLowerCase() === SYS_TITLE.toLowerCase());
+                                                        if (match) {
+                                                            if (PRESET_ACTION === 'create' && SKIP_IF_EXISTS) {
+                                                                await humanClick(document.body);
+                                                                await randomDelay(140, 260);
+                                                                skipPresetEdit = true;
+                                                                presetOutcome = 'Skipped (already exists)';
+                                                            } else {
+                                                                await humanClick(match);
+                                                                matchedExisting = true;
+                                                                hostLog('SYS_PROMPT', 'Selected preset "' + SYS_TITLE + '" in 1 click.');
+                                                                await randomDelay(260, 480);
+                                                            }
+                                                        }
+                                                    }
+                                                    if (!matchedExisting && !skipPresetEdit) {
+                                                        if (PRESET_ACTION === 'replace' && !CREATE_IF_MISSING) {
+                                                            await humanClick(document.body);
+                                                            await randomDelay(140, 260);
+                                                            skipPresetEdit = true;
+                                                            presetOutcome = 'Skipped (not found)';
+                                                        } else {
+                                                            const createNewOpt = options.find(opt => (opt.textContent || '').includes('Create new instruction'));
+                                                            if (createNewOpt) {
+                                                                await humanClick(createNewOpt);
+                                                                await randomDelay(220, 450);
+                                                            } else {
+                                                                await humanClick(document.body);
+                                                                await randomDelay(140, 280);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if (!skipPresetEdit && !matchedExisting && FALLBACK_ENABLED && SYS_PROMPT && SYS_PROMPT.length > 0) {
+                                                const titleInput = document.querySelector('ms-system-instructions .title-row input, ms-system-instructions input[placeholder*="Title"], ms-system-instructions input');
+                                                if (titleInput && SYS_TITLE && SYS_TITLE.length > 0 && titleInput.value !== SYS_TITLE) {
+                                                    await safeInjectText(titleInput, SYS_TITLE);
+                                                    await randomDelay(180, 350);
+                                                }
+                                                const sysTa = await waitForEl('ms-system-instructions textarea, textarea.in-run-settings, textarea[aria-label*="System"], textarea[placeholder*="instructions"]', 2000, 40);
+                                                if (sysTa && sysTa.value !== SYS_PROMPT) {
+                                                    await safeInjectText(sysTa, SYS_PROMPT);
+                                                    await randomDelay(250, 500);
+                                                }
+                                                let saveWait = 0;
+                                                while (saveWait < 40) {
+                                                    const saveIndicator = document.querySelector('mat-dialog-container .saving-status, .saving-status');
+                                                    if (saveIndicator && (saveIndicator.textContent || '').toLowerCase().includes('saved')) break;
+                                                    await delay(100);
+                                                    saveWait++;
+                                                }
+                                                presetOutcome = 'Created';
+                                            } else if (!skipPresetEdit && matchedExisting && FORCE_UPDATE_SYS_PROMPT && SYS_PROMPT && SYS_PROMPT.length > 0) {
+                                                const sysTa = await waitForEl('ms-system-instructions textarea, textarea.in-run-settings, textarea[aria-label*="System"], textarea[placeholder*="instructions"]', 2000, 40);
+                                                if (sysTa) {
+                                                    if (sysTa.value !== SYS_PROMPT) {
+                                                        updateStatus('Replacing preset "' + SYS_TITLE + '"...');
+                                                        await safeInjectText(sysTa, SYS_PROMPT);
+                                                        await randomDelay(300, 550);
+                                                        let saveWait = 0;
+                                                        while (saveWait < 45) {
+                                                            const saveIndicator = document.querySelector('mat-dialog-container .saving-status, .saving-status');
+                                                            if (saveIndicator && (saveIndicator.textContent || '').toLowerCase().includes('saved')) break;
+                                                            await delay(100);
+                                                            saveWait++;
+                                                        }
+                                                        presetOutcome = 'Replaced';
+                                                    } else {
+                                                        presetOutcome = 'Already up to date';
+                                                    }
+                                                }
+                                            }
+
+                                            const closeBtn = document.querySelector('mat-dialog-container button[mat-dialog-close], mat-dialog-container button[aria-label*="Close"], button[data-test-close-button]');
+                                            if (closeBtn) {
+                                                await randomDelay(180, 360);
+                                                await humanClick(closeBtn);
+                                                await randomDelay(220, 420);
+                                            }
+                                        } finally {
+                                            window.__omniConfiguringSysPrompt = false;
                                         }
                                     }
                                 } catch(e) {
@@ -1028,7 +1078,7 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
 
                         this.isConfigured = true;
                         if (window.OmniAutomator && window.OmniAutomator.onPuppetConfigured) {
-                            window.OmniAutomator.onPuppetConfigured(true, 'Configured');
+                            window.OmniAutomator.onPuppetConfigured(true, presetOutcome || 'Configured');
                         }
                         return true;
                     } catch(err) {
