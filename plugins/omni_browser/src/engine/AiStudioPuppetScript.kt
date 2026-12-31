@@ -632,6 +632,10 @@ function isRunButtonReady(btn) {
                 abort: function() {
                     this.aborted = true;
                     this.isBusy = false;
+                    try {
+                        const stopBtn = document.querySelector('ms-run-button button.stoppable, button.ctrl-enter-submits.stoppable, button[aria-label*="Stop"]');
+                        if (stopBtn && isElementVisible(stopBtn)) stopBtn.click();
+                    } catch(_) {}
                     hostLog('PUPPET', 'Puppet execution aborted by host.');
                 },
 
@@ -1668,7 +1672,17 @@ if ((SYS_TITLE && SYS_TITLE.length > 0) || (SYS_PROMPT && SYS_PROMPT.length > 0)
                         window.removeEventListener('__omniWireUpdate', onWireEv);
                     }
 
-                    // Final settle pass to capture any late-mounted <ms-image-chunk> or alt filenames
+                    if (this.aborted) {
+                        this.isBusy = false;
+                        currentTurnImages.length = 0;
+                        seenImageKeys.clear();
+                        if (window.OmniAutomator && window.OmniAutomator.onPuppetTurnError) {
+                            window.OmniAutomator.onPuppetTurnError('Aborted by user');
+                        }
+                        return { thoughts: latestTurnThoughts, output: '', images: [], error: 'Aborted by user' };
+                    }
+
+                    // Final settle pass to capture any late-mounted <ms-image-chunk> or alt filenames</find>
                     try {
                         let settleContainers = getModelTurnNodes().slice(baselineModelTurnCount);
                         if (currentTurnImages.length === 0 && currentTurnOutput.trim().length === 0) {
