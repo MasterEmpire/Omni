@@ -494,10 +494,14 @@ class OmniStudioLabBridge(
                     outputFormat = json.optString("outputFormat", ""),
                     temperature = tempVal,
                     aspectRatio = json.optString("aspectRatio", ""),
-                    resolution = json.optString("resolution", "")
-                ) { success, err ->
-                    if (success) resolve(callId, "Configured")
-                    else reject(callId, err ?: "Configuration error")
+                    resolution = json.optString("resolution", ""),
+                    presetAction = json.optString("presetAction", ""),
+                    createIfMissing = json.optBoolean("createIfMissing", true),
+                    skipIfExists = json.optBoolean("skipIfExists", false),
+                    forceUpdateSysPrompt = json.optBoolean("forceUpdateSysPrompt", false)
+                ) { success, msg ->
+                    if (success) resolve(callId, msg?.takeIf { it.isNotBlank() } ?: "Configured")
+                    else reject(callId, msg ?: "Configuration error")
                 }
             } catch (e: Exception) {
                 reject(callId, "Invalid config JSON: ${e.message}")
