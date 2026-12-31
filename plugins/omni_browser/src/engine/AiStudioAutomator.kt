@@ -838,6 +838,10 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         temperature: Double? = null,
         aspectRatio: String = "",
         resolution: String = "",
+        presetAction: String = "",
+        createIfMissing: Boolean = true,
+        skipIfExists: Boolean = false,
+        forceUpdateSysPrompt: Boolean = false,
         onDone: (Boolean, String?) -> Unit
     ) {
         val session = sessions[sessionId]
@@ -860,6 +864,10 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             if (temperature != null && !temperature.isNaN()) put("temperature", temperature)
             if (aspectRatio.isNotBlank()) put("aspectRatio", aspectRatio.trim())
             if (resolution.isNotBlank()) put("resolution", resolution.trim())
+            if (presetAction.isNotBlank()) put("presetAction", presetAction.trim())
+            put("createIfMissing", createIfMissing)
+            put("skipIfExists", skipIfExists)
+            if (forceUpdateSysPrompt) put("forceUpdateSysPrompt", true)
         }
 
         val script = "if (window.__omniPuppet) { window.__omniPuppet.configure(${configObj}); }"
