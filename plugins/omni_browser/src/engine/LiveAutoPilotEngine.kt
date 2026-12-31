@@ -18,8 +18,11 @@ object LiveAutoPilotEngine {
         if (showToast) bridge.showToast("⚡ Live AI Auto-Pilot Armed!")
         bridge.log("AUTOPILOT_PIPELINE", "🟢 [ARMED] Live Auto-Pilot is now ACTIVE and watching AI Studio.")
         webView.evaluateJavascript(buildSentinelScript(), null)
+        val auditCall = if (showToast) {
+            "if (typeof window.__omniAuditArmedTurn === 'function') window.__omniAuditArmedTurn(true);"
+        } else ""
         webView.evaluateJavascript(
-            "window.__omniLiveAutoPilotActive = true; if (typeof window.__omniAuditArmedTurn === 'function') window.__omniAuditArmedTurn($showToast);",
+            "window.__omniLiveAutoPilotActive = true; $auditCall",
             null
         )
     }
@@ -28,7 +31,7 @@ object LiveAutoPilotEngine {
         if (webView == null) return
         if (showToast) bridge.showToast("Live Auto-Pilot Disarmed")
         bridge.log("AUTOPILOT_PIPELINE", "🔴 [DISARMED] Live Auto-Pilot deactivated. All scrapers silenced.")
-        webView.evaluateJavascript("window.__omniLiveAutoPilotActive = false;", null)
+        webView.evaluateJavascript("window.__omniLiveAutoPilotActive = false; window.__omniPendingLiveFinish = false;", null)
     }
 
     fun syncOnPageFinished(webView: WebView?, url: String?, isArmed: Boolean) {
@@ -1022,8 +1025,8 @@ object LiveAutoPilotEngine {
                 }
 
                 window.__omniAuditPendingCxp = function() {
-                    if (!window.__omniLiveAutoPilotActive) return;
-                    processAutoPilotTick(false, false);
+                    if (!window.__omniLiveAutoPilotActive || !window.__omniPendingLiveFinish) return;
+                    processAutoPilotTick(false, false, false);
                 };
 
                 window.__omniAuditArmedTurn = function(logDiag) {
@@ -1085,8 +1088,9 @@ object LiveAutoPilotEngine {
                     return dispatchedAny;
                 }
 
-                function processAutoPilotTick(forceImmediate, logDiagnostics) {
+                function processAutoPilotTick(forceImmediate, logDiagnostics, fromWireDone) {
                     if (!window.__omniLiveAutoPilotActive) return;
+                    if (!forceImmediate && !fromWireDone && !window.__omniPendingLiveFinish) return;
 
                     if (forceImmediate && logDiagnostics) {
                         try {
@@ -1139,11 +1143,12 @@ object LiveAutoPilotEngine {
                         if (latestWire.done && latestWire.statusCode === 0 && wirePayload.trim().length > 0) {
                             if (latestWire.id !== window.__omniLastDispatchedWireId) {
                                 window.__omniLastDispatchedWireId = latestWire.id;
+                                window.__omniPendingLiveFinish = false;
                                 const didDispatch = dispatchActionsFromPayload(wirePayload, 'WIRE_INTERCEPT', latestTurn);
                                 if (didDispatch || !forceImmediate) return;
                             }
                             // Do NOT return early here: allow DOM Fallback to catch subsequent turns if wire missed them!
-                        }
+                        }</find>
                         if (latestWire.active) {
                             const wireLen = (latestWire.output ? latestWire.output.length : 0) + (latestWire.thoughts ? latestWire.thoughts.length : 0);
                             if (window.__omniTrackedWireId !== latestWire.id || wireLen !== window.__omniTrackedWireLen) {
@@ -1207,6 +1212,7 @@ object LiveAutoPilotEngine {
                     }
 
                     if (window.__omniStillTicks < 4) return;
+                    window.__omniPendingLiveFinish = false;
                     dispatchActionsFromPayload(screenText, 'DOM_FALLBACK', latestTurn);
                 }
 
@@ -1215,7 +1221,7 @@ object LiveAutoPilotEngine {
                     window.addEventListener('__omniWireUpdate', function(ev) {
                         var rec = ev && ev.detail;
                         if (rec && rec.done) {
-                            processAutoPilotTick();
+                            processAutoPilotTick(false, false, true);
                         }
                     });
                 }
@@ -1242,18 +1248,21 @@ object LiveAutoPilotEngine {
                             if (scroller) scroller.scrollTop = scroller.scrollHeight;
                         } catch(_) {}
                         window.__omniWasGenerating = true;
+                        window.__omniPendingLiveFinish = true;
                         window.__omniStillTicks = 0;
                         return;
                     }
 
                     if (window.__omniWasGenerating) {
                         window.__omniWasGenerating = false;
+                        window.__omniPendingLiveFinish = true;
                         if (window.OmniIdeBridge && window.OmniIdeBridge.log) {
                             window.OmniIdeBridge.log('AUTOPILOT_PIPELINE', '🔍 [STAGE 1: SETTLED] Generation finished.');
                         }
                     }
 
-                    processAutoPilotTick();
+                    if (!window.__omniPendingLiveFinish) return;
+                    processAutoPilotTick(false, false, false);</find>
                 }, 400);
             })();
         """.trimIndent()
