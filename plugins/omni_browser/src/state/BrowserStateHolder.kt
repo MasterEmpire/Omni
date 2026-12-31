@@ -664,6 +664,7 @@ if ("full_source" in remaining) {
         vaultManager.loadDomainZoomLevels()?.let { domainZoomLevels.putAll(it) }
         ensurePythonLabSeeded()
         ensureThreadArchitectPlaybookSeeded()
+        ensurePresetFleetPlaybookSeeded()
         com.omni.plugin.browser.models.OmniStudioLabBridge.onOpenStudioThreadHandler = { payloadJson, onResult ->
             launchStudioThreadInVisibleTab(payloadJson, onResult)
         }
@@ -2735,6 +2736,26 @@ poolManager.pool.remove(targetId)?.let { wv ->
             }
         } catch (e: Exception) {
             bridge.log("STUDIO_LAB_ERR", "Failed seeding Thread Architect playbook: ${e.message}")
+        }
+    }
+    fun ensurePresetFleetPlaybookSeeded() {
+        try {
+            val pbId = "playbook_preset_fleet"
+            val existing = playbooks.find { it.id == pbId }
+            if (existing == null || !existing.content.contains("omni-preset-fleet-v1")) {
+                val builtIn = com.omni.plugin.browser.models.StudioPlaybook(
+                    id = pbId,
+                    title = "Preset Fleet Sync",
+                    description = "Create or replace Google AI Studio system instruction presets across all profiles",
+                    content = com.omni.plugin.browser.models.DEFAULT_PRESET_FLEET_PLAYBOOK_HTML
+                )
+                val updated = listOf(builtIn) + playbooks.filter { it.id != pbId }
+                playbooks = updated
+                vaultManager.savePlaybooks(updated)
+                bridge.log("STUDIO_LAB", "Seeded Preset Fleet Sync playbook into Studio Lab")
+            }
+        } catch (e: Exception) {
+            bridge.log("STUDIO_LAB_ERR", "Failed seeding Preset Fleet Sync playbook: ${e.message}")
         }
     }
 
