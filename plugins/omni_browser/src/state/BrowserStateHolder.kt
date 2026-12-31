@@ -204,6 +204,7 @@ class BrowserStateHolder(
     val isDataSaverEnabled: Boolean get() = dataSaverMode != "OFF"
     var blockAiStudioBack by mutableStateOf(true)
     var lastAiStudioBackPressTimestamp = 0L
+    var lastIdeBackPressTimestamp = 0L
     // Gemini Live Read Aloud States
     var geminiApiKey by mutableStateOf("")
     var autoReadAloud by mutableStateOf(false)
@@ -4266,6 +4267,11 @@ poolManager.pool.remove(targetId)?.let { wv ->
             blockAiStudioBack && currentUrl.contains("aistudio.google.com") && (System.currentTimeMillis() - lastAiStudioBackPressTimestamp > 2000L) -> {
                 lastAiStudioBackPressTimestamp = System.currentTimeMillis()
                 bridge.showToast("🛡️ Tap back again to leave AI Studio")
+                true
+            }
+            (tabs.find { it.id == activeTabId }?.let { isIdeTab(it) } == true) && (System.currentTimeMillis() - lastIdeBackPressTimestamp > 2000L) -> {
+                lastIdeBackPressTimestamp = System.currentTimeMillis()
+                bridge.showToast("🛡️ Tap back again to leave IDE")
                 true
             }
             currentWebView?.canGoBack() == true -> { currentWebView?.goBack(); true }
