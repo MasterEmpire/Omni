@@ -449,8 +449,9 @@ class OmniStudioLabBridge(
                     else -> "TEXT"
                 }
                 val bypassHealth = json.optBoolean("bypassHealthGuard", false)
+                val allowQuotaFallback = json.optBoolean("allowQuotaFallback", false)
                 if (!bypassHealth) {
-                    val blockMsg = automator.checkProfileHealthBlock(resolvedId, inferredQuotaType)
+                    val blockMsg = automator.checkProfileHealthBlock(resolvedId, inferredQuotaType, allowQuotaFallback)
                     if (blockMsg != null) {
                         reject(callId, blockMsg)
                         return@post
@@ -1498,6 +1499,7 @@ class OmniStudioLabBridge(
     fun wakeLockAcquire(callId: String, tag: String) {
         mainHandler.post {
             try {
+                automator.holdForegroundService = true
                 onPipelineStateChanged(true)
                 bridge.acquireWakeLock(tag.ifEmpty { "StudioLab" })
                 bridge.startForegroundTask("Omni Factory", "Running background pipeline ($tag)")
@@ -1512,6 +1514,7 @@ class OmniStudioLabBridge(
     fun wakeLockRelease(callId: String) {
         mainHandler.post {
             try {
+                automator.holdForegroundService = false
                 onPipelineStateChanged(false)
                 setNightDimmerInternal(false, "")
                 applyKeepAwakeInternal(false)
