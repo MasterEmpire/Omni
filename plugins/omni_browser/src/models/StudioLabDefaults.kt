@@ -2093,6 +2093,493 @@ val DEFAULT_THREAD_ARCHITECT_PLAYBOOK_HTML = """
 </body>
 </html>
 """.trimIndent()
+val DEFAULT_PRESET_FLEET_PLAYBOOK_HTML = """
+<!-- omni-preset-fleet-v1 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Preset Fleet Sync</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body { margin: 0; padding: 0; height: 100%; background-color: #0D1117; color: #E8EAED; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+        button, input, textarea { font: inherit; color: inherit; background: transparent; border: 0; margin: 0; padding: 0; }
+        button { cursor: pointer; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+        .hidden { display: none !important; }
+        .flex { display: flex; }
+        .flex-col { flex-direction: column; }
+        .flex-1 { flex: 1 1 0%; min-height: 0; }
+        .shrink-0 { flex-shrink: 0; }
+        .items-center { align-items: center; }
+        .justify-between { justify-content: space-between; }
+        .gap-1\.5 { gap: 0.375rem; }
+        .gap-2 { gap: 0.5rem; }
+        .space-y-2 > * + * { margin-top: 0.5rem; }
+        .space-y-3 > * + * { margin-top: 0.75rem; }
+        .h-screen { height: 100vh; height: 100dvh; }
+        .h-11 { height: 2.75rem; }
+        .w-full { width: 100%; }
+        .w-2 { width: 0.5rem; }
+        .h-2 { height: 0.5rem; }
+        .min-w-0 { min-width: 0; }
+        .overflow-hidden { overflow: hidden; }
+        .overflow-y-auto { overflow-y: auto; }
+        .p-2\.5 { padding: 0.625rem; }
+        .p-3 { padding: 0.75rem; }
+        .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+        .px-2\.5 { padding-left: 0.625rem; padding-right: 0.625rem; }
+        .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
+        .py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+        .py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+        .py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+        .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+        .py-2\.5 { padding-top: 0.625rem; padding-bottom: 0.625rem; }
+        .pb-24 { padding-bottom: 6rem; }
+        .mb-1 { margin-bottom: 0.25rem; }
+        .text-\[10px\] { font-size: 10px; line-height: 14px; }
+        .text-\[11px\] { font-size: 11px; line-height: 15px; }
+        .text-xs { font-size: 0.75rem; line-height: 1rem; }
+        .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+        .font-bold { font-weight: 700; }
+        .font-semibold { font-weight: 600; }
+        .uppercase { text-transform: uppercase; }
+        .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .whitespace-pre-wrap { white-space: pre-wrap; }
+        .outline-none { outline: none; }
+        .resize-y { resize: vertical; }
+        .border { border: 1px solid #30363D; }
+        .border-b { border-bottom: 1px solid #30363D; }
+        .border-t { border-top: 1px solid #30363D; }
+        .rounded-lg { border-radius: 0.5rem; }
+        .rounded-xl { border-radius: 0.75rem; }
+        .rounded-full { border-radius: 9999px; }
+        .fixed { position: fixed; }
+        .bottom-0 { bottom: 0; }
+        .left-0 { left: 0; }
+        .right-0 { right: 0; }
+        .bg-\[\#010409\] { background-color: #010409; }
+        .bg-\[\#0D1117\] { background-color: #0D1117; }
+        .bg-\[\#161B22\] { background-color: #161B22; }
+        .bg-\[\#21262D\] { background-color: #21262D; }
+        .bg-\[\#00E5FF\] { background-color: #00E5FF; }
+        .bg-\[\#00E5FF\]\/15 { background-color: rgba(0,229,255,0.15); }
+        .bg-\[\#1F6FEB\]\/20 { background-color: rgba(31,111,235,0.2); }
+        .bg-\[\#238636\]\/20 { background-color: rgba(35,134,54,0.2); }
+        .bg-\[\#D29922\]\/20 { background-color: rgba(210,153,34,0.2); }
+        .bg-\[\#DA3633\] { background-color: #DA3633; }
+        .bg-\[\#DA3633\]\/20 { background-color: rgba(218,54,51,0.2); }
+        .bg-\[\#3FB950\] { background-color: #3FB950; }
+        .bg-\[\#E3B341\] { background-color: #E3B341; }
+        .bg-\[\#F85149\] { background-color: #F85149; }
+        .text-white { color: #FFFFFF; }
+        .text-\[\#0D1117\] { color: #0D1117; }
+        .text-\[\#00E5FF\] { color: #00E5FF; }
+        .text-\[\#8AB4F8\] { color: #8AB4F8; }
+        .text-\[\#58A6FF\] { color: #58A6FF; }
+        .text-\[\#3FB950\] { color: #3FB950; }
+        .text-\[\#E3B341\] { color: #E3B341; }
+        .text-\[\#F85149\] { color: #F85149; }
+        .text-\[\#E8EAED\] { color: #E8EAED; }
+        .text-\[\#C9D1D9\] { color: #C9D1D9; }
+        .text-\[\#8B949E\] { color: #8B949E; }
+        .border-\[\#00E5FF\] { border-color: #00E5FF; }
+        .border-\[\#30363D\] { border-color: #30363D; }
+        .border-\[\#3FB950\]\/50 { border-color: rgba(63,185,80,0.5); }
+        .border-\[\#E3B341\]\/50 { border-color: rgba(227,179,65,0.5); }
+        .border-\[\#F85149\]\/50 { border-color: rgba(248,81,73,0.5); }
+        .border-\[\#58A6FF\]\/50 { border-color: rgba(88,166,255,0.5); }
+        .accent-\[\#00E5FF\] { accent-color: #00E5FF; }
+        .active\:scale-95:active { transform: scale(0.95); }
+        .transition { transition: all 150ms ease; }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden text-xs">
+    <header class="flex items-center justify-between px-3 h-11 bg-[#161B22] border-b border-[#30363D] shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+            <span class="text-sm">🎛️</span>
+            <span class="font-bold text-sm text-[#00E5FF] truncate">Preset Fleet Sync</span>
+        </div>
+        <span id="status-pill" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#21262D] text-[#8B949E] border border-[#30363D] shrink-0">Idle</span>
+    </header>
+
+    <main class="flex-1 overflow-y-auto p-3 pb-24 space-y-3">
+        <!-- Mode Toggle -->
+        <div class="bg-[#161B22] border border-[#30363D] rounded-xl p-1 flex gap-1 font-bold">
+            <button id="btn-mode-replace" class="flex-1 py-2 rounded-lg bg-[#00E5FF]/15 text-[#00E5FF] border border-[#00E5FF]">✏️ Replace Existing</button>
+            <button id="btn-mode-create" class="flex-1 py-2 rounded-lg text-[#8B949E] border border-transparent">✨ Create New</button>
+        </div>
+
+        <!-- Preset Fields -->
+        <div class="bg-[#161B22] border border-[#30363D] rounded-xl p-3 space-y-2.5">
+            <div>
+                <label id="lbl-title" class="block text-[10px] font-bold uppercase text-[#8AB4F8] mb-1">Target Preset Title to Replace</label>
+                <input id="input-title" type="text" placeholder="e.g. Exam Solver" class="w-full px-2.5 py-2 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs font-semibold outline-none" />
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label id="lbl-body" class="text-[10px] font-bold uppercase text-[#8AB4F8]">Replacement System Instruction</label>
+                    <div class="flex items-center gap-1.5">
+                        <span id="body-chars" class="text-[10px] text-[#8B949E] mono">0c</span>
+                        <button id="btn-paste-body" class="px-2 py-0.5 rounded bg-[#21262D] text-[#00E5FF] font-bold">📋 Paste</button>
+                        <button id="btn-copy-body" class="px-2 py-0.5 rounded bg-[#21262D] text-[#8AB4F8] font-semibold">📄 Copy</button>
+                        <button id="btn-clear-body" class="px-2 py-0.5 rounded bg-[#21262D] text-[#F85149] font-semibold">Clear</button>
+                    </div>
+                </div>
+                <textarea id="input-body" rows="6" placeholder="Paste or type the system instruction..." class="w-full px-2.5 py-2 rounded-lg bg-[#0D1117] border border-[#30363D] text-xs mono outline-none resize-y"></textarea>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#30363D]">
+                <label id="wrap-create-if-missing" class="flex items-center gap-2 cursor-pointer">
+                    <input id="chk-create-if-missing" type="checkbox" checked class="accent-[#00E5FF]" />
+                    <span class="font-semibold text-[#C9D1D9]">Create if title is missing</span>
+                </label>
+                <label id="wrap-skip-if-exists" class="hidden flex items-center gap-2 cursor-pointer">
+                    <input id="chk-skip-if-exists" type="checkbox" checked class="accent-[#00E5FF]" />
+                    <span class="font-semibold text-[#C9D1D9]">Skip if title already exists</span>
+                </label>
+                <div class="flex items-center gap-1.5">
+                    <span class="text-[11px] text-[#8B949E]">Workers:</span>
+                    <button id="btn-conc-minus" class="px-2 py-0.5 rounded bg-[#21262D] font-bold">-</button>
+                    <span id="lbl-conc" class="font-bold text-[#00E5FF] mono">1</span>
+                    <button id="btn-conc-plus" class="px-2 py-0.5 rounded bg-[#21262D] font-bold">+</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Profiles List -->
+        <div class="bg-[#161B22] border border-[#30363D] rounded-xl p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-bold text-[#E8EAED]">Target Profiles (<span id="selected-count">0</span>)</span>
+                <div class="flex items-center gap-1.5">
+                    <button id="btn-sel-verified" class="px-2 py-1 rounded bg-[#21262D] text-[#3FB950] font-bold text-[10px]">All Verified</button>
+                    <button id="btn-sel-none" class="px-2 py-1 rounded bg-[#21262D] text-[#8B949E] font-semibold text-[10px]">None</button>
+                    <button id="btn-refresh-prof" class="px-2 py-1 rounded bg-[#21262D] text-[#00E5FF] font-bold text-[10px]">↻ Refresh</button>
+                </div>
+            </div>
+            <div id="profiles-box" class="space-y-1.5"></div>
+        </div>
+
+        <!-- Live Audit Log -->
+        <div class="bg-[#161B22] border border-[#30363D] rounded-xl p-3 space-y-1.5">
+            <div class="flex items-center justify-between">
+                <span class="text-[10px] font-bold uppercase text-[#8B949E]">Run Log</span>
+                <button id="btn-clear-log" class="text-[10px] text-[#8B949E]">Clear</button>
+            </div>
+            <pre id="log-box" class="w-full bg-[#010409] border border-[#30363D] rounded-lg p-2.5 mono text-[10px] text-[#3FB950] whitespace-pre-wrap overflow-y-auto" style="max-height:180px;">Ready. Enter title & instruction, then tap Run.</pre>
+        </div>
+    </main>
+
+    <div class="fixed bottom-0 left-0 right-0 flex gap-2 p-2.5 bg-[#161B22] border-t border-[#30363D]">
+        <button id="btn-run" class="flex-1 py-2.5 rounded-xl bg-[#00E5FF] text-[#0D1117] font-bold text-xs active:scale-95 transition">🚀 Sync Presets Across Fleet</button>
+        <button id="btn-stop" class="hidden flex-1 py-2.5 rounded-xl bg-[#DA3633] text-white font-bold text-xs active:scale-95 transition">🛑 Emergency Stop</button>
+    </div>
+
+    <script>
+        (function() {
+            var STORE_KEY = 'omni_preset_fleet_draft_v1';
+            var mode = 'replace';
+            var concurrency = 1;
+            var profiles = [];
+            var selectedIds = {};
+            var profileState = {};
+            var isRunning = false;
+            var isAborted = false;
+
+            function el(id) { return document.getElementById(id); }
+
+            function setStatus(txt, tone) {
+                var p = el('status-pill');
+                p.innerText = txt;
+                var cls = 'bg-[#21262D] text-[#8B949E] border-[#30363D]';
+                if (tone === 'ok') cls = 'bg-[#238636]/20 text-[#3FB950] border-[#3FB950]/50';
+                else if (tone === 'warn') cls = 'bg-[#D29922]/20 text-[#E3B341] border-[#E3B341]/50';
+                else if (tone === 'err') cls = 'bg-[#DA3633]/20 text-[#F85149] border-[#F85149]/50';
+                else if (tone === 'info') cls = 'bg-[#1F6FEB]/20 text-[#58A6FF] border-[#58A6FF]/50';
+                p.className = 'px-2 py-0.5 text-[10px] font-bold rounded-full border shrink-0 ' + cls;
+            }
+
+            function appendLog(msg) {
+                var box = el('log-box');
+                var t = new Date().toLocaleTimeString();
+                box.textContent += '\n[' + t + '] ' + msg;
+                box.scrollTop = box.scrollHeight;
+            }
+
+            function toast(msg) {
+                try { if (window.Omni && Omni.toast) Omni.toast(String(msg)); } catch(_) {}
+            }
+
+            function saveDraft() {
+                try {
+                    localStorage.setItem(STORE_KEY, JSON.stringify({
+                        mode: mode,
+                        concurrency: concurrency,
+                        title: el('input-title').value,
+                        body: el('input-body').value,
+                        createIfMissing: !!el('chk-create-if-missing').checked,
+                        skipIfExists: !!el('chk-skip-if-exists').checked
+                    }));
+                } catch(_) {}
+            }
+
+            function loadDraft() {
+                try {
+                    var raw = localStorage.getItem(STORE_KEY);
+                    if (!raw) return;
+                    var d = JSON.parse(raw);
+                    if (d.mode === 'create' || d.mode === 'replace') mode = d.mode;
+                    if (d.concurrency) concurrency = Math.max(1, Math.min(4, parseInt(d.concurrency, 10) || 1));
+                    if (typeof d.title === 'string') el('input-title').value = d.title;
+                    if (typeof d.body === 'string') el('input-body').value = d.body;
+                    if (typeof d.createIfMissing === 'boolean') el('chk-create-if-missing').checked = d.createIfMissing;
+                    if (typeof d.skipIfExists === 'boolean') el('chk-skip-if-exists').checked = d.skipIfExists;
+                } catch(_) {}
+            }
+
+            function updateModeUI() {
+                var isRep = mode === 'replace';
+                el('btn-mode-replace').className = 'flex-1 py-2 rounded-lg border ' + (isRep ? 'bg-[#00E5FF]/15 text-[#00E5FF] border-[#00E5FF]' : 'text-[#8B949E] border-transparent');
+                el('btn-mode-create').className = 'flex-1 py-2 rounded-lg border ' + (!isRep ? 'bg-[#00E5FF]/15 text-[#00E5FF] border-[#00E5FF]' : 'text-[#8B949E] border-transparent');
+                el('lbl-title').innerText = isRep ? 'Target Preset Title to Replace' : 'New Preset Title';
+                el('lbl-body').innerText = isRep ? 'Replacement System Instruction' : 'New System Instruction';
+                el('wrap-create-if-missing').classList.toggle('hidden', !isRep);
+                el('wrap-skip-if-exists').classList.toggle('hidden', isRep);
+                el('lbl-conc').innerText = String(concurrency);
+                el('body-chars').innerText = el('input-body').value.length + 'c';
+            }
+
+            function renderProfiles() {
+                var box = el('profiles-box');
+                box.innerHTML = '';
+                var count = 0;
+                profiles.forEach(function(p) {
+                    var locked = !!p.needsVerification;
+                    var checked = !!selectedIds[p.id];
+                    if (checked) count++;
+
+                    var row = document.createElement('div');
+                    row.className = 'flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#0D1117] border border-[#30363D]';
+
+                    var left = document.createElement('label');
+                    left.className = 'flex items-center gap-2 min-w-0 flex-1';
+                    var cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.checked = checked;
+                    cb.disabled = isRunning || locked;
+                    cb.className = 'accent-[#00E5FF]';
+                    cb.onchange = function() {
+                        selectedIds[p.id] = cb.checked;
+                        renderProfiles();
+                    };
+
+                    var dot = document.createElement('span');
+                    dot.className = 'w-2 h-2 rounded-full shrink-0 ' + (locked ? 'bg-[#F85149]' : (p.isQuotaExhausted ? 'bg-[#E3B341]' : 'bg-[#3FB950]'));
+
+                    var nameSpan = document.createElement('span');
+                    nameSpan.className = 'font-semibold truncate ' + (locked ? 'text-[#8B949E]' : 'text-[#E8EAED]');
+                    nameSpan.textContent = p.name || p.id;
+
+                    left.appendChild(cb);
+                    left.appendChild(dot);
+                    left.appendChild(nameSpan);
+
+                    var st = profileState[p.id] || (locked ? { text: 'Verify Lock', color: 'text-[#F85149]' } : (p.isQuotaExhausted ? { text: 'Quota (OK)', color: 'text-[#E3B341]' } : { text: 'Ready', color: 'text-[#8B949E]' }));
+                    var stSpan = document.createElement('span');
+                    stSpan.className = 'text-[10px] font-bold shrink-0 ' + st.color;
+                    stSpan.textContent = st.text;
+
+                    row.appendChild(left);
+                    row.appendChild(stSpan);
+                    box.appendChild(row);
+                });
+                el('selected-count').innerText = String(count);
+            }
+
+            async function loadProfiles(keepSelection) {
+                if (!window.Omni || !Omni.profiles) return;
+                try {
+                    var list = await Omni.profiles.list();
+                    profiles = Array.isArray(list) ? list : [];
+                    if (!keepSelection) {
+                        selectedIds = {};
+                        profiles.forEach(function(p) {
+                            selectedIds[p.id] = !p.needsVerification;
+                        });
+                    }
+                    renderProfiles();
+                } catch(e) {
+                    appendLog('Failed loading profiles: ' + e.message);
+                }
+            }
+
+            el('btn-mode-replace').onclick = function() { mode = 'replace'; updateModeUI(); saveDraft(); };
+            el('btn-mode-create').onclick = function() { mode = 'create'; updateModeUI(); saveDraft(); };
+            el('input-title').oninput = saveDraft;
+            el('input-body').oninput = function() { el('body-chars').innerText = this.value.length + 'c'; saveDraft(); };
+            el('chk-create-if-missing').onchange = saveDraft;
+            el('chk-skip-if-exists').onchange = saveDraft;
+
+            el('btn-conc-minus').onclick = function() { if (concurrency > 1) { concurrency--; updateModeUI(); saveDraft(); } };
+            el('btn-conc-plus').onclick = function() { if (concurrency < 4) { concurrency++; updateModeUI(); saveDraft(); } };
+
+            el('btn-paste-body').onclick = function() {
+                var clip = window.Omni ? Omni.getClipboard() : '';
+                if (!clip) return toast('Clipboard is empty');
+                el('input-body').value = clip;
+                updateModeUI();
+                saveDraft();
+                toast('Pasted ' + clip.length + ' chars');
+            };
+            el('btn-copy-body').onclick = function() {
+                if (window.Omni) Omni.copy(el('input-body').value);
+                toast('Copied instruction');
+            };
+            el('btn-clear-body').onclick = function() {
+                el('input-body').value = '';
+                updateModeUI();
+                saveDraft();
+            };
+            el('btn-clear-log').onclick = function() { el('log-box').textContent = 'Log cleared.'; };
+
+            el('btn-sel-verified').onclick = function() {
+                profiles.forEach(function(p) { selectedIds[p.id] = !p.needsVerification; });
+                renderProfiles();
+            };
+            el('btn-sel-none').onclick = function() {
+                profiles.forEach(function(p) { selectedIds[p.id] = false; });
+                renderProfiles();
+            };
+            el('btn-refresh-prof').onclick = function() { loadProfiles(false); toast('Refreshed profiles'); };
+
+            el('btn-run').onclick = async function() {
+                if (isRunning) return;
+                var title = el('input-title').value.trim();
+                var body = el('input-body').value.trim();
+                if (!title) return toast('Enter a preset title first!');
+                if (!body) return toast('Enter the system instruction text!');
+
+                var targets = profiles.filter(function(p) { return selectedIds[p.id] && !p.needsVerification; });
+                if (targets.length === 0) return toast('Select at least one verified profile!');
+
+                saveDraft();
+                isRunning = true;
+                isAborted = false;
+                profileState = {};
+                targets.forEach(function(p) { profileState[p.id] = { text: 'Queued', color: 'text-[#8B949E]' }; });
+                renderProfiles();
+
+                el('btn-run').classList.add('hidden');
+                el('btn-stop').classList.remove('hidden');
+                setStatus('Syncing 0/' + targets.length, 'info');
+                el('log-box').textContent = 'Starting ' + mode.toUpperCase() + ' for "' + title + '" across ' + targets.length + ' profile(s)...';
+
+                try { if (Omni.wakeLock) await Omni.wakeLock.acquire('PresetFleetSync'); } catch(_) {}
+                try { if (Omni.screen) await Omni.screen.keepAwake(true); } catch(_) {}
+
+                var queue = targets.slice();
+                var done = 0;
+                var okCount = 0;
+                var skipCount = 0;
+                var errCount = 0;
+                var createIfMissing = !!el('chk-create-if-missing').checked;
+                var skipIfExists = !!el('chk-skip-if-exists').checked;
+
+                async function worker() {
+                    while (queue.length > 0 && !isAborted) {
+                        var prof = queue.shift();
+                        if (!prof) break;
+                        var sess = null;
+                        profileState[prof.id] = { text: 'Booting...', color: 'text-[#58A6FF]' };
+                        renderProfiles();
+                        appendLog('[' + prof.name + '] Booting AI Studio session...');
+
+                        try {
+                            sess = await Omni.studio.createSession({
+                                profile: prof.id,
+                                temporaryChat: true,
+                                allowQuotaFallback: true
+                            });
+                            if (isAborted) throw new Error('Aborted by user');
+
+                            profileState[prof.id] = { text: 'Saving preset...', color: 'text-[#E3B341]' };
+                            renderProfiles();
+
+                            var outcome = await sess.configure({
+                                sysTitle: title,
+                                sysPrompt: body,
+                                temporaryChat: true,
+                                headlessTurbo: true,
+                                presetAction: mode,
+                                createIfMissing: createIfMissing,
+                                skipIfExists: skipIfExists,
+                                forceUpdateSysPrompt: true
+                            });
+                            var outStr = String(outcome || 'Configured');
+                            if (outStr.indexOf('Skipped') !== -1) {
+                                skipCount++;
+                                profileState[prof.id] = { text: '⏭️ ' + outStr, color: 'text-[#E3B341]' };
+                                appendLog('[' + prof.name + '] ⏭️ ' + outStr);
+                            } else {
+                                okCount++;
+                                profileState[prof.id] = { text: '✅ ' + outStr, color: 'text-[#3FB950]' };
+                                appendLog('[' + prof.name + '] ✅ ' + outStr + ' "' + title + '"');
+                            }
+                        } catch(e) {
+                            errCount++;
+                            var msg = e && e.message ? e.message : String(e);
+                            profileState[prof.id] = { text: '❌ Failed', color: 'text-[#F85149]' };
+                            appendLog('[' + prof.name + '] ❌ ' + msg);
+                        } finally {
+                            if (sess) { try { await sess.close(); } catch(_) {} }
+                            done++;
+                            setStatus('Syncing ' + done + '/' + targets.length, 'info');
+                            renderProfiles();
+                        }
+                    }
+                }
+
+                try {
+                    var workers = [];
+                    var slots = Math.min(concurrency, targets.length);
+                    for (var i = 0; i < slots; i++) workers.push(worker());
+                    await Promise.all(workers);
+
+                    if (isAborted) {
+                        setStatus('Stopped', 'err');
+                        appendLog('🛑 Stopped by user.');
+                    } else {
+                        setStatus('Done (' + okCount + ' ok)', errCount > 0 ? 'warn' : 'ok');
+                        appendLog('🏁 Finished! Saved: ' + okCount + ' | Skipped: ' + skipCount + ' | Errors: ' + errCount);
+                        toast('Synced ' + okCount + '/' + targets.length + ' profiles!');
+                    }
+                } finally {
+                    try { if (Omni.screen) await Omni.screen.keepAwake(false); } catch(_) {}
+                    try { if (Omni.wakeLock) await Omni.wakeLock.release(); } catch(_) {}
+                    isRunning = false;
+                    el('btn-run').classList.remove('hidden');
+                    el('btn-stop').classList.add('hidden');
+                    renderProfiles();
+                }
+            };
+
+            el('btn-stop').onclick = function() {
+                isAborted = true;
+                try { Omni.studio.abort(); } catch(_) {}
+                setStatus('Stopping...', 'err');
+                appendLog('🛑 Emergency stop triggered...');
+            };
+
+            loadDraft();
+            updateModeUI();
+            loadProfiles(false);
+        })();
+    </script>
+</body>
+</html>
+""".trimIndent()
 val DEFAULT_STARTER_PLAYBOOK_HTML = """
 <!DOCTYPE html>
 <html lang="en">
