@@ -312,14 +312,137 @@ fun DownloadsManagerDialog(
 }
 
 @Composable
+fun LocalAppBackupHistoryDialog(
+    appTitle: String,
+    backups: List<com.omni.plugin.browser.storage.LocalAppBackupEntry>,
+    onOpenInEditor: (com.omni.plugin.browser.storage.LocalAppBackupEntry) -> Unit,
+    onRestoreDirectly: ((com.omni.plugin.browser.storage.LocalAppBackupEntry) -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1E222A),
+        title = {
+            Column {
+                Text("🕘 Backup History (${backups.size})", color = Color(0xFFD29922), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "Last saved snapshots of ${appTitle.ifBlank { "Local App" }}",
+                    color = Color(0xFF8B949E),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            if (backups.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(100.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("No saved backups yet. Backups are created automatically every time you save or sync.", color = Color(0xFF8B949E), fontSize = 12.sp)
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                ) {
+                    items(backups.size, key = { idx -> backups[idx].id }) { idx ->
+                        val entry = backups[idx]
+                        val dateStr = remember(entry.timestamp) {
+                            SimpleDateFormat("MMM d, HH:mm:ss", Locale.US).format(Date(entry.timestamp))
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF16181D),
+                            border = BorderStroke(1.dp, if (idx == 0) Color(0xFFD29922).copy(alpha = 0.7f) else Color(0xFF30363D)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (idx == 0) "#1 Latest • $dateStr" else "#${idx + 1} • $dateStr",
+                                        color = if (idx == 0) Color(0xFFFDD663) else Color(0xFFE8EAED),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFF21262D)) {
+                                        Text(
+                                            text = entry.reason,
+                                            color = Color(0xFF58A6FF),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = formatBytes(entry.sizeBytes),
+                                    color = Color(0xFF8B949E),
+                                    fontSize = 10.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = { onOpenInEditor(entry) },
+                                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.6f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00E5FF)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.weight(1f).height(30.dp)
+                                    ) {
+                                        Text("Open in Editor", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    if (onRestoreDirectly != null) {
+                                        Button(
+                                            onClick = { onRestoreDirectly(entry) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD29922)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.weight(1f).height(30.dp)
+                                        ) {
+                                            Text("Restore Now", color = Color(0xFF121418), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = Color(0xFF9AA0A6))
+            }
+        }
+    )
+}
+
+@Composable
 fun LocalShortcutCodeEditorDialog(
     bridge: HostBridge,
     appTitle: String,
     initialCode: String,
+    backups: List<com.omni.plugin.browser.storage.LocalAppBackupEntry> = emptyList(),
+    onLoadBackup: (String) -> Result<String> = { Result.failure(IllegalStateException("No backups")) },
     onSaveCode: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var codeText by remember(initialCode) { mutableStateOf(initialCode) }
+    val undoStack = remember(initialCode) { mutableStateListOf<String>() }
+    var showHistoryDialog by remember { mutableStateOf(false) }
+
+    fun applyCodeChange(next: String) {
+        if (next == codeText) return
+        undoStack.add(codeText)
+        while (undoStack.size > 15) undoStack.removeAt(0)
+        codeText = next
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -355,7 +478,7 @@ fun LocalShortcutCodeEditorDialog(
                                 Text(
                                     text = "💻 ${appTitle.ifBlank { "Local App" }} Code",
                                     color = Color(0xFFE8EAED),
-                                    fontSize = 16.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -368,19 +491,34 @@ fun LocalShortcutCodeEditorDialog(
                             }
                         }
 
-                        Button(
-                            onClick = { onSaveCode(codeText) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF238636)),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.padding(end = 6.dp)
-                        ) {
-                            Text("Save Code", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (backups.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { showHistoryDialog = true },
+                                    border = BorderStroke(1.dp, Color(0xFFD29922).copy(alpha = 0.7f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDD663)),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("🕘 ${backups.size}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            Button(
+                                onClick = { onSaveCode(codeText) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF238636)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.padding(end = 6.dp).height(34.dp)
+                            ) {
+                                Text("Save Code", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
 
-                // Clear / Copy / Paste Action Toolbar
+                // Undo / Clear / Copy / Paste Action Toolbar
                 Surface(
                     color = Color(0xFF1B1F26),
                     modifier = Modifier.fillMaxWidth()
@@ -388,22 +526,50 @@ fun LocalShortcutCodeEditorDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = {
-                                codeText = ""
-                                bridge.showToast("Editor cleared")
+                                if (undoStack.isNotEmpty()) {
+                                    codeText = undoStack.removeAt(undoStack.lastIndex)
+                                    bridge.showToast("↩ Undid change (${undoStack.size} left)")
+                                }
                             },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF28B82)),
-                            border = BorderStroke(1.dp, Color(0xFFF28B82).copy(alpha = 0.5f)),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            enabled = undoStack.isNotEmpty(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = Color(0xFFFDD663),
+                                disabledContentColor = Color(0xFF5F6368)
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (undoStack.isNotEmpty()) Color(0xFFD29922).copy(alpha = 0.65f) else Color(0xFF30363D)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(34.dp)
                         ) {
-                            Text("🗑️ Clear", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (undoStack.isNotEmpty()) "↩ Undo (${undoStack.size})" else "↩ Undo",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                applyCodeChange("")
+                                bridge.showToast("Editor cleared (tap Undo to restore)")
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF28B82)),
+                            border = BorderStroke(1.dp, Color(0xFFF28B82).copy(alpha = 0.5f)),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Text("🗑️ Clear", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
 
                         OutlinedButton(
@@ -413,18 +579,18 @@ fun LocalShortcutCodeEditorDialog(
                             },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF8AB4F8)),
                             border = BorderStroke(1.dp, Color(0xFF8AB4F8).copy(alpha = 0.5f)),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(34.dp)
                         ) {
-                            Text("📋 Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("📋 Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
 
                         OutlinedButton(
                             onClick = {
                                 val clip = bridge.getClipboardText()
                                 if (!clip.isNullOrEmpty()) {
-                                    codeText = clip
+                                    applyCodeChange(clip)
                                     bridge.showToast("📥 Pasted ${clip.length} chars")
                                 } else {
                                     bridge.showToast("Clipboard is empty")
@@ -432,11 +598,11 @@ fun LocalShortcutCodeEditorDialog(
                             },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00E5FF)),
                             border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.55f)),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f).height(34.dp)
                         ) {
-                            Text("📥 Paste", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("📥 Paste", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -446,7 +612,13 @@ fun LocalShortcutCodeEditorDialog(
                 // Code Editor Body
                 OutlinedTextField(
                     value = codeText,
-                    onValueChange = { codeText = it },
+                    onValueChange = { next ->
+                        if (kotlin.math.abs(next.length - codeText.length) >= 40) {
+                            applyCodeChange(next)
+                        } else {
+                            codeText = next
+                        }
+                    },
                     placeholder = { Text("Paste or edit app HTML/JS source code here...", color = Color(0xFF5F6368), fontSize = 12.sp) },
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontFamily = FontFamily.Monospace,
@@ -468,6 +640,26 @@ fun LocalShortcutCodeEditorDialog(
             }
         }
     }
+
+    if (showHistoryDialog) {
+        LocalAppBackupHistoryDialog(
+            appTitle = appTitle,
+            backups = backups,
+            onOpenInEditor = { entry ->
+                showHistoryDialog = false
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { onLoadBackup(entry.id) }
+                    res.onSuccess { restored ->
+                        applyCodeChange(restored)
+                        bridge.showToast("Loaded backup (${entry.reason}) — tap Save Code to apply")
+                    }.onFailure { err ->
+                        bridge.showToast("⚠️ ${err.message ?: "Could not load backup"}")
+                    }
+                }
+            },
+            onDismiss = { showHistoryDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -478,6 +670,9 @@ fun EditShortcutDialog(
     onFetchFavicon: (String) -> Unit,
     onPickFile: ((String) -> Unit) -> Unit,
     onReadLocalCode: (String) -> Result<String>,
+    backups: List<com.omni.plugin.browser.storage.LocalAppBackupEntry> = emptyList(),
+    onReadBackup: (String) -> Result<String> = { Result.failure(IllegalStateException("No backups")) },
+    onRestoreBackup: (String) -> Pair<Boolean, String> = { Pair(false, "Unavailable") },
     onDelete: () -> Unit,
     onSave: (String, String, Boolean, Boolean, String?) -> Unit,
     onDismiss: () -> Unit
@@ -490,6 +685,7 @@ fun EditShortcutDialog(
     var draftEditedCode by remember(shortcut) { mutableStateOf<String?>(null) }
     var editorInitialCode by remember { mutableStateOf<String?>(null) }
     var isLoadingCode by remember { mutableStateOf(false) }
+    var showBackupHistory by remember { mutableStateOf(false) }</find>
     val previewDomain = remember(editUrl) { extractDomain(editUrl) }
 
     LaunchedEffect(previewDomain) {
@@ -600,6 +796,22 @@ fun EditShortcutDialog(
                         }
                     }
 
+                    if (backups.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showBackupHistory = true },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFDD663)),
+                            border = BorderStroke(1.dp, Color(0xFFD29922).copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "🕘 Undo / Restore Backup (${backups.size} saved)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = Color(0xFF1F2227),
@@ -684,11 +896,47 @@ fun EditShortcutDialog(
         }
     )
 
+    if (showBackupHistory) {
+        LocalAppBackupHistoryDialog(
+            appTitle = editName.ifBlank { shortcut.title },
+            backups = backups,
+            onOpenInEditor = { entry ->
+                showBackupHistory = false
+                isLoadingCode = true
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { onReadBackup(entry.id) }
+                    isLoadingCode = false
+                    res.onSuccess { txt ->
+                        editorInitialCode = txt
+                        bridge.showToast("Loaded backup (${entry.reason})")
+                    }.onFailure { err ->
+                        bridge.showToast("⚠️ ${err.message ?: "Could not load backup"}")
+                    }
+                }
+            },
+            onRestoreDirectly = { entry ->
+                showBackupHistory = false
+                scope.launch {
+                    val (ok, msg) = withContext(Dispatchers.IO) { onRestoreBackup(entry.id) }
+                    if (ok) {
+                        draftEditedCode = null
+                        bridge.showToast("↩ $msg")
+                    } else {
+                        bridge.showToast("⚠️ $msg")
+                    }
+                }
+            },
+            onDismiss = { showBackupHistory = false }
+        )
+    }
+
     if (editorInitialCode != null) {
         LocalShortcutCodeEditorDialog(
             bridge = bridge,
             appTitle = editName.ifBlank { shortcut.title },
             initialCode = editorInitialCode!!,
+            backups = backups,
+            onLoadBackup = onReadBackup,
             onSaveCode = { updated ->
                 draftEditedCode = updated
                 editorInitialCode = null
