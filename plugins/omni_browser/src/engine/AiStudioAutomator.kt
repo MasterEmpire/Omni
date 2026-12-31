@@ -192,6 +192,7 @@ class AiStudioAutomator(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val nextBootSlotAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile var holdForegroundService: Boolean = false
     private var legacyBatchCallback: AutomationCallback? = null
     private val siteCacheManager = com.omni.plugin.browser.services.SiteCacheManager(context, bridge)
     private val downloadController = com.omni.plugin.browser.services.DownloadController(context, bridge)
@@ -717,13 +718,18 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
 
     }
 
-    fun checkProfileHealthBlock(profileId: String, quotaType: String = "TEXT"): String? {
+    fun checkProfileHealthBlock(
+        profileId: String,
+        quotaType: String = "TEXT",
+        allowQuotaFallback: Boolean = false
+    ): String? {
         return try {
             val analytics = com.omni.plugin.browser.storage.VaultManager(context, bridge).loadAiAnalytics()
             val entry = analytics[profileId] ?: return null
             if (entry.needsVerification) {
                 return "Profile '$profileId' requires Google verification. Unlock it in Health Deck first."
             }
+            if (allowQuotaFallback) return null
             val normType = if (quotaType.equals("IMAGE", ignoreCase = true)) "IMAGE" else "TEXT"
             val qTs = if (normType == "IMAGE") entry.lastImageQuotaHitTimestamp else entry.lastTextQuotaHitTimestamp
             if (com.omni.plugin.browser.utils.isQuotaCurrentlyActive(qTs)) {
@@ -1065,7 +1071,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         if (defaultSessionId == sessionId) {
             defaultSessionId = null
         }
-        if (sessions.isEmpty()) {
+        if (sessions.isEmpty() && !holdForegroundService) {
             bridge.stopForegroundTask()
         }
     }
