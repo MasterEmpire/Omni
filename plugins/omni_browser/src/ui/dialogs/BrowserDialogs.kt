@@ -685,7 +685,7 @@ fun EditShortcutDialog(
     var draftEditedCode by remember(shortcut) { mutableStateOf<String?>(null) }
     var editorInitialCode by remember { mutableStateOf<String?>(null) }
     var isLoadingCode by remember { mutableStateOf(false) }
-    var showBackupHistory by remember { mutableStateOf(false) }</find>
+    var showBackupHistory by remember { mutableStateOf(false) }
     val previewDomain = remember(editUrl) { extractDomain(editUrl) }
 
     LaunchedEffect(previewDomain) {
