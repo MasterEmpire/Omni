@@ -967,7 +967,12 @@ if ("full_source" in remaining) {
         pendingAutoPilotPayload = null
         pendingAutoPilotActionType = null
         pendingAutoPilotSourceTabId = null
-        pendingPullSourceTabIds.clear()
+        inFlightPullTimeoutJob?.cancel()
+        inFlightPullTimeoutJob = null
+        synchronized(pullLock) {
+            inFlightPull = null
+            pullQueue.clear()
+        }
         isAutoPilotUserArmed = false
         isLiveAutoPilotEnabled = false
 
