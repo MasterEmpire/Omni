@@ -82,7 +82,7 @@ val OMNI_STUDIO_LAB_CLIENT_SCRIPT = """
                 opts = opts || {};
                 var profile = opts.profile || opts.profileId || 'default';
                 var model = opts.model || '';
-                var bootPromise = (opts.temporaryChat !== undefined && window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.studioCreateSessionWithOpts)
+                var bootPromise = (window.__OmniStudioLabBridge && window.__OmniStudioLabBridge.studioCreateSessionWithOpts)
                     ? rpcCall('studioCreateSessionWithOpts', [JSON.stringify(opts)])
                     : rpcCall('studioCreateSession', [profile, model]);
                 return bootPromise.then(function(res) {
