@@ -1973,6 +1973,10 @@ class OmniBrowser : PluginEntry() {
 
                 if (state.editingShortcut != null) {
                     val targetItem = state.editingShortcut!!
+                    var backupRefreshTick by remember(targetItem.id) { mutableIntStateOf(0) }
+                    val shortcutBackups = remember(targetItem.id, backupRefreshTick) {
+                        state.vaultManager.listLocalAppBackups(targetItem.id)
+                    }
                     EditShortcutDialog(
                         bridge = bridge,
                         shortcut = targetItem,
@@ -1992,6 +1996,21 @@ class OmniBrowser : PluginEntry() {
                         },
                         onReadLocalCode = { urlOrPath ->
                             state.vaultManager.readLocalAppCode(urlOrPath, targetItem.id)
+                        },
+                        backups = shortcutBackups,
+                        onReadBackup = { backupId ->
+                            state.vaultManager.readLocalAppBackup(targetItem.id, backupId)
+                        },
+                        onRestoreBackup = { backupId ->
+                            val res = state.vaultManager.restoreLocalAppBackup(
+                                shortcutId = targetItem.id,
+                                backupId = backupId,
+                                mirrorSourcePath = targetItem.localSourcePath
+                            )
+                            if (res.first) {
+                                backupRefreshTick++
+                            }
+                            res
                         },
                         onDelete = {
                             val updated = state.shortcuts.filter { it.id != targetItem.id }
