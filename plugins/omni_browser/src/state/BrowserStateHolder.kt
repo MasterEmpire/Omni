@@ -2331,7 +2331,11 @@ poolManager.pool.remove(targetId)?.let { wv ->
             val targetId = target?.id
             val isolatedSubPath = if (targetId != null) "ide/vault_$targetId/index.html" else "ide/index.html"
 
+            vaultManager.saveLocalAppBackup(isolatedSubPath, bytes, reason = "GitHub Sync")
             bridge.saveFile(isolatedSubPath, bytes)
+            if (isolatedSubPath != "ide/index.html") {
+                vaultManager.saveLocalAppBackup("ide/index.html", bytes, reason = "GitHub Sync")
+            }
             bridge.saveFile("ide/index.html", bytes)
 
             val localSrc = target?.localSourcePath ?: "/storage/emulated/0/Download/F/index.html"
