@@ -819,7 +819,7 @@ class OmniStudioLabBridge(
     @JavascriptInterface
     fun studioAbort() {
         mainHandler.post {
-            automator.isAborted = true
+            automator.abortAllSessions("Aborted by user")
         }
     }
 
