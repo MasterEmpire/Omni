@@ -45,6 +45,13 @@ data class BrowserConfig(
     val activeMenuItems: List<String> = emptyList(),
     val hiddenMenuItems: List<String> = emptyList()
 )
+data class LocalAppBackupEntry(
+    val id: String,
+    val fileName: String,
+    val timestamp: Long,
+    val sizeBytes: Long,
+    val reason: String
+)
 
 data class VaultRestoreData(
     val profiles: List<BrowserProfile>? = null,
@@ -438,6 +445,7 @@ class VaultManager(
             }
 
             if (bytes != null && bytes!!.isNotEmpty()) {
+                saveLocalAppBackup(targetSubPath, bytes!!, reason = "File Sync")
                 val savedAbsPath = bridge.saveFile(targetSubPath, bytes!!)
                 val kb = String.format(Locale.US, "%.1f", bytes!!.size / 1024.0)
                 bridge.log("IDE_SYNC", "✅ Vaulted $cleanInput -> $savedAbsPath ($kb KB)")
@@ -532,6 +540,7 @@ class VaultManager(
     ): Pair<Boolean, String> {
         return try {
             val bytes = code.toByteArray(Charsets.UTF_8)
+            saveLocalAppBackup(targetSubPath, bytes, reason = "Code Edit")
             val savedAbsPath = bridge.saveFile(targetSubPath, bytes)
             if (!mirrorSourcePath.isNullOrBlank() && !mirrorSourcePath.contains("localhost")) {
                 try {
@@ -547,6 +556,152 @@ class VaultManager(
         } catch (e: Exception) {
             bridge.log("IDE_CODE_EDIT_ERR", "Failed saving edited code: ${e.message}")
             Pair(false, e.message ?: "Save failed")
+        }
+    }
+    private fun getBackupDirForTarget(targetSubPath: String): File {
+        val targetFile = File(bridge.getPluginDir(), targetSubPath)
+        val parent = targetFile.parentFile ?: File(bridge.getPluginDir(), "ide")
+        return File(parent, "backups")
+    }
+
+    private fun resolveTargetSubPath(shortcutId: String?): String {
+        return if (!shortcutId.isNullOrBlank()) "ide/vault_$shortcutId/index.html" else "ide/index.html"
+    }
+
+    fun saveLocalAppBackup(
+        targetSubPath: String,
+        incomingBytes: ByteArray,
+        reason: String = "Code Edit",
+        maxBackups: Int = 5
+    ) {
+        try {
+            val currentFile = File(bridge.getPluginDir(), targetSubPath)
+            if (!currentFile.exists() || !currentFile.isFile || currentFile.length() == 0L) return
+            val currentBytes = currentFile.readBytes()
+            if (currentBytes.contentEquals(incomingBytes)) return
+
+            val backupDir = getBackupDirForTarget(targetSubPath).apply { mkdirs() }
+            val now = System.currentTimeMillis()
+            val id = "bk_${now}"
+            val fileName = "$id.html"
+            File(backupDir, fileName).writeBytes(currentBytes)
+
+            val existing = loadBackupEntriesFromDir(backupDir).toMutableList()
+            existing.add(
+                0,
+                LocalAppBackupEntry(
+                    id = id,
+                    fileName = fileName,
+                    timestamp = now,
+                    sizeBytes = currentBytes.size.toLong(),
+                    reason = reason
+                )
+            )
+
+            val kept = existing.take(maxBackups.coerceAtLeast(3))
+            val dropped = existing.drop(kept.size)
+            dropped.forEach { old ->
+                try { File(backupDir, old.fileName).delete() } catch (_: Exception) {}
+            }
+            saveBackupEntriesToDir(backupDir, kept)
+            bridge.log("IDE_BACKUP", "💾 Snapshot saved ($reason, ${currentBytes.size} bytes) -> ${backupDir.name}/$fileName (${kept.size}/$maxBackups)")
+        } catch (e: Exception) {
+            bridge.log("IDE_BACKUP_WARN", "Could not save backup for $targetSubPath: ${e.message}")
+        }
+    }
+
+    private fun loadBackupEntriesFromDir(backupDir: File): List<LocalAppBackupEntry> {
+        return try {
+            val metaFile = File(backupDir, "meta.json")
+            if (!metaFile.exists() || !metaFile.isFile) return emptyList()
+            val arr = JSONArray(metaFile.readText(Charsets.UTF_8))
+            val out = mutableListOf<LocalAppBackupEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val fName = obj.optString("fileName", "")
+                if (fName.isBlank()) continue
+                val f = File(backupDir, fName)
+                if (!f.exists() || !f.isFile || f.length() == 0L) continue
+                out.add(
+                    LocalAppBackupEntry(
+                        id = obj.optString("id", fName),
+                        fileName = fName,
+                        timestamp = obj.optLong("timestamp", f.lastModified()),
+                        sizeBytes = f.length(),
+                        reason = obj.optString("reason", "Saved")
+                    )
+                )
+            }
+            out.sortedByDescending { it.timestamp }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveBackupEntriesToDir(backupDir: File, list: List<LocalAppBackupEntry>) {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("fileName", item.fileName)
+                    put("timestamp", item.timestamp)
+                    put("sizeBytes", item.sizeBytes)
+                    put("reason", item.reason)
+                }
+            )
+        }
+        File(backupDir, "meta.json").writeText(arr.toString(2), Charsets.UTF_8)
+    }
+
+    fun listLocalAppBackups(shortcutId: String?): List<LocalAppBackupEntry> {
+        val backupDir = getBackupDirForTarget(resolveTargetSubPath(shortcutId))
+        return loadBackupEntriesFromDir(backupDir)
+    }
+
+    fun readLocalAppBackup(shortcutId: String?, backupId: String): Result<String> {
+        return try {
+            val backupDir = getBackupDirForTarget(resolveTargetSubPath(shortcutId))
+            val entry = loadBackupEntriesFromDir(backupDir).find { it.id == backupId }
+                ?: return Result.failure(IllegalStateException("Backup not found"))
+            val f = File(backupDir, entry.fileName)
+            if (!f.exists()) return Result.failure(IllegalStateException("Backup file missing"))
+            Result.success(f.readText(Charsets.UTF_8))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun restoreLocalAppBackup(
+        shortcutId: String?,
+        backupId: String,
+        mirrorSourcePath: String? = null
+    ): Pair<Boolean, String> {
+        return try {
+            val targetSubPath = resolveTargetSubPath(shortcutId)
+            val backupDir = getBackupDirForTarget(targetSubPath)
+            val entry = loadBackupEntriesFromDir(backupDir).find { it.id == backupId }
+                ?: return Pair(false, "Backup not found")
+            val f = File(backupDir, entry.fileName)
+            if (!f.exists()) return Pair(false, "Backup file missing")
+            val backupBytes = f.readBytes()
+
+            saveLocalAppBackup(targetSubPath, backupBytes, reason = "Pre-Restore")
+            bridge.saveFile(targetSubPath, backupBytes)
+            if (!mirrorSourcePath.isNullOrBlank() && !mirrorSourcePath.contains("localhost")) {
+                try {
+                    val srcFile = File(normalizeLocalFilePath(mirrorSourcePath))
+                    if (srcFile.exists() && srcFile.canWrite()) {
+                        srcFile.writeBytes(backupBytes)
+                    }
+                } catch (_: Exception) {}
+            }
+            autoMirrorVaultToDocuments()
+            bridge.log("IDE_BACKUP", "↩ Restored backup ${entry.fileName} (${entry.reason}) -> $targetSubPath")
+            Pair(true, "Restored ${entry.reason} backup!")
+        } catch (e: Exception) {
+            bridge.log("IDE_BACKUP_ERR", "Restore failed: ${e.message}")
+            Pair(false, e.message ?: "Restore failed")
         }
     }
     fun autoMirrorVaultToDocuments() {
