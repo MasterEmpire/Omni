@@ -33,8 +33,10 @@ data class ActivePuppetSession(
     val sessionId: String,
     val profileId: String,
     val model: String,
-    val webView: WebView,
+    @Volatile var webView: WebView,
     @Volatile var currentUrl: String = "",
+    @Volatile var temporaryChatBoot: Boolean? = null,
+    @Volatile var lastConfigJson: String? = null,
     val turnImages: java.util.concurrent.CopyOnWriteArrayList<com.omni.plugin.browser.models.CapturedAiImage> = java.util.concurrent.CopyOnWriteArrayList(),
     @Volatile var saveImagesForCurrentTurn: Boolean = true,
     @Volatile var imageSaveSubFolder: String = "Images",
@@ -236,15 +238,79 @@ class AiStudioAutomator(
         val viewWidth = displayMetrics.widthPixels.coerceAtLeast(412)
         val viewHeight = displayMetrics.heightPixels.coerceAtLeast(800)
 
+        val initialWv = WebView(context.applicationContext)
         val sessionInstance = ActivePuppetSession(
             sessionId = sessionId,
             profileId = profileId,
             model = model,
-            webView = WebView(context.applicationContext),
-            isImageSession = com.omni.plugin.browser.utils.isImageModelOrConfig(model = model)
+            webView = initialWv,
+            isImageSession = com.omni.plugin.browser.utils.isImageModelOrConfig(model = model),
+            temporaryChatBoot = temporaryChat
         )
 
-        val autoWv = sessionInstance.webView.apply {
+        sessionInstance.onReadyCallback = { success, msg ->
+            if (success) {
+                onReady(sessionId, null)
+            } else {
+                closeSession(sessionId)
+                onReady(null, msg)
+            }
+        }
+
+        sessions[sessionId] = sessionInstance
+        bridge.log("AI_STUDIO_POOL", "🚀 Initialized Session [$sessionId] for Profile '$profileId' (Active Sessions: ${sessions.size})")
+        mainHandler.post { onLivePoolChanged?.invoke() }
+
+        val autoWv = setupPuppetWebView(sessionInstance, initialWv)
+        val targetUrl = buildTargetUrl(model, temporaryChat)
+
+        val now = System.currentTimeMillis()
+        val jitterMs = (1600L..3200L).random()
+        val scheduledAt = nextBootSlotAtMs.updateAndGet { prev -> maxOf(now, prev + jitterMs) }
+        val staggerDelayMs = (scheduledAt - now).coerceAtLeast(0L)
+
+        bridge.startForegroundTask("AI Studio Puppet", "Active puppet sessions: ${sessions.size}")
+        if (staggerDelayMs > 0L) {
+            bridge.log("AI_STUDIO_POOL", "⏱️ Staggering Session [$sessionId] boot by ${staggerDelayMs}ms to protect RAM/CPU")
+            mainHandler.postDelayed({
+                if (!sessionInstance.isAborted && sessions.containsKey(sessionId)) {
+                    autoWv.onResume()
+                    autoWv.loadUrl(targetUrl)
+                }
+            }, staggerDelayMs)
+        } else {
+            autoWv.onResume()
+            autoWv.loadUrl(targetUrl)
+        }
+    }
+
+    private fun buildTargetUrl(model: String, temporaryChat: Boolean?): String {
+        val slug = normalizeModelSlug(model)
+        val queryParts = mutableListOf<String>()
+        if (slug.isNotEmpty()) queryParts.add("model=$slug")
+        if (temporaryChat != null) queryParts.add("temporary=$temporaryChat")
+        return if (queryParts.isNotEmpty()) {
+            "https://aistudio.google.com/prompts/new_chat?" + queryParts.joinToString("&")
+        } else {
+            "https://aistudio.google.com/prompts/new_chat"
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupPuppetWebView(sessionInstance: ActivePuppetSession, targetWv: WebView): WebView {
+        val sessionId = sessionInstance.sessionId
+        val profileId = sessionInstance.profileId
+        if (profileId != "default" && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            try {
+                ProfileStore.getInstance().getOrCreateProfile(profileId).cookieManager.flush()
+            } catch (_: Exception) {}
+        } else {
+            CookieManager.getInstance().flush()
+        }
+        val displayMetrics = context.resources.displayMetrics
+        val viewWidth = displayMetrics.widthPixels.coerceAtLeast(412)
+        val viewHeight = displayMetrics.heightPixels.coerceAtLeast(800)
+        return targetWv.apply {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 try {
                     setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -568,6 +634,7 @@ if (capturedImages.isNotEmpty()) {
 
             webViewClient = object : WebViewClient() {
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    if (view != null && view !== sessionInstance.webView) return true
                     bridge.log("AI_STUDIO_RENDER_CRASH", "💀 Headless renderer died for [$sessionId] (didCrash=${detail?.didCrash()})")
                     if (view != null) {
                         headlessRegistry[view]?.isDead = true
@@ -637,7 +704,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
 
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     super.onReceivedError(view, request, error)
-                    if (sessionInstance.isAborted) return
+                    if (sessionInstance.isAborted || (view != null && view !== sessionInstance.webView)) return
                     if (request?.isForMainFrame == true) {
                         mainHandler.post {
                             sessionInstance.onReadyCallback?.invoke(false, "Network error: ${error?.description}")
@@ -648,47 +715,6 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             }
         }
 
-        sessionInstance.onReadyCallback = { success, msg ->
-            if (success) {
-                onReady(sessionId, null)
-            } else {
-                closeSession(sessionId)
-                onReady(null, msg)
-            }
-        }
-
-        sessions[sessionId] = sessionInstance
-        bridge.log("AI_STUDIO_POOL", "🚀 Initialized Session [$sessionId] for Profile '$profileId' (Active Sessions: ${sessions.size})")
-        mainHandler.post { onLivePoolChanged?.invoke() }
-
-        val slug = normalizeModelSlug(model)
-        val queryParts = mutableListOf<String>()
-        if (slug.isNotEmpty()) queryParts.add("model=$slug")
-        if (temporaryChat != null) queryParts.add("temporary=$temporaryChat")
-        val targetUrl = if (queryParts.isNotEmpty()) {
-            "https://aistudio.google.com/prompts/new_chat?" + queryParts.joinToString("&")
-        } else {
-            "https://aistudio.google.com/prompts/new_chat"
-        }
-
-        val now = System.currentTimeMillis()
-        val jitterMs = (1600L..3200L).random()
-        val scheduledAt = nextBootSlotAtMs.updateAndGet { prev -> maxOf(now, prev + jitterMs) }
-        val staggerDelayMs = (scheduledAt - now).coerceAtLeast(0L)
-
-        bridge.startForegroundTask("AI Studio Puppet", "Active puppet sessions: ${sessions.size}")
-        if (staggerDelayMs > 0L) {
-            bridge.log("AI_STUDIO_POOL", "⏱️ Staggering Session [$sessionId] boot by ${staggerDelayMs}ms to protect RAM/CPU")
-            mainHandler.postDelayed({
-                if (!sessionInstance.isAborted && sessions.containsKey(sessionId)) {
-                    autoWv.onResume()
-                    autoWv.loadUrl(targetUrl)
-                }
-            }, staggerDelayMs)
-        } else {
-            autoWv.onResume()
-            autoWv.loadUrl(targetUrl)
-        }
     }
 
     fun checkProfileHealthBlock(profileId: String, quotaType: String = "TEXT"): String? {
@@ -831,6 +857,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         }
 
         val script = "if (window.__omniPuppet) { window.__omniPuppet.configure(${configObj}); }"
+        session.lastConfigJson = configObj.toString()
         session.webView.evaluateJavascript(script, null)
         val effectiveModel = model.ifEmpty { session.model }
         session.isImageSession = com.omni.plugin.browser.utils.isImageModelOrConfig(
@@ -858,6 +885,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         includeBase64: Boolean = false,
         releaseImageMemory: Boolean = true,
         instantMode: Boolean = false,
+        allowPermissionRefresh: Boolean = true,
         onCompleteWithImages: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)? = null
     ) {
         val session = sessions[sessionId]
@@ -876,7 +904,35 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         session.onTurnCompleteMetaCallback = onCompleteMeta
         session.onTurnCompleteTelemetryCallback = onCompleteTelemetry
         session.onTurnCompleteWithImagesCallback = onCompleteWithImages
-        session.onTurnErrorCallback = onError
+        session.onTurnErrorCallback = { err ->
+            val lowerErr = err.lowercase(java.util.Locale.US)
+            val isPermissionDenied = lowerErr.contains("permission denied") ||
+                lowerErr.contains("caller does not have permission") ||
+                lowerErr.contains("unauthenticated")
+            if (allowPermissionRefresh && isPermissionDenied && !session.isAborted && sessions.containsKey(sessionId)) {
+                bridge.log("AI_STUDIO_REFRESH", "🔄 [$sessionId] Permission Denied on '$label' — refreshing headless WebView session in-place & retrying once...")
+                refreshSessionAndRetryTurn(
+                    sessionId = sessionId,
+                    prompt = prompt,
+                    attachments = attachments,
+                    label = label,
+                    onProgress = onProgress,
+                    onComplete = onComplete,
+                    onError = onError,
+                    onDelta = onDelta,
+                    onCompleteMeta = onCompleteMeta,
+                    onCompleteTelemetry = onCompleteTelemetry,
+                    saveImages = saveImages,
+                    saveDir = saveDir,
+                    includeBase64 = includeBase64,
+                    releaseImageMemory = releaseImageMemory,
+                    instantMode = instantMode,
+                    onCompleteWithImages = onCompleteWithImages
+                )
+            } else {
+                onError(err)
+            }
+        }
 
         val attachmentsArray = org.json.JSONArray()
         attachments.forEach { att ->
@@ -901,6 +957,102 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         bridge.log("AI_STUDIO_TURN_DISPATCH", "[$sessionId] prof=${session.profileId} model=${session.model} label='$label' promptLen=${prompt.length} attach=${attachments.size} url=${getSessionUrl(sessionId)}")
         val script = "if (window.__omniPuppet) { window.__omniPuppet.executeTurn(${turnObj}); }"
         session.webView.evaluateJavascript(script, null)
+    }
+    private fun refreshSessionAndRetryTurn(
+        sessionId: String,
+        prompt: String,
+        attachments: List<com.omni.plugin.browser.models.AutomationAttachment>,
+        label: String,
+        onProgress: (thoughts: String, output: String) -> Unit,
+        onComplete: (thoughts: String, output: String) -> Unit,
+        onError: (String) -> Unit,
+        onDelta: ((thoughtsDelta: String, outputDelta: String, isFirst: Boolean) -> Unit)?,
+        onCompleteMeta: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean) -> Unit)?,
+        onCompleteTelemetry: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String) -> Unit)?,
+        saveImages: Boolean,
+        saveDir: String,
+        includeBase64: Boolean,
+        releaseImageMemory: Boolean,
+        instantMode: Boolean,
+        onCompleteWithImages: ((thoughts: String, output: String, finishReason: Int, truncated: Boolean, telemetryJson: String, images: List<com.omni.plugin.browser.models.CapturedAiImage>) -> Unit)?
+    ) {
+        mainHandler.post {
+            val session = sessions[sessionId]
+            if (session == null || session.isAborted) {
+                onError("Session '$sessionId' closed before permission refresh.")
+                return@post
+            }
+            val oldWv = session.webView
+            val freshWv = WebView(context.applicationContext)
+            session.webView = freshWv
+            session.currentUrl = ""
+            session.turnImages.clear()
+            session.onReadyCallback = null
+            session.onConfigCallback = null
+            session.onNewChatCallback = null
+            session.onTurnProgressCallback = null
+            session.onTurnDeltaCallback = null
+            session.onTurnCompleteCallback = null
+            session.onTurnCompleteMetaCallback = null
+            session.onTurnCompleteTelemetryCallback = null
+            session.onTurnCompleteWithImagesCallback = null
+            session.onTurnErrorCallback = null
+
+            destroyWebViewSafely(oldWv)
+            setupPuppetWebView(session, freshWv)
+            onLivePoolChanged?.invoke()
+
+            val retryTurn = {
+                if (session.isAborted || !sessions.containsKey(sessionId)) {
+                    onError("Session '$sessionId' aborted during refresh.")
+                } else {
+                    executeSessionTurn(
+                        sessionId = sessionId,
+                        prompt = prompt,
+                        attachments = attachments,
+                        label = label,
+                        onProgress = onProgress,
+                        onComplete = onComplete,
+                        onError = onError,
+                        onDelta = onDelta,
+                        onCompleteMeta = onCompleteMeta,
+                        onCompleteTelemetry = onCompleteTelemetry,
+                        saveImages = saveImages,
+                        saveDir = saveDir,
+                        includeBase64 = includeBase64,
+                        releaseImageMemory = releaseImageMemory,
+                        instantMode = instantMode,
+                        allowPermissionRefresh = false,
+                        onCompleteWithImages = onCompleteWithImages
+                    )
+                }
+            }
+
+            session.onReadyCallback = { readyOk, readyMsg ->
+                if (!readyOk) {
+                    onError(readyMsg ?: "Permission Denied (refresh boot failed)")
+                } else {
+                    val cfgJson = session.lastConfigJson
+                    if (!cfgJson.isNullOrBlank()) {
+                        session.onConfigCallback = { cfgOk, cfgMsg ->
+                            if (!cfgOk) {
+                                onError(cfgMsg ?: "Permission Denied (refresh configure failed)")
+                            } else {
+                                retryTurn()
+                            }
+                        }
+                        session.webView.evaluateJavascript("if (window.__omniPuppet) { window.__omniPuppet.configure($cfgJson); }", null)
+                    } else {
+                        retryTurn()
+                    }
+                }
+            }
+
+            val targetUrl = buildTargetUrl(session.model, session.temporaryChatBoot)
+            bridge.updateForegroundTask("AI Studio (${session.profileId}): Refreshing session...")
+            freshWv.onResume()
+            freshWv.loadUrl(targetUrl)
+        }
     }
 
     fun closeSession(sessionId: String) {
