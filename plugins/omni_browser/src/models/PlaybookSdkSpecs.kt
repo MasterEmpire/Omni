@@ -106,6 +106,7 @@ Target Host: https://aistudio.google.com
     aspectRatio?: string
     resolution?: string
     bypassHealthGuard?: boolean (default false; blocks profiles with needsVerification or active quota hit)
+    allowQuotaFallback?: boolean (default false; allows retrying on a fallback model when quota is hit, while still blocking needsVerification)</find>
 
   StudioSession properties & methods:
     id: string
