@@ -1226,7 +1226,6 @@ if ("full_source" in remaining) {
         targetWv.evaluateJavascript("window.__omniProfileId = '${targetTab.profileId}';", null)
         if (targetTab.url.contains("aistudio.google.com")) {
             recordAiStudioTabOpened(targetTab.profileId)
-            targetWv.evaluateJavascript("if (typeof window.__omniAuditPendingCxp === 'function') window.__omniAuditPendingCxp();", null)
         }
         if (targetTab.url.contains("aistudio.google.com")) {
             syncVoiceStateToWebView(targetWv)
