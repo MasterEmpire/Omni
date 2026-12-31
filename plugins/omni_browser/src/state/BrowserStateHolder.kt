@@ -285,7 +285,20 @@ class BrowserStateHolder(
     var pendingAutoPilotActionType by mutableStateOf<String?>(null) // "CXP", "PYTHON", "PULL"
     var pendingAutoPilotSourceTabId by mutableStateOf<String?>(null)
     var showAutoPilotConfirmDialog by mutableStateOf(false)
-    private val pendingPullSourceTabIds = ArrayDeque<String>()
+    private sealed class PendingPullTarget {
+        data class AiStudioTab(val tabId: String) : PendingPullTarget()
+        data class Playbook(val onResult: (String, Int) -> Unit) : PendingPullTarget()
+    }
+    private data class QueuedPullRequest(
+        val xml: String,
+        val target: PendingPullTarget,
+        val createdAtMs: Long = System.currentTimeMillis()
+    )
+    private val pullLock = Any()
+    private val pullQueue = ArrayDeque<QueuedPullRequest>()
+    private var inFlightPull: QueuedPullRequest? = null
+    private var inFlightPullTimeoutJob: Job? = null
+    private val pullMainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     var liveAutoPilotStatus by mutableStateOf("Watching")
     var automationStatus by mutableStateOf("Idle")
 
@@ -2235,7 +2248,6 @@ poolManager.pool.remove(targetId)?.let { wv ->
 
     override fun onFilePullRequested(tabId: String, xml: String) {
         if (!isAutoPilotUserArmed) return
-        activeAiStudioTabId = tabId
         if (isAutoPilotConfirmEnabled) {
             bridge.log("AUTOPILOT_PULL", "🛡️ [CONFIRM GUARD] File pull requires confirmation (tab=$tabId).")
             pendingAutoPilotPayload = xml
@@ -2248,64 +2260,116 @@ poolManager.pool.remove(targetId)?.let { wv ->
         executeFilePullDirectly(xml, tabId)
     }
 
-    fun executeFilePullDirectly(xml: String, sourceTabId: String? = null, trackSourceQueue: Boolean = true) {
-        val resolvedSourceTabId = sourceTabId ?: activeAiStudioTabId ?: activeTabId
-        if (trackSourceQueue) {
-            activeAiStudioTabId = resolvedSourceTabId
+    private fun enqueuePullRequest(request: QueuedPullRequest) {
+        val label = when (val t = request.target) {
+            is PendingPullTarget.AiStudioTab -> "tab=${t.tabId}"
+            is PendingPullTarget.Playbook -> "playbook"
         }
-        bridge.log("AUTOPILOT_PULL", "🔍 [STAGE 1: REQUEST] Routing file pull request from tab [$resolvedSourceTabId] to Conduit IDE...")
-        bridge.showToast("📂 AI requesting project files from Conduit...")
+        val waitingCount: Int
+        synchronized(pullLock) {
+            pullQueue.addLast(request)
+            waitingCount = pullQueue.size
+        }
+        bridge.log("AUTOPILOT_PULL", "📥 Queued pull request ($label, queueSize=$waitingCount)")
+        dispatchNextPull()
+    }
 
-        var ideTab = getMostRecentIdeTab()
-        if (ideTab == null) {
-            openLocalIdeAsNeighbor()
-            ideTab = getMostRecentIdeTab()
+    private fun dispatchNextPull() {
+        val nextReq: QueuedPullRequest = synchronized(pullLock) {
+            if (inFlightPull != null) return
+            val polled = pullQueue.removeFirstOrNull() ?: return
+            inFlightPull = polled
+            polled
         }
 
-        val targetTabId = ideTab?.id ?: return
-        var ideWv = poolManager.pool[targetTabId]
-        if (ideWv == null && ideTab != null) {
-            val hydratedWv = poolManager.createConfiguredWebView(
-                tabId = ideTab.id,
-                initialUrl = ideTab.url,
-                savedState = ideTab.stateBundle,
-                profileId = ideTab.profileId,
-                isDesktop = ideTab.isDesktop,
-                listener = this
-            )
-            poolManager.pool[ideTab.id] = hydratedWv
-            if (ideTab.url.isNotEmpty() && ideTab.url != "about:blank" &&
-                (hydratedWv.url == null || hydratedWv.url == "about:blank")) {
-                hydratedWv.loadUrl(ideTab.url)
+        inFlightPullTimeoutJob?.cancel()
+        inFlightPullTimeoutJob = coroutineScope.launch {
+            delay(45_000L)
+            val timedOut = synchronized(pullLock) {
+                if (inFlightPull === nextReq) {
+                    inFlightPull = null
+                    nextReq
+                } else null
             }
-            ideWv = hydratedWv
+            if (timedOut != null) {
+                bridge.log("AUTOPILOT_PULL_WARN", "⏱️ Pull request timed out after 45s; releasing queue.")
+                if (timedOut.target is PendingPullTarget.Playbook) {
+                    timedOut.target.onResult("[ERROR: Timed out waiting for Conduit IDE pull]", 0)
+                }
+                dispatchNextPull()
+            }
         }
 
-        val escapedXml = org.json.JSONObject.quote(xml)
-        val pullScript = """
-            (function() {
-                const req = $escapedXml;
-                let attempts = 0;
-                function tryPull() {
-                    if (window.__conduitPullFiles) {
-                        window.__conduitPullFiles(req);
-                    } else if (attempts < 40) {
-                        attempts++;
-                        setTimeout(tryPull, 250);
-                    } else {
-                        if (window.OmniIdeBridge && window.OmniIdeBridge.deliverPulledFiles) {
-                            window.OmniIdeBridge.deliverPulledFiles('[ERROR: Conduit IDE not ready to fulfill pull]', 0);
+        pullMainHandler.post {
+            val targetLabel = when (val t = nextReq.target) {
+                is PendingPullTarget.AiStudioTab -> "tab [${t.tabId}]"
+                is PendingPullTarget.Playbook -> "Playbook"
+            }
+            bridge.log("AUTOPILOT_PULL", "🔍 [STAGE 1: REQUEST] Dispatching pull for $targetLabel to Conduit IDE...")
+            if (nextReq.target is PendingPullTarget.AiStudioTab) {
+                activeAiStudioTabId = nextReq.target.tabId
+                bridge.showToast("📂 AI requesting project files from Conduit...")
+            }
+
+            var ideTab = getMostRecentIdeTab()
+            if (ideTab == null) {
+                openLocalIdeAsNeighbor()
+                ideTab = getMostRecentIdeTab()
+            }
+
+            val targetTabId = ideTab?.id
+            var ideWv = targetTabId?.let { poolManager.pool[it] }
+            if (ideWv == null && ideTab != null) {
+                val hydratedWv = poolManager.createConfiguredWebView(
+                    tabId = ideTab.id,
+                    initialUrl = ideTab.url,
+                    savedState = ideTab.stateBundle,
+                    profileId = ideTab.profileId,
+                    isDesktop = ideTab.isDesktop,
+                    listener = this
+                )
+                poolManager.pool[ideTab.id] = hydratedWv
+                if (ideTab.url.isNotEmpty() && ideTab.url != "about:blank" &&
+                    (hydratedWv.url == null || hydratedWv.url == "about:blank")) {
+                    hydratedWv.loadUrl(ideTab.url)
+                }
+                ideWv = hydratedWv
+            }
+
+            if (ideWv == null || targetTabId == null) {
+                inFlightPullTimeoutJob?.cancel()
+                synchronized(pullLock) {
+                    if (inFlightPull === nextReq) inFlightPull = null
+                }
+                bridge.log("AUTOPILOT_PULL_WARN", "❌ Conduit IDE WebView unavailable for $targetLabel.")
+                if (nextReq.target is PendingPullTarget.Playbook) {
+                    nextReq.target.onResult("[ERROR: Conduit IDE unavailable]", 0)
+                }
+                dispatchNextPull()
+                return@post
+            }
+
+            val escapedXml = org.json.JSONObject.quote(nextReq.xml)
+            val pullScript = """
+                (function() {
+                    const req = $escapedXml;
+                    let attempts = 0;
+                    function tryPull() {
+                        if (window.__conduitPullFiles) {
+                            window.__conduitPullFiles(req);
+                        } else if (attempts < 40) {
+                            attempts++;
+                            setTimeout(tryPull, 250);
+                        } else {
+                            if (window.OmniIdeBridge && window.OmniIdeBridge.deliverPulledFiles) {
+                                window.OmniIdeBridge.deliverPulledFiles('[ERROR: Conduit IDE not ready to fulfill pull]', 0);
+                            }
                         }
                     }
-                }
-                tryPull();
-            })();
-        """.trimIndent()
+                    tryPull();
+                })();
+            """.trimIndent()
 
-        if (ideWv != null) {
-            if (trackSourceQueue) {
-                pendingPullSourceTabIds.addLast(resolvedSourceTabId)
-            }
             ideWv.onResume()
             containerLayout?.let { container ->
                 if (ideWv.parent !== container) {
@@ -2318,6 +2382,12 @@ poolManager.pool.remove(targetId)?.let { wv ->
             }
             ideWv.evaluateJavascript(pullScript, null)
         }
+    }
+
+    fun executeFilePullDirectly(xml: String, sourceTabId: String? = null, trackSourceQueue: Boolean = true) {
+        if (!trackSourceQueue) return
+        val resolvedSourceTabId = sourceTabId ?: activeTabId
+        enqueuePullRequest(QueuedPullRequest(xml, PendingPullTarget.AiStudioTab(resolvedSourceTabId)))
     }
 
     override fun onSyncFavoriteIde(content: String): Boolean {
@@ -2364,13 +2434,11 @@ poolManager.pool.remove(targetId)?.let { wv ->
         }
     }
 
-    private val pendingPlaybookPullCallbacks = ArrayDeque<(String, Int) -> Unit>()
     private var pendingPlaybookCommitCallback: ((String, String) -> Unit)? = null
 
     override fun onPlaybookFilePullRequested(project: String, files: List<String>, onResult: (String, Int) -> Unit) {
-        pendingPlaybookPullCallbacks.addLast(onResult)
         val xml = "<pull_files project=\"${project}\" files=\"${files.joinToString(",")}\" />"
-        executeFilePullDirectly(xml, sourceTabId = null, trackSourceQueue = false)
+        enqueuePullRequest(QueuedPullRequest(xml, PendingPullTarget.Playbook(onResult)))
     }
 
     override fun onPlaybookCxpCommitRequested(xml: String, onResult: (String, String) -> Unit) {
@@ -2379,46 +2447,67 @@ poolManager.pool.remove(targetId)?.let { wv ->
     }
 
     override fun onFilesPulled(dumpText: String, fileCount: Int) {
-        val playbookCb = pendingPlaybookPullCallbacks.removeFirstOrNull()
-        if (playbookCb != null) {
-            bridge.log("STUDIO_LAB", "Delivering pulled files directly to Playbook callback ($fileCount file(s))")
-            playbookCb(dumpText, fileCount)
+        inFlightPullTimeoutJob?.cancel()
+        val completed = synchronized(pullLock) {
+            val cur = inFlightPull
+            inFlightPull = null
+            cur
+        }
+        if (completed == null) {
+            bridge.log("AUTOPILOT_PULL_WARN", "⚠️ Received pull response with no matching active request; ignoring instead of delivering to a wrong tab.")
+            dispatchNextPull()
             return
         }
-        if (!isLiveAutoPilotEnabled) return
-        val studioTabId = pendingPullSourceTabIds.removeFirstOrNull()
-            ?: activeAiStudioTabId
-            ?: tabs.find { it.url.contains("aistudio.google.com") }?.id
-            ?: return
-        val studioWv = poolManager.pool[studioTabId] ?: return
-        studioWv.onResume()
-        studioWv.resumeTimers()
-        bridge.log("AUTOPILOT_PULL", "📦 [STAGE 3: DELIVER] Pulled $fileCount file(s) from IDE (${dumpText.length} chars) -> delivering to originating tab [$studioTabId].")
 
-        val bytes = dumpText.toByteArray(Charsets.UTF_8)
-        val threshold = 15 * 1024 // 15KB
+        when (val target = completed.target) {
+            is PendingPullTarget.Playbook -> {
+                bridge.log("STUDIO_LAB", "Delivering pulled files directly to originating Playbook callback ($fileCount file(s))")
+                target.onResult(dumpText, fileCount)
+            }
+            is PendingPullTarget.AiStudioTab -> {
+                val studioTabId = target.tabId
+                pullMainHandler.post {
+                    if (!isLiveAutoPilotEnabled) {
+                        bridge.log("AUTOPILOT_PULL", "Skipping delivery to tab [$studioTabId] because Auto-Pilot was turned off.")
+                        return@post
+                    }
+                    val studioWv = poolManager.pool[studioTabId]
+                    if (studioWv == null) {
+                        bridge.log("AUTOPILOT_PULL_WARN", "Originating tab [$studioTabId] is no longer open; discarding pull result instead of sending to another tab.")
+                        return@post
+                    }
+                    studioWv.onResume()
+                    studioWv.resumeTimers()
+                    bridge.log("AUTOPILOT_PULL", "📦 [STAGE 3: DELIVER] Pulled $fileCount file(s) from IDE (${dumpText.length} chars) -> delivering to originating tab [$studioTabId].")
 
-        if (bytes.size > threshold) {
-            bridge.log("AUTOPILOT_PULL", "📎 Size ${bytes.size} bytes > 15KB. Attaching file directly into AI Studio...")
-            bridge.showToast("📎 Pulled files > 15KB: Attaching as context file...")
-            val ts = System.currentTimeMillis()
-            val filename = "project_context_$ts.txt"
-            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-            val summaryPrompt = "[Project Files Attached: $filename (${fileCount} files, ${(bytes.size / 1024)} KB). The requested files are attached above.]"
-            val escapedPrompt = org.json.JSONObject.quote(summaryPrompt)
-            val escapedName = org.json.JSONObject.quote(filename)
-            val escapedB64 = org.json.JSONObject.quote(b64)
+                    val bytes = dumpText.toByteArray(Charsets.UTF_8)
+                    val threshold = 15 * 1024 // 15KB
 
-            val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, $escapedName, $escapedB64, 'text/plain', true); }"
-            studioWv.evaluateJavascript(deliveryScript, null)
-        } else {
-            bridge.log("AUTOPILOT_PULL", "📝 Size ${bytes.size} bytes <= 15KB. Injecting text into prompt...")
-            bridge.showToast("📝 Injecting $fileCount project file(s)...")
-            val fullPrompt = "[Project Files Delivered (${fileCount} files)]:\n\n$dumpText"
-            val escapedPrompt = org.json.JSONObject.quote(fullPrompt)
-            val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, null, null, null, false); }"
-            studioWv.evaluateJavascript(deliveryScript, null)
+                    if (bytes.size > threshold) {
+                        bridge.log("AUTOPILOT_PULL", "📎 Size ${bytes.size} bytes > 15KB. Attaching file directly into AI Studio...")
+                        bridge.showToast("📎 Pulled files > 15KB: Attaching as context file...")
+                        val ts = System.currentTimeMillis()
+                        val filename = "project_context_$ts.txt"
+                        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                        val summaryPrompt = "[Project Files Attached: $filename (${fileCount} files, ${(bytes.size / 1024)} KB). The requested files are attached above.]"
+                        val escapedPrompt = org.json.JSONObject.quote(summaryPrompt)
+                        val escapedName = org.json.JSONObject.quote(filename)
+                        val escapedB64 = org.json.JSONObject.quote(b64)
+
+                        val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, $escapedName, $escapedB64, 'text/plain', true); }"
+                        studioWv.evaluateJavascript(deliveryScript, null)
+                    } else {
+                        bridge.log("AUTOPILOT_PULL", "📝 Size ${bytes.size} bytes <= 15KB. Injecting text into prompt...")
+                        bridge.showToast("📝 Injecting $fileCount project file(s)...")
+                        val fullPrompt = "[Project Files Delivered (${fileCount} files)]:\n\n$dumpText"
+                        val escapedPrompt = org.json.JSONObject.quote(fullPrompt)
+                        val deliveryScript = "if (window.__omniDeliverPythonResult) { window.__omniDeliverPythonResult($escapedPrompt, null, null, null, false); }"
+                        studioWv.evaluateJavascript(deliveryScript, null)
+                    }
+                }
+            }
         }
+        dispatchNextPull()
     }
 
     fun injectEruda() {
