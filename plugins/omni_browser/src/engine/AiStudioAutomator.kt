@@ -1076,6 +1076,57 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         }
     }
 
+    fun abortAllSessions(reason: String = "Aborted by user") {
+        val allIds = sessions.keys.toList()
+        val jsonErr = "{\"ok\":false,\"error\":${JSONObject.quote(reason)}}"
+        bridge.log("AI_STUDIO_POOL", "🛑 Emergency abort: nuking ${allIds.size} active session(s) ($reason)")
+        for (sessionId in allIds) {
+            val session = sessions.remove(sessionId) ?: continue
+            session.isAborted = true
+            val readyCb = session.onReadyCallback
+            val cfgCb = session.onConfigCallback
+            val newChatCb = session.onNewChatCallback
+            val turnErrCb = session.onTurnErrorCallback
+            val swapCb = session.onThreadSwappedCallback
+            val exportCb = session.onThreadExportedCallback
+            val sysCb = session.onSysPromptSetCallback
+
+            session.onReadyCallback = null
+            session.onConfigCallback = null
+            session.onNewChatCallback = null
+            session.onTurnProgressCallback = null
+            session.onTurnDeltaCallback = null
+            session.onTurnCompleteCallback = null
+            session.onTurnCompleteMetaCallback = null
+            session.onTurnCompleteTelemetryCallback = null
+            session.onTurnCompleteWithImagesCallback = null
+            session.onTurnErrorCallback = null
+            session.onThreadSwappedCallback = null
+            session.onThreadExportedCallback = null
+            session.onSysPromptSetCallback = null
+            session.turnImages.clear()
+
+            destroyWebViewSafely(session.webView)
+            if (defaultSessionId == sessionId) {
+                defaultSessionId = null
+            }
+
+            mainHandler.post {
+                readyCb?.invoke(false, reason)
+                cfgCb?.invoke(false, reason)
+                newChatCb?.invoke(false, reason)
+                turnErrCb?.invoke(reason)
+                swapCb?.invoke(false, jsonErr)
+                exportCb?.invoke(false, jsonErr)
+                sysCb?.invoke(false, jsonErr)
+            }
+        }
+        mainHandler.post { onLivePoolChanged?.invoke() }
+        if (sessions.isEmpty() && !holdForegroundService) {
+            bridge.stopForegroundTask()
+        }
+    }
+
     fun closeAllSessions() {
         val allIds = sessions.keys.toList()
         allIds.forEach { closeSession(it) }
