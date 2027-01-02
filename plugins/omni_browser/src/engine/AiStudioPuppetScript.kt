@@ -2001,6 +2001,7 @@ fun buildAiStudioAutomationScript(
                 model: $model,
                 fallbackEnabled: $fallbackEnabled,
                 temporaryChat: $temporaryChat,
+                headlessTurbo: true,
                 attachments: $attachmentsJson
             };
 
