@@ -728,7 +728,7 @@ class OmniBrowser : PluginEntry() {
             val rotatedCandidates = (0 until freshProfiles.size).map { offset ->
                 freshProfiles[(startIdx + offset) % freshProfiles.size]
             }
-            val solverModel = (payload["model"] as? String)?.ifBlank { "Gemini 3.7 Flash" } ?: "Gemini 3.7 Flash"
+            val solverModel = (payload["model"] as? String)?.trim() ?: ""
             solverAbortFlag = false
 
             android.os.Handler(android.os.Looper.getMainLooper()).post {
