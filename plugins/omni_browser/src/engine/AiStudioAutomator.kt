@@ -1234,7 +1234,7 @@ override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         systemPromptTitle: String = "",
         systemPrompt: String = "",
         thinkingLevel: String = "Default",
-        model: String = "Gemini 3.7 Flash",
+        model: String = "",
         fallbackEnabled: Boolean = true,
         temporaryChat: Boolean = false,
         attachments: List<com.omni.plugin.browser.models.AutomationAttachment> = emptyList(),
