@@ -214,6 +214,7 @@ class OmniBrowser : PluginEntry() {
             solverAbortFlag = true
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 activeSolverAutomator?.isAborted = true
+                activeSolverAutomator?.abortAllSessions("Aborted by client")
                 activeSolverAutomator?.stop(null)
                 activeSolverAutomator = null
             }
@@ -732,6 +733,9 @@ class OmniBrowser : PluginEntry() {
             solverAbortFlag = false
 
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                activeSolverAutomator?.stop(null)
+                activeSolverAutomator = null
+
                 fun attemptSolve(candidateIdx: Int, lastErr: String?) {
                     if (solverAbortFlag) {
                         bridge.log("OMNI_SOLVE_ERROR", "🛑 Halted solve rotation because ABORT_SOLVE was triggered.")
@@ -759,108 +763,127 @@ class OmniBrowser : PluginEntry() {
 
                     val automator = AiStudioAutomator(ctx, bridge)
                     activeSolverAutomator = automator
-                    val steps = listOf(
-                        SequentialPromptStep(
-                            prompt = userPrompt,
-                            repeatCount = 1,
-                            isInfinite = false,
-                            attachments = attachments
-                        )
-                    )
 
-                    sendStatus("Connecting to Omni solver on ${targetProfile.name}.")
-                    bridge.log("OMNI_SOLVE_EXEC", "Starting headless AI Studio automator on ${targetProfile.name} ($targetProfileId)...")
+                    fun handleCandidateFailure(err: String) {
+                        if (automator.isAborted || solverAbortFlag) {
+                            bridge.log("OMNI_SOLVE_ERROR", "🛑 Suppressed error callback because automator was ABORTED.")
+                            return
+                        }
+                        bridge.log("OMNI_SOLVE_ERROR", "💥 AI Studio reported error on '${targetProfile.name}': $err")
+                        automator.stop(null)
+                        if (activeSolverAutomator == automator) activeSolverAutomator = null
 
-                    automator.start(
-                        profileId = targetProfileId,
-                        steps = steps,
-                        userPrompt = userPrompt,
-                        systemPromptTitle = finalSysTitle,
-                        systemPrompt = finalSysPrompt,
-                        thinkingLevel = "Default",
-                        model = solverModel,
-                        fallbackEnabled = true,
-                        temporaryChat = false,
-                        attachments = emptyList(),
-                        containerLayout = null,
-                        callback = object : AutomationCallback {
-                            private var lastProgressBroadcastTime = 0L
+                        val lowerErr = err.lowercase()
+                        val isQuotaErr = lowerErr.contains("quota") ||
+                            lowerErr.contains("429") ||
+                            lowerErr.contains("resource exhausted") ||
+                            lowerErr.contains("resource_exhausted") ||
+                            lowerErr.contains("rate limit")
+                        val isVerifyErr = lowerErr.contains("verification required") ||
+                            lowerErr.contains("verify-account") ||
+                            lowerErr.contains("must be verified") ||
+                            lowerErr.contains("unusual activity")
+                        val isPermErr = lowerErr.contains("permission denied") ||
+                            lowerErr.contains("caller does not have")
 
-                            override fun onStatus(msg: String) {
-                                sendStatus(msg)
+                        if (isQuotaErr) {
+                            val existingQTime = vaultManager.loadAiAnalytics()[targetProfileId]?.lastTextQuotaHitTimestamp ?: 0L
+                            if (System.currentTimeMillis() - existingQTime > 15_000L) {
+                                VaultManager.recordQuotaHit(ctx, bridge, targetProfileId, err, "TEXT")
                             }
-
-                            override fun onProgress(thoughts: String, output: String) {
-                                bridge.log("OMNI_SOLVE_PROGRESS", "Streaming response (${output.length} chars, thoughts: ${thoughts.length} chars)")
-                                val now = System.currentTimeMillis()
-                                // Pulse live streaming heartbeat every 8 seconds to reset client Dead Man Switch
-                                if (now - lastProgressBroadcastTime > 8000L) {
-                                    lastProgressBroadcastTime = now
-                                    val statusMessage = if (output.isEmpty() && thoughts.isNotEmpty()) {
-                                        "Thinking and analyzing questions."
-                                    } else {
-                                        "Generating answers."
-                                    }
-                                    sendStatus(statusMessage)
-                                }
-                            }
-
-                            override fun onComplete(thoughts: String, output: String) {
-                                bridge.log("OMNI_SOLVE_SUCCESS", "🎉 AI Studio returned solution (${output.length} chars)")
-                                bridge.log("OMNI_SOLVE_AUDIT", "Head (first 200 chars): ${output.take(200).replace("\n", " ")}")
-                                bridge.log("OMNI_SOLVE_AUDIT", "Tail (last 200 chars): ${output.takeLast(200).replace("\n", " ")}")
-                                bridge.log("OMNI_SOLVE_FULL_DUMP", "=== [DISPATCHING SOLUTION TO UNIVERSAL (${output.length} chars)] ===\n$output\n=== [END DISPATCH] ===")
-                                sendResult(true, output, null)
-                                automator.stop(null)
-                                if (activeSolverAutomator == automator) activeSolverAutomator = null
-                            }
-
-                            override fun onError(err: String) {
-                                if (automator.isAborted || solverAbortFlag) {
-                                    bridge.log("OMNI_SOLVE_ERROR", "🛑 Suppressed error callback because automator was ABORTED.")
-                                    return
-                                }
-                                bridge.log("OMNI_SOLVE_ERROR", "💥 AI Studio automator reported error on '${targetProfile.name}': $err")
-                                automator.stop(null)
-                                if (activeSolverAutomator == automator) activeSolverAutomator = null
-
-                                val lowerErr = err.lowercase()
-                                val isQuotaErr = lowerErr.contains("quota") ||
-                                    lowerErr.contains("429") ||
-                                    lowerErr.contains("resource exhausted") ||
-                                    lowerErr.contains("resource_exhausted") ||
-                                    lowerErr.contains("rate limit")
-                                val isVerifyErr = lowerErr.contains("verification required") ||
-                                    lowerErr.contains("verify-account") ||
-                                    lowerErr.contains("must be verified") ||
-                                    lowerErr.contains("unusual activity")
-                                val isPermErr = lowerErr.contains("permission denied") ||
-                                    lowerErr.contains("caller does not have")
-
-                                if (isQuotaErr) {
-                                    val existingQTime = vaultManager.loadAiAnalytics()[targetProfileId]?.lastTextQuotaHitTimestamp ?: 0L
-                                    if (System.currentTimeMillis() - existingQTime > 15_000L) {
-                                        VaultManager.recordQuotaHit(ctx, bridge, targetProfileId, err, "TEXT")
-                                    }
-                                } else if (isVerifyErr) {
-                                    val alreadyLocked = vaultManager.loadAiAnalytics()[targetProfileId]?.needsVerification ?: false
-                                    if (!alreadyLocked) {
-                                        VaultManager.recordVerificationLock(ctx, bridge, targetProfileId, err)
-                                    }
-                                }
-
-                                val isRotatable = isQuotaErr || isVerifyErr || isPermErr
-                                if (isRotatable && (candidateIdx + 1) < rotatedCandidates.size) {
-                                    val nextProf = rotatedCandidates[candidateIdx + 1]
-                                    bridge.log("OMNI_SOLVE_ROTATE", "↪️ Rotating from '${targetProfile.name}' to '${nextProf.name}' [${candidateIdx + 2}/${rotatedCandidates.size}]")
-                                    sendStatus("${targetProfile.name} unavailable; switching to ${nextProf.name}.")
-                                    attemptSolve(candidateIdx + 1, err)
-                                } else {
-                                    sendResult(false, null, err)
-                                }
+                        } else if (isVerifyErr) {
+                            val alreadyLocked = vaultManager.loadAiAnalytics()[targetProfileId]?.needsVerification ?: false
+                            if (!alreadyLocked) {
+                                VaultManager.recordVerificationLock(ctx, bridge, targetProfileId, err)
                             }
                         }
-                    )
+
+                        val isRotatable = isQuotaErr || isVerifyErr || isPermErr
+                        if (isRotatable && (candidateIdx + 1) < rotatedCandidates.size) {
+                            val nextProf = rotatedCandidates[candidateIdx + 1]
+                            bridge.log("OMNI_SOLVE_ROTATE", "↪️ Rotating from '${targetProfile.name}' to '${nextProf.name}' [${candidateIdx + 2}/${rotatedCandidates.size}]")
+                            sendStatus("${targetProfile.name} unavailable; switching to ${nextProf.name}.")
+                            attemptSolve(candidateIdx + 1, err)
+                        } else {
+                            sendResult(false, null, err)
+                        }
+                    }
+
+                    sendStatus("Connecting to Omni solver on ${targetProfile.name}.")
+                    bridge.log("OMNI_SOLVE_EXEC", "Starting Playbook-grade AI Studio session on ${targetProfile.name} ($targetProfileId)...")
+
+                    automator.createSession(targetProfileId, solverModel, temporaryChat = false) { sessionId, createErr ->
+                        if (solverAbortFlag || automator.isAborted) {
+                            if (sessionId != null) automator.closeSession(sessionId)
+                            return@createSession
+                        }
+                        if (sessionId == null) {
+                            handleCandidateFailure(createErr ?: "Failed starting AI Studio session")
+                            return@createSession
+                        }
+
+                        sendStatus("Configuring AI Studio instructions.")
+                        automator.configureSession(
+                            sessionId = sessionId,
+                            sysTitle = finalSysTitle,
+                            sysPrompt = finalSysPrompt,
+                            thinkingLevel = "Default",
+                            model = solverModel,
+                            fallbackEnabled = true,
+                            temporaryChat = false,
+                            headlessTurbo = true
+                        ) { cfgOk, cfgErr ->
+                            if (solverAbortFlag || automator.isAborted) {
+                                automator.closeSession(sessionId)
+                                return@configureSession
+                            }
+                            if (!cfgOk) {
+                                automator.stop(null)
+                                if (activeSolverAutomator == automator) activeSolverAutomator = null
+                                handleCandidateFailure(cfgErr ?: "Failed configuring AI Studio session")
+                                return@configureSession
+                            }
+
+                            var lastProgressBroadcastTime = System.currentTimeMillis()
+                            sendStatus("Submitting exam image to AI Studio.")
+
+                            automator.executeSessionTurn(
+                                sessionId = sessionId,
+                                prompt = userPrompt,
+                                attachments = attachments,
+                                label = "Exam Solve",
+                                onProgress = { thoughts, output ->
+                                    bridge.log("OMNI_SOLVE_PROGRESS", "Streaming response (${output.length} chars, thoughts: ${thoughts.length} chars)")
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastProgressBroadcastTime > 8000L) {
+                                        lastProgressBroadcastTime = now
+                                        val statusMessage = if (output.isEmpty() && thoughts.isNotEmpty()) {
+                                            "Thinking and analyzing questions."
+                                        } else {
+                                            "Generating answers."
+                                        }
+                                        sendStatus(statusMessage)
+                                    }
+                                },
+                                onComplete = { _, output ->
+                                    bridge.log("OMNI_SOLVE_SUCCESS", "🎉 AI Studio returned solution (${output.length} chars)")
+                                    bridge.log("OMNI_SOLVE_AUDIT", "Head (first 200 chars): ${output.take(200).replace("\n", " ")}")
+                                    bridge.log("OMNI_SOLVE_AUDIT", "Tail (last 200 chars): ${output.takeLast(200).replace("\n", " ")}")
+                                    bridge.log("OMNI_SOLVE_FULL_DUMP", "=== [DISPATCHING SOLUTION TO UNIVERSAL (${output.length} chars)] ===\n$output\n=== [END DISPATCH] ===")
+                                    sendResult(true, output, null)
+                                    automator.closeSession(sessionId)
+                                    automator.stop(null)
+                                    if (activeSolverAutomator == automator) activeSolverAutomator = null
+                                },
+                                onError = { err ->
+                                    handleCandidateFailure(err)
+                                },
+                                saveImages = false,
+                                releaseImageMemory = true,
+                                instantMode = true
+                            )
+                        }
+                    }
                 }
 
                 attemptSolve(0, null)
