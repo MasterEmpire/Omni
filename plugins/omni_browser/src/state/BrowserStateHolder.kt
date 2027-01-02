@@ -5202,6 +5202,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
         com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "anchor_sync")
         val headlessList = (com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList() +
             com.omni.plugin.browser.engine.GeneralBrowserAgent.liveWebViews.toList()).distinct()
+            .filter { (it.parent as? android.view.View)?.tag != "omni_solver_wv_host" }
 
         if (isBackgroundOverlayHosting) {
             val hostBox = backgroundHostOverlayView
@@ -5367,6 +5368,7 @@ poolManager.pool.remove(targetId)?.let { wv ->
         com.omni.plugin.browser.engine.AiStudioAutomator.purgeOrphanedAndGhostWebViews(bridge, reason = "on_stop")
         val headlessList = (com.omni.plugin.browser.engine.AiStudioAutomator.liveHeadlessWebViews.toList() +
             com.omni.plugin.browser.engine.GeneralBrowserAgent.liveWebViews.toList()).distinct()
+            .filter { (it.parent as? android.view.View)?.tag != "omni_solver_wv_host" }</find>
         val playbookWvs = activePlaybookTabIds.mapNotNull { poolManager.pool[it] }
         val shouldKeepAiAliveInBg = isAnyAiTabGenerating || isBackgroundGeneratingActive
         val aiTabWvs = if (shouldKeepAiAliveInBg) {
