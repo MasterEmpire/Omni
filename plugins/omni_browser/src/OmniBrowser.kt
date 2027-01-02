@@ -972,7 +972,7 @@ class OmniBrowser : PluginEntry() {
                         }
                     }
                     syncSolverOverlayHost(ctx, bridge, automator)
-                }</find>
+                }
 
                 attemptSolve(0, null)
                 // Ensure newly spawned WebViews are anchored right away before page finishes loading
