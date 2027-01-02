@@ -89,9 +89,84 @@ class OmniBrowser : PluginEntry() {
         @Volatile
         private var activeSolverAutomator: AiStudioAutomator? = null
         @Volatile
+        private var activeSolverHostBridge: HostBridge? = null
+        @Volatile
+        private var activeSolverHostBox: FrameLayout? = null
+        @Volatile
         private var solverAbortFlag: Boolean = false
         @Volatile
         private var activeBrowserStateRef: java.lang.ref.WeakReference<BrowserStateHolder>? = null
+
+        private fun syncSolverOverlayHost(ctx: Context, bridge: HostBridge, automator: AiStudioAutomator) {
+            if (!bridge.canDrawOverlays()) {
+                bridge.log("OMNI_SOLVE_WARN", "⚠️ Overlay permission missing; headless WebView may throttle in background.")
+                return
+            }
+            val appCtx = ctx.applicationContext
+            var box = activeSolverHostBox
+            if (box == null || activeSolverHostBridge !== bridge) {
+                activeSolverHostBridge?.dismissOverlay("omni_solver_webview_anchor")
+                box = object : FrameLayout(appCtx) {
+                    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean = false
+                    override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = true
+                }.apply {
+                    tag = "omni_solver_wv_host"
+                    alpha = 0.0f
+                    isClickable = false
+                    isFocusable = false
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                }
+                val dm = appCtx.resources.displayMetrics
+                val hostW = dm.widthPixels.coerceAtLeast(480)
+                val hostH = dm.heightPixels.coerceAtLeast(800)
+                val mounted = bridge.showOverlay(
+                    tag = "omni_solver_webview_anchor",
+                    view = box,
+                    width = hostW,
+                    height = hostH,
+                    gravity = android.view.Gravity.TOP or android.view.Gravity.START,
+                    x = 0,
+                    y = 0,
+                    focusable = false,
+                    touchable = false
+                )
+                if (!mounted) return
+                activeSolverHostBox = box
+                activeSolverHostBridge = bridge
+                bridge.log("OMNI_SOLVE_ANCHOR", "🛡️ Mounted ${hostW}x${hostH} background solver overlay anchor")
+            }
+
+            val hostBox = activeSolverHostBox ?: return
+            val wvs = automator.sessions.values.map { it.webView }
+            wvs.forEach { wv ->
+                if (wv.parent !== hostBox) {
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    hostBox.addView(
+                        wv,
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                }
+                wv.visibility = View.VISIBLE
+                wv.onResume()
+                wv.resumeTimers()
+            }
+        }
+
+        private fun dismissSolverOverlayHost() {
+            val box = activeSolverHostBox
+            val br = activeSolverHostBridge
+            activeSolverHostBox = null
+            activeSolverHostBridge = null
+            try {
+                box?.removeAllViews()
+            } catch (_: Exception) {}
+            try {
+                br?.dismissOverlay("omni_solver_webview_anchor")
+            } catch (_: Exception) {}
+        }
 
         private fun ensureIpcSession(
             ctx: Context,
@@ -217,6 +292,7 @@ class OmniBrowser : PluginEntry() {
                 activeSolverAutomator?.abortAllSessions("Aborted by client")
                 activeSolverAutomator?.stop(null)
                 activeSolverAutomator = null
+                dismissSolverOverlayHost()
             }
         }
         fun clearAllIpcSessions() {
@@ -735,6 +811,7 @@ class OmniBrowser : PluginEntry() {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 activeSolverAutomator?.stop(null)
                 activeSolverAutomator = null
+                dismissSolverOverlayHost()
 
                 fun attemptSolve(candidateIdx: Int, lastErr: String?) {
                     if (solverAbortFlag) {
@@ -771,7 +848,10 @@ class OmniBrowser : PluginEntry() {
                         }
                         bridge.log("OMNI_SOLVE_ERROR", "💥 AI Studio reported error on '${targetProfile.name}': $err")
                         automator.stop(null)
-                        if (activeSolverAutomator == automator) activeSolverAutomator = null
+                        if (activeSolverAutomator == automator) {
+                            activeSolverAutomator = null
+                            dismissSolverOverlayHost()
+                        }
 
                         val lowerErr = err.lowercase()
                         val isQuotaErr = lowerErr.contains("quota") ||
@@ -811,10 +891,12 @@ class OmniBrowser : PluginEntry() {
 
                     sendStatus("Connecting to Omni solver on ${targetProfile.name}.")
                     bridge.log("OMNI_SOLVE_EXEC", "Starting Playbook-grade AI Studio session on ${targetProfile.name} ($targetProfileId)...")
+                    // Anchor immediately after createSession queues the WebView so boot renders unthrottled
 
                     automator.createSession(targetProfileId, solverModel, temporaryChat = false) { sessionId, createErr ->
                         if (solverAbortFlag || automator.isAborted) {
                             if (sessionId != null) automator.closeSession(sessionId)
+                            dismissSolverOverlayHost()
                             return@createSession
                         }
                         if (sessionId == null) {
@@ -822,6 +904,7 @@ class OmniBrowser : PluginEntry() {
                             return@createSession
                         }
 
+                        syncSolverOverlayHost(ctx, bridge, automator)
                         sendStatus("Configuring AI Studio instructions.")
                         automator.configureSession(
                             sessionId = sessionId,
@@ -844,6 +927,7 @@ class OmniBrowser : PluginEntry() {
                                 return@configureSession
                             }
 
+                            syncSolverOverlayHost(ctx, bridge, automator)
                             var lastProgressBroadcastTime = System.currentTimeMillis()
                             sendStatus("Submitting exam image to AI Studio.")
 
@@ -873,7 +957,10 @@ class OmniBrowser : PluginEntry() {
                                     sendResult(true, output, null)
                                     automator.closeSession(sessionId)
                                     automator.stop(null)
-                                    if (activeSolverAutomator == automator) activeSolverAutomator = null
+                                    if (activeSolverAutomator == automator) {
+                                        activeSolverAutomator = null
+                                        dismissSolverOverlayHost()
+                                    }
                                 },
                                 onError = { err ->
                                     handleCandidateFailure(err)
@@ -884,9 +971,11 @@ class OmniBrowser : PluginEntry() {
                             )
                         }
                     }
-                }
+                    syncSolverOverlayHost(ctx, bridge, automator)
+                }</find>
 
                 attemptSolve(0, null)
+                // Ensure newly spawned WebViews are anchored right away before page finishes loading
             }
         }
     }
